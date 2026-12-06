@@ -1,0 +1,762 @@
+body {
+    padding: 0 12px 12px;
+    color: var(--vscode-foreground);
+    font-family: var(--vscode-font-family);
+    font-size: var(--vscode-font-size);
+}
+
+h2 {
+    margin: 16px 0 8px;
+    font-size: 11px;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--vscode-sideBarSectionHeader-foreground, var(--vscode-foreground));
+}
+
+h2.collapsible {
+    cursor: pointer;
+    user-select: none;
+}
+
+h2 .count {
+    font-weight: normal;
+    opacity: 0.7;
+}
+
+.empty {
+    margin: 4px 0;
+    color: var(--vscode-descriptionForeground);
+}
+
+.cards {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.card {
+    padding: 10px 12px;
+    border: 1px solid var(--vscode-panel-border, var(--vscode-widget-border, transparent));
+    border-radius: 6px;
+    background: var(--vscode-editorWidget-background, var(--vscode-sideBar-background));
+}
+
+.card-title {
+    font-weight: 600;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.meta,
+.resets-at,
+.desc,
+.resets,
+.hit,
+footer {
+    color: var(--vscode-descriptionForeground);
+}
+
+.meta {
+    margin-top: 2px;
+    font-size: 12px;
+}
+
+.reset-line {
+    margin: 8px 0;
+}
+
+.reset-line.ready {
+    color: var(--vscode-charts-green, var(--vscode-foreground));
+}
+
+.countdown {
+    font-size: 20px;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+}
+
+.actions {
+    display: flex;
+    gap: 6px;
+    align-items: center;
+}
+
+button {
+    padding: 3px 10px;
+    border: 1px solid var(--vscode-button-border, transparent);
+    border-radius: 2px;
+    color: var(--vscode-button-secondaryForeground);
+    background: var(--vscode-button-secondaryBackground);
+    font-family: inherit;
+    font-size: inherit;
+    cursor: pointer;
+}
+
+button:hover {
+    background: var(--vscode-button-secondaryHoverBackground);
+}
+
+button.primary {
+    color: var(--vscode-button-foreground);
+    background: var(--vscode-button-background);
+}
+
+button.primary:hover {
+    background: var(--vscode-button-hoverBackground);
+}
+
+button.link {
+    margin-left: auto;
+    border: none;
+    color: var(--vscode-textLink-foreground);
+    background: none;
+}
+
+a {
+    color: var(--vscode-textLink-foreground);
+}
+
+code {
+    font-family: var(--vscode-editor-font-family);
+    font-size: 0.95em;
+}
+
+.setting {
+    display: flex;
+    gap: 8px;
+    align-items: flex-start;
+    margin: 0 0 12px;
+    cursor: pointer;
+}
+
+.setting input[type='checkbox'] {
+    margin: 2px 0 0;
+    accent-color: var(--vscode-button-background);
+}
+
+.setting-text {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+}
+
+.setting-label {
+    font-weight: 600;
+}
+
+.setting.text {
+    flex-direction: column;
+    gap: 4px;
+    cursor: default;
+}
+
+.setting.text input {
+    width: 100%;
+    box-sizing: border-box;
+    padding: 4px 6px;
+    border: 1px solid var(--vscode-input-border, transparent);
+    color: var(--vscode-input-foreground);
+    background: var(--vscode-input-background);
+    font-family: inherit;
+    font-size: inherit;
+}
+
+.desc {
+    font-size: 12px;
+    line-height: 1.4;
+}
+
+.history {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+.history li {
+    padding: 6px 0;
+    border-bottom: 1px solid var(--vscode-panel-border, transparent);
+}
+
+.row-top,
+.row-bottom {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 2px 8px;
+    justify-content: space-between;
+    align-items: baseline;
+    font-size: 12px;
+}
+
+.kind {
+    font-weight: 600;
+}
+
+.row-title {
+    margin: 2px 0;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.badge {
+    padding: 1px 6px;
+    border-radius: 8px;
+    font-size: 11px;
+    white-space: nowrap;
+}
+
+.badge.auto {
+    color: var(--vscode-charts-green, inherit);
+    border: 1px solid currentColor;
+}
+
+.badge.you {
+    color: var(--vscode-charts-blue, inherit);
+    border: 1px solid currentColor;
+}
+
+.badge.waiting {
+    color: var(--vscode-charts-orange, inherit);
+    border: 1px solid currentColor;
+}
+
+.badge.none {
+    color: var(--vscode-descriptionForeground);
+    border: 1px solid currentColor;
+}
+
+footer {
+    margin-top: 16px;
+    font-size: 12px;
+}
+
+.history-scope {
+    margin: -4px 0 4px;
+}
+
+/* ---- Chart colours (validated: tools in the dataviz method; one series, so one accent) ---- */
+body {
+    --viz-accent: #338ced;
+    --viz-track: #0e3d7e;
+    --viz-grid: #303030;
+    --viz-axis: #474747;
+    --viz-warning: #fbb315;
+    --viz-critical: #dc3c3d;
+}
+
+body.vscode-light {
+    --viz-accent: #257de0;
+    --viz-track: #cce3fd;
+    --viz-grid: #e7e7e7;
+    --viz-axis: #c2c2c2;
+}
+
+/* ---- Tabs ---- */
+.tabs {
+    display: flex;
+    gap: 2px;
+    margin: 8px 0 4px;
+    border-bottom: 1px solid var(--vscode-panel-border, transparent);
+}
+
+.tab {
+    padding: 6px 10px;
+    border: none;
+    border-bottom: 2px solid transparent;
+    border-radius: 0;
+    color: var(--vscode-descriptionForeground);
+    background: none;
+}
+
+.tab:hover {
+    color: var(--vscode-foreground);
+    background: none;
+}
+
+.tab.selected {
+    color: var(--vscode-foreground);
+    border-bottom-color: var(--vscode-focusBorder, var(--viz-accent));
+}
+
+/* ---- Meters ---- */
+.as-of {
+    margin: -4px 0 10px;
+}
+
+.meter-row {
+    margin-bottom: 14px;
+}
+
+.meter-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    margin-bottom: 4px;
+}
+
+.meter-name {
+    margin-bottom: 2px;
+    color: var(--vscode-descriptionForeground);
+    font-size: 12px;
+}
+
+.meter-figure {
+    font-weight: 600;
+}
+
+.meter {
+    height: 8px;
+    border-radius: 4px;
+    background: var(--viz-track);
+    overflow: hidden;
+}
+
+.meter-fill {
+    height: 100%;
+    border-radius: 4px;
+    background: var(--viz-accent);
+}
+
+.meter-fill.warning {
+    background: var(--viz-warning);
+}
+
+.meter-fill.critical {
+    background: var(--viz-critical);
+}
+
+.meter-detail {
+    margin-top: 4px;
+    font-size: 12px;
+    color: var(--vscode-descriptionForeground);
+}
+
+.status {
+    margin-top: 4px;
+    font-size: 12px;
+    font-weight: 600;
+}
+
+/* ---- Chart ---- */
+.chart svg {
+    display: block;
+    overflow: visible;
+}
+
+.chart .grid {
+    stroke: var(--viz-grid);
+    stroke-width: 1;
+}
+
+.chart .axis {
+    stroke: var(--viz-axis);
+    stroke-width: 1;
+}
+
+.chart .bar {
+    fill: var(--viz-accent);
+}
+
+.chart .tick {
+    fill: var(--vscode-descriptionForeground);
+    font-size: 10px;
+    font-variant-numeric: tabular-nums;
+}
+
+.chart .value {
+    fill: var(--vscode-foreground);
+    font-size: 11px;
+    font-weight: 600;
+}
+
+.chart .hit {
+    fill: transparent;
+    cursor: default;
+}
+
+.chart .hit:hover {
+    fill: var(--vscode-list-hoverBackground, rgba(128, 128, 128, 0.12));
+    fill-opacity: 0.35;
+}
+
+.tooltip {
+    position: fixed;
+    z-index: 10;
+    display: none;
+    padding: 6px 8px;
+    border: 1px solid var(--vscode-editorHoverWidget-border, var(--vscode-panel-border));
+    border-radius: 4px;
+    color: var(--vscode-editorHoverWidget-foreground, var(--vscode-foreground));
+    background: var(--vscode-editorHoverWidget-background, var(--vscode-editorWidget-background));
+    font-size: 12px;
+    pointer-events: none;
+}
+
+.tip-title {
+    font-weight: 600;
+    margin-bottom: 2px;
+}
+
+.tip-sub {
+    color: var(--vscode-descriptionForeground);
+}
+
+.small-link {
+    display: inline-block;
+    margin-top: 6px;
+    font-size: 12px;
+}
+
+table.data {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 12px;
+}
+
+table.data th,
+table.data td {
+    padding: 3px 4px;
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+    border-bottom: 1px solid var(--vscode-panel-border, transparent);
+}
+
+table.data th:first-child,
+table.data td:first-child {
+    text-align: left;
+}
+
+.chart-note {
+    margin: 4px 0 0;
+}
+
+/* ---- Limit charts ---- */
+.limit-chart {
+    margin-top: 6px;
+}
+
+.legend {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 2px 10px;
+    margin: 2px 0 6px;
+    font-size: 11px;
+    color: var(--vscode-descriptionForeground);
+}
+
+.key {
+    display: inline-block;
+    width: 14px;
+    height: 0;
+    margin-left: 4px;
+    border-top: 2px solid var(--viz-accent);
+}
+
+.key:first-child {
+    margin-left: 0;
+}
+
+.key-dash {
+    border-top-style: dashed;
+}
+
+.key-out {
+    width: 8px;
+    height: 8px;
+    border: none;
+    border-radius: 50%;
+    background: var(--viz-critical);
+}
+
+.chart .line {
+    fill: none;
+    stroke: var(--viz-accent);
+    stroke-width: 2;
+    stroke-linejoin: round;
+    stroke-linecap: round;
+}
+
+.chart .projection {
+    stroke-dasharray: 4 4;
+}
+
+.chart .area {
+    fill: var(--viz-accent);
+    fill-opacity: 0.1;
+}
+
+.chart .dot {
+    fill: var(--viz-accent);
+    stroke: var(--vscode-sideBar-background, #181818);
+    stroke-width: 2;
+}
+
+.chart .dot.out {
+    fill: var(--viz-critical);
+}
+
+.chart .crosshair {
+    stroke: var(--vscode-descriptionForeground);
+    stroke-width: 1;
+}
+
+.legend-item {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    white-space: nowrap;
+}
+
+.legend-item .key {
+    margin-left: 0;
+}
+
+/* ---- Groups: each block outlined, as the session cards ---- */
+.group,
+.card {
+    margin: 0 0 10px;
+    padding: 10px 12px;
+    border: 1px solid var(--vscode-widget-border, var(--vscode-editorWidget-border, rgba(128, 128, 128, 0.35)));
+    border-radius: 6px;
+    background: none;
+}
+
+.meter-row.group .meter-detail:last-child,
+.group > :last-child {
+    margin-bottom: 0;
+}
+
+.history.group {
+    padding-top: 2px;
+    padding-bottom: 2px;
+}
+
+.history.group li:last-child {
+    border-bottom: none;
+}
+
+.settings-group .setting:last-child {
+    margin-bottom: 0;
+}
+
+/* ---- Where tokens went ---- */
+.spend-list {
+    margin-top: 8px;
+}
+
+.spend-row {
+    margin-bottom: 8px;
+    font-size: 12px;
+    cursor: default;
+}
+
+.spend-row .meter-head {
+    margin-bottom: 3px;
+}
+
+.spend-figure {
+    font-variant-numeric: tabular-nums;
+    color: var(--vscode-descriptionForeground);
+}
+
+.spend-bar {
+    height: 6px;
+    border-radius: 3px;
+    background: var(--viz-accent);
+}
+
+.spend-row:hover .spend-bar,
+.spend-row:focus .spend-bar {
+    filter: brightness(1.2);
+}
+
+select.period {
+    padding: 2px 4px;
+    border: 1px solid var(--vscode-dropdown-border, var(--vscode-input-border, transparent));
+    border-radius: 2px;
+    color: var(--vscode-dropdown-foreground, var(--vscode-foreground));
+    background: var(--vscode-dropdown-background, var(--vscode-input-background));
+    font-family: inherit;
+    font-size: inherit;
+}
+
+.chart .bar.dim {
+    fill-opacity: 0.35;
+}
+
+/* ---- Section headings: the title, and on the right when its figures last changed ---- */
+.section-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: 8px;
+}
+
+.section-head .updated {
+    font-size: 11px;
+    font-weight: normal;
+    letter-spacing: 0;
+    text-transform: none;
+    white-space: nowrap;
+    color: var(--vscode-descriptionForeground);
+}
+
+/* ---- Where tokens went: by session ---- */
+.session-picker {
+    width: 100%;
+    margin-top: 8px;
+}
+
+.by-session {
+    margin-top: 12px;
+    padding-top: 10px;
+    border-top: 1px solid var(--vscode-widget-border, rgba(128, 128, 128, 0.35));
+}
+
+.sub-head {
+    margin-bottom: 8px;
+    font-size: 11px;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--vscode-descriptionForeground);
+}
+
+.spend-row.session {
+    cursor: pointer;
+}
+
+.session-title {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.spend-row.session.selected .session-title {
+    font-weight: 600;
+}
+
+.spend-bar.dim {
+    opacity: 0.35;
+}
+
+.session-project {
+    margin: -2px 0 3px;
+    font-size: 11px;
+    color: var(--vscode-descriptionForeground);
+}
+
+.spend-row .meter-head > .session-title {
+    min-width: 0;
+}
+
+.spend-figure {
+    flex-shrink: 0;
+    white-space: nowrap;
+}
+
+.session-scope {
+    margin: -4px 0 8px;
+}
+
+/* ---- Where tokens went: a colour per kind of work ----
+   The reference palette's first seven categorical slots, in its order (validated with the dataviz validator for
+   both themes, 2026-12-07). Each colour belongs to its kind, whatever the ranking. The four small kinds share a
+   neutral grey. Every bar is labelled with its name, so colour never carries the meaning alone (light mode's paler
+   colours rely on that). */
+body {
+    --kind-reload: #338ced;
+    --kind-shell: #e76624;
+    --kind-read: #00a888;
+    --kind-edit: #d28e05;
+    --kind-agent: #e24d8b;
+    --kind-reply: #0aac23;
+    --kind-prompt: #9887ef;
+    --kind-other: #7f7f7f;
+}
+
+body.vscode-light {
+    --kind-reload: #257de0;
+    --kind-shell: #f47230;
+    --kind-read: #00b894;
+    --kind-edit: #f2a600;
+    --kind-agent: #ee7fac;
+    --kind-reply: #008a17;
+    --kind-prompt: #6a4ce2;
+    --kind-other: #8c8c8c;
+}
+
+.spend-bar.kind-reload { background: var(--kind-reload); }
+.spend-bar.kind-shell { background: var(--kind-shell); }
+.spend-bar.kind-read { background: var(--kind-read); }
+.spend-bar.kind-edit { background: var(--kind-edit); }
+.spend-bar.kind-agent { background: var(--kind-agent); }
+.spend-bar.kind-reply { background: var(--kind-reply); }
+.spend-bar.kind-prompt { background: var(--kind-prompt); }
+.spend-bar.kind-web,
+.spend-bar.kind-mcp,
+.spend-bar.kind-skills,
+.spend-bar.kind-tools { background: var(--kind-other); }
+
+/* Sessions aren't kinds of work: their bars stay neutral, so none reads as "reloads". */
+.spend-bar.session-bar { background: var(--kind-other); }
+
+/* ---- Conversation caches ---- */
+.cache-row {
+    margin-bottom: 10px;
+}
+
+.cache-left {
+    flex-shrink: 0;
+    white-space: nowrap;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+}
+
+.cache-left.soon {
+    color: var(--vscode-editorWarning-foreground, var(--viz-warning));
+}
+
+.cache-left.gone {
+    font-weight: normal;
+    color: var(--vscode-descriptionForeground);
+}
+
+/* ---- Claude Code's tips ---- */
+.tips-period.later {
+    margin-top: 12px;
+    padding-top: 10px;
+    border-top: 1px solid var(--vscode-widget-border, rgba(128, 128, 128, 0.35));
+}
+
+.tip-row {
+    display: flex;
+    gap: 10px;
+    align-items: baseline;
+    margin-bottom: 6px;
+}
+
+.tip-pct {
+    flex: 0 0 36px;
+    text-align: right;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+}
+
+.tip-detail {
+    color: var(--vscode-descriptionForeground);
+}
+
+/* ---- Sign-in warning ---- */
+.banner {
+    margin: 10px 0 4px;
+    padding: 8px 10px;
+    border: 1px solid var(--vscode-inputValidation-warningBorder, var(--viz-warning));
+    border-radius: 6px;
+    background: var(--vscode-inputValidation-warningBackground, transparent);
+    font-size: 12px;
+    line-height: 1.45;
+}

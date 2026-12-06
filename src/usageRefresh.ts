@@ -1,0 +1,113 @@
+import { spawn } from 'child_process';
+import * as fs from 'fs';
+import * as os from 'os';
+import * as path from 'path';
+import * as vscode from 'vscode';
+import { parseUsageReport, readUsageReport, writeUsageReport } from './usageReport';
+
+// /usage's tips and sign-in warning come only from these runs, so it also runs when its last report is this old.
+const REPORT_MAX_AGE_MS = 60 * 60_000;
+
+// Keeps the plan-limit figures fresh. Claude Code saves them in ~/.claude.json only when it checks your usage, and
+// that can be long ago when you haven't used it for a while. When they're older than the set number of minutes, this
+// runs Claude Code's own /usage, non-interactively: `claude -p /usage --no-session-persistence`. Claude Code answers
+// that command itself (it asks Anthropic for the figures and saves them), so nothing goes to the model, no tokens
+// are used, and no session is saved. The dashboard sees the new figures through its watch on ~/.claude.json.
+export class UsageRefresher {
+    running = false;
+    lastRunAt = 0;
+    lastError: string | null = null;
+    private readonly lockFile: string;
+
+    constructor(private readonly storageDir: string, private readonly onChange: () => void) {
+        this.lockFile = path.join(storageDir, 'usage-refresh.lock');
+    }
+
+    private minutes(): number {
+        return Math.max(0, vscode.workspace.getConfiguration('claudeDashboard').get<number>('refreshUsageMinutes', 15));
+    }
+
+    // Claude Code's program: the copy inside the Claude Code extension, or `claude` on the PATH.
+    private claudeExe(): string {
+        const ext = vscode.extensions.getExtension('anthropic.claude-code');
+        if (ext) {
+            const exe = path.join(ext.extensionPath, 'resources', 'native-binary', process.platform === 'win32' ? 'claude.exe' : 'claude');
+            if (fs.existsSync(exe)) return exe;
+        }
+        return 'claude';
+    }
+
+    // Only one VS Code window runs it, and not more often than the set minutes: the first to take the lock file.
+    private claim(intervalMs: number): boolean {
+        try {
+            const age = Date.now() - fs.statSync(this.lockFile).mtimeMs;
+            if (age < intervalMs) return false;
+            fs.unlinkSync(this.lockFile);
+        } catch {
+            // No lock yet.
+        }
+        try {
+            fs.mkdirSync(this.storageDir, { recursive: true });
+            fs.closeSync(fs.openSync(this.lockFile, 'wx'));
+            return true;
+        } catch {
+            return false;
+        }
+    }
+
+    // Runs /usage when the figures saved at `fetchedAt` are too old. Called every minute.
+    maybeRun(fetchedAt: number | null): void {
+        const minutes = this.minutes();
+        if (minutes === 0 || this.running) return;
+        const interval = minutes * 60_000;
+        const report = readUsageReport(this.storageDir);
+        const figuresFresh = fetchedAt !== null && Date.now() - fetchedAt < interval;
+        const reportFresh = report !== null && Date.now() - report.at < REPORT_MAX_AGE_MS;
+        if (figuresFresh && reportFresh) return;
+        if (!this.claim(interval)) return;
+        this.run();
+    }
+
+    run(): void {
+        if (this.running) return;
+        this.running = true;
+        this.lastRunAt = Date.now();
+        this.lastError = null;
+        this.onChange();
+        const done = (error: string | null) => {
+            if (!this.running) return;
+            this.running = false;
+            this.lastError = error;
+            clearTimeout(timer);
+            this.onChange();
+        };
+        // No shell: a shell such as Git Bash would turn "/usage" into a file path.
+        const child = spawn(this.claudeExe(), ['-p', '/usage', '--no-session-persistence'], {
+            // The home folder: Claude Code makes a folder under ~/.claude/projects for each folder it starts in, and
+            // the home folder has one already.
+            cwd: os.homedir(),
+            windowsHide: true,
+            stdio: ['ignore', 'pipe', 'pipe'],
+        });
+        const timer = setTimeout(() => {
+            child.kill();
+            done('Claude Code took too long to answer.');
+        }, 120_000);
+        child.on('error', (e) => done(`Couldn't start Claude Code: ${e.message}`));
+        // Keep what it prints (a few KB): its tips, and on the error stream any warning about the sign-in.
+        let out = '';
+        let err = '';
+        child.stdout?.setEncoding('utf8').on('data', (d: string) => (out = (out + d).slice(-64_000)));
+        child.stderr?.setEncoding('utf8').on('data', (d: string) => (err = (err + d).slice(-16_000)));
+        child.on('close', (code) => {
+            if (code === 0) {
+                try {
+                    writeUsageReport(this.storageDir, parseUsageReport(out, err, Date.now()));
+                } catch {
+                    // The figures still updated; the tips wait for the next run.
+                }
+            }
+            done(code === 0 ? null : `Claude Code stopped with exit code ${code}.`);
+        });
+    }
+}

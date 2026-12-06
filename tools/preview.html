@@ -1,0 +1,112 @@
+<!DOCTYPE html>
+<!-- Draws the dashboard with sample data for the README screenshot (tools/screenshot.ps1). Not packaged. -->
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<link rel="stylesheet" href="../media/dashboard.css">
+<style>
+  /* VS Code's Dark Modern sidebar colours, as the webview gets them. */
+  :root {
+    --vscode-foreground: #cccccc; --vscode-descriptionForeground: #9d9d9d; --vscode-font-family: "Segoe UI", sans-serif;
+    --vscode-font-size: 13px; --vscode-editor-font-family: Consolas, monospace; --vscode-sideBar-background: #181818;
+    --vscode-editorWidget-background: #202020; --vscode-panel-border: #2b2b2b; --vscode-button-background: #0078d4;
+    --vscode-button-foreground: #ffffff; --vscode-button-hoverBackground: #026ec1; --vscode-button-secondaryBackground: #313131;
+    --vscode-button-secondaryForeground: #cccccc; --vscode-button-secondaryHoverBackground: #3c3c3c; --vscode-textLink-foreground: #4daafc;
+    --vscode-input-background: #313131; --vscode-input-foreground: #cccccc; --vscode-input-border: #3c3c3c;
+    --vscode-charts-green: #89d185; --vscode-charts-blue: #3794ff; --vscode-charts-orange: #d18616;
+  }
+  html { background: #181818; }
+  body { margin: 0; width: 316px; }
+</style>
+</head>
+<body class="vscode-dark">
+<div id="app"></div>
+<script>
+  const now = Date.now(), min = 60000, hr = 60 * min;
+  const tabParam = new URLSearchParams(location.search).get('tab') || 'usage';
+  window.acquireVsCodeApi = () => ({ postMessage() {}, getState: () => ({ tab: tabParam }), setState() {} });
+  const lim = (o) => ({ cwd: null, message: '', continuedVia: null, inThisWindow: true, hits: 1, ...o });
+  const sampleState = {
+    scanning: { done: 0, total: 0, nextSweepAt: now + 42000 },
+    historyDays: 7,
+    usage: {
+      lastReplyAt: now - 3 * min,
+      caches: [
+        { id: 'a', title: 'Add dark mode to the settings window', project: 'WeatherApp', lastAt: now - 53 * min, context: 312000, ttlMs: hr, expiresAt: now + 7 * min },
+        { id: 'b', title: 'Fix the installer upgrade path', project: 'PhotoSorter', lastAt: now - 12 * min, context: 148000, ttlMs: hr, expiresAt: now + 48 * min },
+        { id: 'c', title: 'Write the README and screenshots', project: 'PhotoSorter', lastAt: now - 5 * hr, context: 226000, ttlMs: hr, expiresAt: now - 4 * hr },
+      ],
+      report: {
+        at: now - 20 * min,
+        signInWarning: 'this sign-in ends between 2026-12-20 and 2026-12-23 (in 3 days at the earliest). Renewing it does not move those dates. Run claude auth login before then, or use claude setup-token for unattended jobs.',
+        periods: [
+          { label: 'Last 24h', summary: '412 requests · 5 sessions', tips: [
+            { percent: 76, text: 'Start fresh when you switch tasks', detail: 'run /clear' },
+            { percent: 79, text: 'Check which models your subagents use', detail: 'share covers whole sessions, not only subagents' },
+            { percent: 21, text: "Turn off MCP servers you don't use", detail: '9k tokens per request' },
+          ], notes: ['Top skills: /dataviz 4%'] },
+          { label: 'Last 7d', summary: '1180 requests · 6 sessions', tips: [
+            { percent: 81, text: 'Review sessions active over many hours', detail: 'whole sessions with requests in 8 or more separate hours' },
+            { percent: 79, text: 'Start fresh when you switch tasks', detail: 'run /clear' },
+          ], notes: ['Top skills: /dataviz 2%'] },
+        ],
+      },
+      snapshot: {
+        fetchedAt: now - 12 * min, plan: 'Pro',
+        fiveHour: { label: '5-hour limit', percent: 63.4, resetsAt: now + 2 * hr + 7 * min, hasReset: false, tokens: [310, 412000, 1590000, 41000000], leftAtPace: 1157000, runsOutAt: now + 1 * hr + 25 * min, lastsUntilReset: false, repliesLeft: 64,
+          start: now - 2 * hr - 53 * min, end: now + 2 * hr + 7 * min,
+          curve: [0, 4, 9, 13, 15, 15, 15, 21, 28, 34, 39, 44, 50, 55, 58, 61, 63.4].map((p, i, a) => [now - 2 * hr - 53 * min + i * (2 * hr + 53 * min) / (a.length - 1), p]),
+          projection: [[now, 63.4], [now + 1 * hr + 25 * min, 100]] },
+        weekly: { label: 'Weekly limit', percent: 81.2, resetsAt: now + 2 * 24 * hr + 5 * hr, hasReset: false, tokens: [2100, 1900000, 7400000, 260000000], leftAtPace: 2150000, runsOutAt: null, lastsUntilReset: true, repliesLeft: 212,
+          start: now - 4 * 24 * hr - 19 * hr, end: now + 2 * 24 * hr + 5 * hr,
+          curve: [0, 9, 9, 24, 30, 41, 41, 52, 60, 66, 72, 78, 81.2].map((p, i, a) => [now - 4 * 24 * hr - 19 * hr + i * (4 * 24 * hr + 19 * hr) / (a.length - 1), p]),
+          projection: [[now, 81.2], [now + 2 * 24 * hr + 5 * hr, 96]] },
+        modelWeekly: [],
+        weeklyBreakdown: [{ name: 'Claude Code', percent: 92 }, { name: 'Chats', percent: 8 }],
+        credits: new URLSearchParams(location.search).get('credits') === 'on'
+          ? { enabled: true, offReason: null, currency: 'USD', used: 12.4, limit: 50, percent: 24.8 }
+          : { enabled: false, offReason: 'Turned off in your Claude account', currency: 'USD', used: 0, limit: null, percent: 0 },
+      },
+      spend: (() => {
+        const week = [
+          { key: 'reload', used: 4.9e6, cacheReads: 0, items: [] },
+          { key: 'shell', used: 2.6e6, cacheReads: 61e6, items: [] },
+          { key: 'read', used: 1.0e6, cacheReads: 25e6, items: [] },
+          { key: 'edit', used: 0.75e6, cacheReads: 18e6, items: [] },
+          { key: 'agent', used: 0.3e6, cacheReads: 4e6, items: [] },
+          { key: 'reply', used: 0.22e6, cacheReads: 9e6, items: [] },
+          { key: 'prompt', used: 0.13e6, cacheReads: 3e6, items: [] },
+          { key: 'mcp', used: 0.05e6, cacheReads: 1e6, items: [{ name: 'github', used: 0.05e6 }] },
+          { key: 'skills', used: 0.02e6, cacheReads: 0.5e6, items: [{ name: 'dataviz', used: 0.013e6 }, { name: 'loop', used: 0.007e6 }] },
+        ];
+        const scale = (f) => week.map((k) => ({ ...k, used: k.used * f }));
+        const session = (id, title, project, f) => ({ id, title, project, lastAt: now - f * hr, week: scale(f), days: Array.from({ length: 7 }, () => scale(f / 7)) });
+        return {
+          week,
+          days: Array.from({ length: 7 }, () => week.map((k) => ({ ...k, used: k.used / 7 }))),
+          sessions: [
+            session('a', 'Add dark mode to the settings window', 'WeatherApp', 0.45),
+            session('b', 'Fix the installer upgrade path', 'PhotoSorter', 0.3),
+            session('c', 'Write the README and screenshots', 'PhotoSorter', 0.17),
+            session('d', 'Port the sync engine to the new API', 'NoteSync', 0.08),
+          ],
+        };
+      })(),
+      days: [1.2e6, 0.4e6, 2.1e6, 1.6e6, 0.9e6, 2.6e6, 1.9e6].map((v, i) => ({ start: now - (6 - i) * 24 * hr, tokens: [200, v * 0.2, v * 0.8, v * 25] })),
+    },
+    settings: { autoContinue: true, settingsPath: '', remindAtReset: true, refreshUsageMinutes: 15, reminderDelaySeconds: 120, continueMessage: 'Continue' },
+    paused: [
+      lim({ id: 'a', sessionId: 'a', title: 'Add dark mode to the settings window', project: 'WeatherApp', hitAt: now - 2 * hr, resetsAt: now + 1 * hr + 23 * min + 41000, limitLabel: '5-hour limit', outcome: 'waiting', continuedAt: null }),
+    ],
+    history: [
+      lim({ id: 'a', sessionId: 'a', title: 'Add dark mode to the settings window', project: 'WeatherApp', hitAt: now - 2 * hr, resetsAt: now + 1 * hr + 23 * min, limitLabel: '5-hour limit', outcome: 'waiting', continuedAt: null }),
+      lim({ id: 'b', sessionId: 'b', title: 'Fix the installer upgrade path', project: 'PhotoSorter', hitAt: now - 26 * hr, resetsAt: now - 24 * hr, limitLabel: '5-hour limit', outcome: 'automatic', continuedAt: now - 24 * hr + 20000, continuedVia: 'limit-auto-resume' }),
+      lim({ id: 'c', sessionId: 'c', title: 'Write the README and screenshots', project: 'PhotoSorter', hitAt: now - 3 * 24 * hr, resetsAt: now - 3 * 24 * hr + 2 * hr, limitLabel: '5-hour limit', outcome: 'you', continuedAt: now - 3 * 24 * hr + 3 * hr, hits: 3 }),
+      lim({ id: 'd', sessionId: 'd', title: 'Port the sync engine to the new API', project: 'NoteSync', hitAt: now - 6 * 24 * hr, resetsAt: now - 5 * 24 * hr, limitLabel: 'Weekly limit', outcome: 'you', continuedAt: now - 5 * 24 * hr + hr }),
+    ],
+  };
+</script>
+<script src="../media/dashboard.js"></script>
+<script>window.dispatchEvent(new MessageEvent('message', { data: { type: 'state', state: sampleState } }));</script>
+</body>
+</html>

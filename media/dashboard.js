@@ -1,0 +1,1167 @@
+// @ts-check
+const vscode = acquireVsCodeApi();
+/** @type {any} */
+let state = null;
+let historyOpen = true;
+
+window.addEventListener('message', (e) => {
+    if (e.data && e.data.type === 'state') {
+        state = e.data.state;
+        render();
+    }
+});
+vscode.postMessage({ type: 'ready' });
+setInterval(tick, 1000);
+
+/**
+ * @param {string} tag
+ * @param {Record<string, any>} [attrs]
+ * @param {...(Node|string|null|undefined|false)} children
+ */
+function h(tag, attrs, ...children) {
+    const el = document.createElement(tag);
+    for (const [k, v] of Object.entries(attrs || {})) {
+        if (v === undefined || v === null || v === false) continue;
+        if (k.startsWith('on')) el.addEventListener(k.slice(2), v);
+        else if (k === 'class') el.className = v;
+        else if (k in el && typeof v !== 'string') /** @type {any} */ (el)[k] = v;
+        else el.setAttribute(k, v === true ? '' : String(v));
+    }
+    for (const c of children) if (c !== null && c !== undefined && c !== false) el.append(c);
+    return el;
+}
+
+// An estimated moment: "at about 3:05", "tomorrow at about 9:12", "on 9 Dec at about 9:12".
+/** @param {number} t */
+function aboutAt(t) {
+    return at(t).replace(/(^|\s)at /, '$1at about ');
+}
+
+// A moment as it reads after "Resets": "at 3:47", "tomorrow at 3:47", "on 9 Dec at 6:40".
+/** @param {number} t */
+function at(t) {
+    const d = new Date(t);
+    const now = new Date();
+    const time = d.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
+    const day = (/** @type {number} */ offset) => {
+        const x = new Date(now);
+        x.setDate(now.getDate() + offset);
+        return x.toDateString();
+    };
+    if (d.toDateString() === day(0)) return `at ${time}`;
+    if (d.toDateString() === day(1)) return `tomorrow at ${time}`;
+    if (d.toDateString() === day(-1)) return `yesterday at ${time}`;
+    return `on ${d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })} at ${time}`;
+}
+
+/** @param {number} t */
+function when(t) {
+    const d = new Date(t);
+    const now = new Date();
+    const time = d.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
+    if (d.toDateString() === now.toDateString()) return time;
+    const tomorrow = new Date(now);
+    tomorrow.setDate(now.getDate() + 1);
+    if (d.toDateString() === tomorrow.toDateString()) return `tomorrow ${time}`;
+    const yesterday = new Date(now);
+    yesterday.setDate(now.getDate() - 1);
+    if (d.toDateString() === yesterday.toDateString()) return `yesterday ${time}`;
+    return `${d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}, ${time}`;
+}
+
+/** @param {number} ms */
+function countdown(ms) {
+    const s = Math.max(0, Math.floor(ms / 1000));
+    const d = Math.floor(s / 86400);
+    const hh = Math.floor((s % 86400) / 3600);
+    const mm = Math.floor((s % 3600) / 60);
+    const ss = s % 60;
+    const p = (/** @type {number} */ n) => String(n).padStart(2, '0');
+    if (d > 0) return `${d}d ${hh}h ${p(mm)}m`;
+    if (hh > 0) return `${hh}h ${p(mm)}m ${p(ss)}s`;
+    return `${mm}m ${p(ss)}s`;
+}
+
+function tick() {
+    if (!state) return;
+    const now = Date.now();
+    let crossed = false;
+    document.querySelectorAll('[data-resets]').forEach((el) => {
+        const r = Number(el.getAttribute('data-resets'));
+        if (r > now) el.textContent = countdown(r - now);
+        else if (el.getAttribute('data-done') !== '1') crossed = true;
+    });
+    // The footer's countdown to the next full check of the session files.
+    document.querySelectorAll('[data-next]').forEach((el) => {
+        const left = Math.ceil((Number(el.getAttribute('data-next')) - now) / 1000);
+        el.textContent = left > 0 ? `in ${left}s` : 'now';
+    });
+    if (crossed) render();
+}
+
+/** @param {any} p */
+function pausedCard(p) {
+    const now = Date.now();
+    const hasReset = p.resetsAt !== null && p.resetsAt <= now;
+    const other = !p.inThisWindow;
+    return h(
+        'div',
+        { class: 'card' },
+        h('div', { class: 'card-title', title: p.title }, p.title),
+        h('div', { class: 'meta' }, `${p.project} · ${p.limitLabel} · reached ${at(p.hitAt)}`),
+        p.resetsAt === null
+            ? h('div', { class: 'reset-line' }, 'Claude Code didn\'t record when this limit resets.')
+            : hasReset
+              ? h('div', { class: 'reset-line ready', 'data-resets': p.resetsAt, 'data-done': '1' }, `Reset ${at(p.resetsAt)}. Waiting for the session to continue.`)
+              : h(
+                    'div',
+                    { class: 'reset-line' },
+                    h('span', { class: 'countdown', 'data-resets': p.resetsAt }, countdown(p.resetsAt - now)),
+                    h('span', { class: 'resets-at' }, ` until it resets ${at(p.resetsAt)}`),
+                ),
+        h(
+            'div',
+            { class: 'actions' },
+            h(
+                'button',
+                {
+                    class: 'primary',
+                    title: other
+                        ? `This session belongs to ${p.project}. Opens that folder in a new window.`
+                        : `Opens the session with "${state.settings.continueMessage}" typed in. Press Enter to send it.`,
+                    onclick: () => vscode.postMessage({ type: 'continue', id: p.id }),
+                },
+                'Continue',
+            ),
+            h('button', { onclick: () => vscode.postMessage({ type: 'open', id: p.id }) }, 'Open'),
+            h(
+                'button',
+                { class: 'link', title: 'Stop showing this session here', onclick: () => vscode.postMessage({ type: 'dismiss', id: p.id }) },
+                'Dismiss',
+            ),
+        ),
+    );
+}
+
+/**
+ * @param {string} label
+ * @param {boolean} checked
+ * @param {(v: boolean) => void} onChange
+ * @param {(Node|string)[]} desc
+ */
+function toggle(label, checked, onChange, desc) {
+    return h(
+        'label',
+        { class: 'setting' },
+        h('input', { type: 'checkbox', checked, onchange: (/** @type {any} */ e) => onChange(e.target.checked) }),
+        h('span', { class: 'setting-text' }, h('span', { class: 'setting-label' }, label), h('span', { class: 'desc' }, ...desc)),
+    );
+}
+
+function settingsSection() {
+    const s = state.settings;
+    const delayMin = Math.round(s.reminderDelaySeconds / 60);
+    const delayText = s.reminderDelaySeconds < 60 ? `${s.reminderDelaySeconds} seconds` : `${delayMin} minute${delayMin === 1 ? '' : 's'}`;
+    return h(
+        'section',
+        {},
+        h('h2', {}, 'Settings'),
+        h(
+            'div',
+            { class: 'group settings-group' },
+        toggle(
+            'Continue automatically at usage limit',
+            s.autoContinue === true,
+            (v) => vscode.postMessage({ type: 'setAutoContinue', value: v }),
+            [
+                'Claude Code waits for the limit to reset, then continues the session on its own. This is Claude Code\'s own setting (',
+                h('code', {}, 'autoContinueAtUsageLimit'),
+                ' in ',
+                h('a', { href: '#', onclick: (/** @type {Event} */ e) => (e.preventDefault(), vscode.postMessage({ type: 'openSettingsFile' })) }, 'settings.json'),
+                '). The /config menu in the VS Code panel doesn\'t show it.',
+                s.autoContinue === null ? ' It isn\'t set yet, so Claude Code uses its default.' : '',
+            ],
+        ),
+        toggle(
+            'Refresh usage figures',
+            s.refreshUsageMinutes > 0,
+            (v) => vscode.postMessage({ type: 'setOption', key: 'refreshUsageMinutes', value: v ? 15 : 0 }),
+            [
+                `When the plan-limit figures are over ${s.refreshUsageMinutes > 0 ? s.refreshUsageMinutes : 15} minutes old, run Claude Code's /usage in the background to update them. It uses no tokens and saves no session.`,
+            ],
+        ),
+        toggle('Remind me at reset', s.remindAtReset, (v) => vscode.postMessage({ type: 'setOption', key: 'remindAtReset', value: v }), [
+            `If a session hasn't continued ${delayText} after its limit resets, show a notification with a Continue button.`,
+        ]),
+        h(
+            'label',
+            { class: 'setting text' },
+            h('span', { class: 'setting-label' }, 'Continue message'),
+            h('input', {
+                type: 'text',
+                value: s.continueMessage,
+                onchange: (/** @type {any} */ e) => vscode.postMessage({ type: 'setOption', key: 'continueMessage', value: e.target.value.trim() || 'Continue' }),
+            }),
+            h('span', { class: 'desc' }, 'The text the Continue button types into the session. Claude Code doesn\'t let other extensions send messages, so you press Enter yourself.'),
+        ),
+        ),
+    );
+}
+
+/** @param {any} l */
+function outcome(l) {
+    switch (l.outcome) {
+        case 'you':
+            return h('span', { class: 'badge you' }, `You continued ${at(l.continuedAt)}`);
+        case 'automatic':
+            return h('span', { class: 'badge auto', title: l.continuedVia ? `Started by: ${l.continuedVia}` : '' }, `Continued automatically ${at(l.continuedAt)}`);
+        default:
+            return Date.now() - l.hitAt > 8 * 24 * 3600_000 || state.paused.every((/** @type {any} */ p) => p.id !== l.id)
+                ? h('span', { class: 'badge none' }, 'Not continued')
+                : h('span', { class: 'badge waiting' }, 'Waiting');
+    }
+}
+
+function historySection() {
+    const rows = state.history;
+    return h(
+        'section',
+        {},
+        h(
+            'h2',
+            { class: 'collapsible section-head', onclick: () => ((historyOpen = !historyOpen), render()) },
+            h('span', {}, `${historyOpen ? '▾' : '▸'} Limit history`, h('span', { class: 'count' }, ` ${rows.length}`)),
+            lastReply() ? h('span', { class: 'updated', title: REPLY_TIP }, `Updated ${at(/** @type {number} */ (lastReply()))}`) : null,
+        ),
+        historyOpen && h('p', { class: 'desc history-scope' }, `Limits reached in the last ${state.historyDays} days.`),
+        historyOpen &&
+            (rows.length === 0
+                ? h('p', { class: 'empty' }, `No usage limits in the last ${state.historyDays} days.`)
+                : h(
+                      'ul',
+                      { class: 'history group' },
+                      ...rows.map((/** @type {any} */ l) =>
+                          h(
+                              'li',
+                              { title: l.message },
+                              h(
+                                  'div',
+                                  { class: 'row-top' },
+                                  h('span', { class: 'hit' }, when(l.hitAt)),
+                                  h(
+                                      'span',
+                                      { class: 'kind', title: l.hits > 1 ? `Reached ${l.hits} times before it reset. Each attempt before the reset stops at the limit again.` : '' },
+                                      l.hits > 1 ? `${l.limitLabel} ×${l.hits}` : l.limitLabel,
+                                  ),
+                              ),
+                              h('div', { class: 'row-title' }, `${l.project} — ${l.title}`),
+                              h(
+                                  'div',
+                                  { class: 'row-bottom' },
+                                  l.resetsAt ? h('span', { class: 'resets' }, `${l.resetsAt > Date.now() ? 'Resets' : 'Reset'} ${at(l.resetsAt)}`) : null,
+                                  outcome(l),
+                              ),
+                          ),
+                      ),
+                  )),
+    );
+}
+
+// A section heading with, on the right, when its figures last changed.
+/**
+ * @param {string} title
+ * @param {number | null | undefined} t
+ * @param {string} tip
+ */
+function sectionHead(title, t, tip) {
+    return h('h2', { class: 'section-head' }, h('span', {}, title), t ? h('span', { class: 'updated', title: tip }, `Updated ${at(t)}`) : null);
+}
+
+/** @returns {number | null} */
+function lastReply() {
+    return state.usage && state.usage.lastReplyAt ? state.usage.lastReplyAt : null;
+}
+
+const FETCH_TIP = 'When Claude Code last checked your usage with Anthropic. It checks roughly every half hour while it\'s running.';
+const REPLY_TIP = 'Your latest Claude Code reply on this PC. The dashboard reads new replies within a second.';
+
+// ---- Usage tab ----
+
+// A group's left and right padding and border, which a chart inside it has to leave free.
+const GROUP_INSET = 26;
+
+const SVG = 'http://www.w3.org/2000/svg';
+/**
+ * @param {string} tag
+ * @param {Record<string, string|number>} [attrs]
+ * @param {...Node} children
+ */
+function svg(tag, attrs, ...children) {
+    const el = document.createElementNS(SVG, tag);
+    for (const [k, v] of Object.entries(attrs || {})) el.setAttribute(k, String(v));
+    for (const c of children) el.append(c);
+    return el;
+}
+
+/** @param {number} n */
+function compact(n) {
+    if (n >= 1e9) return `${(n / 1e9).toFixed(1)}B`;
+    if (n >= 1e6) return `${(n / 1e6).toFixed(n >= 1e7 ? 0 : 1)}M`;
+    if (n >= 1e4) return `${(n / 1e3).toFixed(0)}K`;
+    if (n >= 1e3) return `${(n / 1e3).toFixed(1)}K`;
+    return String(Math.round(n));
+}
+
+/** @param {number} n */
+function full(n) {
+    return Math.round(n).toLocaleString();
+}
+
+/** @param {number} p */
+function pct(p) {
+    return `${p < 10 && p % 1 !== 0 ? p.toFixed(1) : Math.round(p)}%`;
+}
+
+/** @param {number[]} t */
+function usedOf(t) {
+    return t[0] + t[1] + t[2];
+}
+
+/** @param {number} amount @param {string} currency */
+function money(amount, currency) {
+    try {
+        return amount.toLocaleString(undefined, { style: 'currency', currency, currencyDisplay: 'narrowSymbol' });
+    } catch {
+        return `${amount.toFixed(2)} ${currency}`;
+    }
+}
+
+/**
+ * @param {any} w
+ * @param {...(Node|null|false)} extra lines shown at the end of the group
+ */
+function meterRow(w, ...extra) {
+    const sev = w.percent >= 90 ? 'critical' : w.percent >= 75 ? 'warning' : 'normal';
+    const fill = h('div', { class: `meter-fill ${sev}` });
+    fill.style.width = `${w.percent}%`;
+    const detail = w.hasReset
+        ? h('div', { class: 'meter-detail' }, `Reset ${at(w.resetsAt)}. Claude Code updates this figure on its next check.`)
+        : w.resetsAt
+          ? h(
+                'div',
+                { class: 'meter-detail' },
+                `Resets ${at(w.resetsAt)} (in `,
+                h('span', { 'data-resets': w.resetsAt }, countdown(w.resetsAt - Date.now())),
+                ')',
+            )
+          : null;
+    const exact = typeof w.precise === 'number' && w.precise !== w.percent ? `Exactly ${w.precise}%. Like /usage, this shows the figure rounded up to a whole number.` : '';
+    return h(
+        'div',
+        { class: 'meter-row group' },
+        h('div', { class: 'meter-name' }, w.label),
+        // Used on the left, left on the right: the two ends of the bar below.
+        h(
+            'div',
+            { class: 'meter-head' },
+            h('span', { class: 'meter-figure', title: exact }, `${pct(w.percent)} used`),
+            h('span', { class: 'meter-figure' }, `${pct(100 - w.percent)} left`),
+        ),
+        h(
+            'div',
+            { class: 'meter', role: 'meter', 'aria-valuemin': 0, 'aria-valuemax': 100, 'aria-valuenow': w.percent, 'aria-label': `${w.label}: ${pct(w.percent)} used` },
+            fill,
+        ),
+        sev !== 'normal' && h('div', { class: `status ${sev}` }, sev === 'critical' ? '⛔ Almost at the limit' : '⚠ Getting close to the limit'),
+        detail,
+        // The chart first, then the text that explains it.
+        !w.hasReset && w.curve && limitChart(w),
+        !w.hasReset &&
+            h(
+                'div',
+                {
+                    class: 'meter-detail',
+                    title:
+                        'Counts input, output and cache-write tokens, from your session files.' +
+                        (w.leftAtPace !== null
+                            ? '\nThe estimate assumes the rest of the limit goes at the same number of tokens per percent as this window so far. Anthropic reports limits only as percentages, so the real figure can differ.'
+                            : ''),
+                },
+                `${compact(usedOf(w.tokens))} tokens used so far`,
+                w.leftAtPace !== null ? ` · about ${compact(w.leftAtPace)} left at this rate` : '',
+            ),
+        !w.hasReset && lastsLine(w),
+        ...extra,
+    );
+}
+
+/** @param {number} t */
+function clock(t) {
+    return new Date(t).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
+}
+
+// % of the limit used over the window: the line so far, and dashed, where the recent pace takes it.
+/** @param {any} w */
+function limitChart(w) {
+    const app = /** @type {HTMLElement} */ (document.getElementById('app'));
+    const width = Math.max(200, app.clientWidth - GROUP_INSET);
+    const height = 118;
+    const m = { left: 34, right: 10, top: 10, bottom: 18 };
+    const plotW = width - m.left - m.right;
+    const plotH = height - m.top - m.bottom;
+    const x = (/** @type {number} */ t) => m.left + ((t - w.start) / (w.end - w.start)) * plotW;
+    const y = (/** @type {number} */ p) => m.top + plotH - (p / 100) * plotH;
+    const week = w.end - w.start > 24 * 3600_000;
+    const tickTime = (/** @type {number} */ t) => (week ? new Date(t).toLocaleDateString(undefined, { day: 'numeric', month: 'short' }) : clock(t));
+    /** @type {[number, number][]} */
+    const curve = w.curve;
+    const [now, nowPct] = curve[curve.length - 1];
+    const [[, ], [endT, endPct]] = w.projection;
+    const runsOut = endPct >= 100 && endT < w.end;
+
+    const chart = svg('svg', { width, height, viewBox: `0 0 ${width} ${height}`, role: 'img', 'aria-label': `${w.label}: ${pct(nowPct)} used now; ${runsOut ? `runs out around ${clock(endT)} at the current pace` : `${pct(endPct)} at the reset at the current pace`}` });
+    for (const p of [0, 50, 100]) {
+        chart.append(svg('line', { class: p === 0 ? 'axis' : 'grid', x1: m.left, x2: width - m.right, y1: y(p), y2: y(p) }));
+        const label = svg('text', { class: 'tick', x: m.left - 6, y: y(p) + 3, 'text-anchor': 'end' });
+        label.textContent = `${p}%`;
+        chart.append(label);
+    }
+    const pts = curve.map(([t, p]) => `${x(t).toFixed(1)},${y(p).toFixed(1)}`).join(' ');
+    chart.append(svg('polygon', { class: 'area', points: `${x(curve[0][0])},${y(0)} ${pts} ${x(now)},${y(0)}` }));
+    chart.append(svg('polyline', { class: 'line', points: pts }));
+    chart.append(svg('line', { class: 'line projection', x1: x(now), y1: y(nowPct), x2: x(endT), y2: y(endPct) }));
+    chart.append(svg('circle', { class: 'dot', cx: x(now), cy: y(nowPct), r: 4 }));
+    if (runsOut) chart.append(svg('circle', { class: 'dot out', cx: x(endT), cy: y(100), r: 4 }));
+    // Time along the bottom: the window's start, now, and the reset.
+    /** @type {[number, string, string][]} */
+    const ticks = [
+        [w.start, tickTime(w.start), 'start'],
+        [now, 'Now', 'middle'],
+        [w.end, week ? tickTime(w.end) : clock(w.end), 'end'],
+    ];
+    for (const [t, text, anchor] of ticks) {
+        const tx = x(t);
+        // Skip "Now" when it would run into the start or end label.
+        if (anchor === 'middle' && (tx - m.left < 34 || width - m.right - tx < 34)) continue;
+        const label = svg('text', { class: 'tick', x: tx, y: height - 4, 'text-anchor': anchor });
+        label.textContent = text;
+        chart.append(label);
+    }
+
+    // Crosshair: the readout at the pointer's time, from the line so far or the dashed line ahead.
+    const cross = svg('line', { class: 'crosshair', x1: 0, x2: 0, y1: m.top, y2: m.top + plotH });
+    cross.style.display = 'none';
+    chart.append(cross);
+    const hit = svg('rect', { class: 'hit', x: m.left, y: m.top, width: plotW, height: plotH });
+    hit.addEventListener('mousemove', (e) => {
+        const box = chart.getBoundingClientRect();
+        const t = w.start + ((/** @type {MouseEvent} */ (e).clientX - box.left - m.left) / plotW) * (w.end - w.start);
+        let value;
+        let ahead = false;
+        if (t <= now) {
+            let k = 1;
+            while (k < curve.length - 1 && curve[k][0] < t) k++;
+            const [t0, p0] = curve[k - 1];
+            const [t1, p1] = curve[k];
+            value = t1 === t0 ? p1 : p0 + ((p1 - p0) * (t - t0)) / (t1 - t0);
+        } else if (t <= endT) {
+            ahead = true;
+            value = nowPct + ((endPct - nowPct) * (t - now)) / (endT - now);
+        } else {
+            ahead = true;
+            value = 100;
+        }
+        cross.setAttribute('x1', String(x(t)));
+        cross.setAttribute('x2', String(x(t)));
+        cross.style.display = '';
+        showTip(/** @type {MouseEvent} */ (e), [
+            h('div', { class: 'tip-title' }, `${pct(Math.max(0, Math.min(100, value)))} used`),
+            h('div', { class: 'tip-sub' }, `${week ? new Date(t).toLocaleDateString(undefined, { weekday: 'short' }) + ' ' : ''}${clock(t)}${ahead ? ' (projected)' : ''}`),
+        ]);
+    });
+    hit.addEventListener('mouseleave', () => {
+        cross.style.display = 'none';
+        hideTip();
+    });
+    chart.append(hit);
+
+    return h(
+        'div',
+        { class: 'limit-chart' },
+        h('div', { class: 'chart' }, chart),
+        h(
+            'div',
+            { class: 'legend' },
+            // Each key stays on one line with its label when the legend wraps.
+            h('span', { class: 'legend-item' }, h('span', { class: 'key key-line' }), 'Used'),
+            h('span', { class: 'legend-item' }, h('span', { class: 'key key-dash' }), 'Projected at your current pace'),
+            runsOut ? h('span', { class: 'legend-item' }, h('span', { class: 'key key-out' }), `Limit reached ${aboutAt(endT)}`) : null,
+        ),
+    );
+}
+
+/** @param {number} ms */
+function duration(ms) {
+    const m = Math.max(1, Math.round(ms / 60_000));
+    if (m < 60) return `${m}m`;
+    const hrs = Math.floor(m / 60);
+    if (hrs < 48) return `${hrs}h ${String(m % 60).padStart(2, '0')}m`;
+    return `${Math.floor(hrs / 24)}d ${hrs % 24}h`;
+}
+
+/** @param {number} n */
+function aboutReplies(n) {
+    if (n < 1) return 'not even one more reply';
+    const r = n < 20 ? Math.floor(n) : n < 100 ? Math.round(n / 5) * 5 : n < 1000 ? Math.round(n / 10) * 10 : Math.round(n / 100) * 100;
+    return `about ${r.toLocaleString()} more ${r === 1 ? 'reply' : 'replies'}`;
+}
+
+// How long the limit lasts: in time at the recent pace, and in replies at what the current conversation costs now.
+/** @param {any} w */
+function lastsLine(w) {
+    const parts = [];
+    if (w.runsOutAt !== null) {
+        parts.push(
+            'At your current pace, you\'ll reach this limit in ',
+            h('strong', {}, `about ${duration(w.runsOutAt - Date.now())}`),
+            ` (${aboutAt(w.runsOutAt)}), before it resets.`,
+        );
+    } else if (w.lastsUntilReset) {
+        parts.push('At your current pace, this limit will last until it resets.');
+    }
+    if (w.repliesLeft !== null) {
+        parts.push(` That leaves room for ${aboutReplies(w.repliesLeft)} in your current conversation.`);
+    }
+    if (parts.length === 0) return null;
+    return h(
+        'div',
+        {
+            class: 'meter-detail',
+            title:
+                'These are estimates. The time is based on how fast you used the limit over the last ' +
+                (w.label.startsWith('5-hour') ? 'hour' : 'day') +
+                '. The replies use what your latest conversation\'s last few replies cost: a long conversation re-reads its whole context on every reply, so it fits fewer. Switching model or starting a new conversation changes both.',
+        },
+        ...parts,
+    );
+}
+
+/** @param {any} snap */
+function limitsSection(snap) {
+    const stale = Date.now() - snap.fetchedAt > 2 * 3600_000;
+    // Anthropic's split of the week's use by product. Only worth a line when more than one product has use.
+    const products = snap.weeklyBreakdown.filter((/** @type {any} */ r) => r.percent > 0);
+    return h(
+        'section',
+        {},
+        sectionHead('Plan limits', snap.fetchedAt, FETCH_TIP),
+        h(
+            'p',
+            { class: 'desc as-of', title: 'Claude Code saves these figures each time it checks your usage, roughly every half hour while it\'s running.' },
+            snap.plan ? `${snap.plan} plan` : 'Your plan',
+            state.refresh && state.refresh.running ? ' · Updating…' : '',
+            state.refresh && state.refresh.error ? ` · Couldn't update: ${state.refresh.error}` : '',
+            stale ? ' · Claude Code updates these figures while it\'s running' : '',
+        ),
+        snap.fiveHour && meterRow(snap.fiveHour),
+        snap.weekly &&
+            meterRow(
+                snap.weekly,
+                products.length > 1 &&
+                    h(
+                        'div',
+                        { class: 'meter-detail' },
+                        'This week\'s usage by product: ',
+                        products.map((/** @type {any} */ r) => `${r.name} ${r.percent}%`).join(', '),
+                        '.',
+                    ),
+            ),
+        ...snap.modelWeekly.map((/** @type {any} */ w) => meterRow(w)),
+    );
+}
+
+/** @param {any} c */
+function creditsSection(c) {
+    const used = c.used ?? 0;
+    const spent = `${money(used, c.currency)} spent`;
+    /** @type {[string, string]} */
+    let figures;
+    /** @type {HTMLElement | null} */
+    let bar = null;
+    let note;
+    if (!c.enabled) {
+        figures = ['Off', spent];
+        note = `${c.offReason}.`;
+    } else if (c.limit) {
+        // Laid out like a plan limit: spent on the left, left on the right, the bar between them.
+        const p = Math.min(100, (used / c.limit) * 100);
+        const fill = h('div', { class: `meter-fill ${p >= 90 ? 'critical' : p >= 75 ? 'warning' : 'normal'}` });
+        fill.style.width = `${p}%`;
+        bar = h('div', { class: 'meter', role: 'meter', 'aria-valuemin': 0, 'aria-valuemax': 100, 'aria-valuenow': p, 'aria-label': `Usage credits: ${pct(p)} of the monthly limit spent` }, fill);
+        figures = [spent, `${money(Math.max(0, c.limit - used), c.currency)} left`];
+        note = `Monthly limit ${money(c.limit, c.currency)}.`;
+    } else {
+        figures = [spent, 'No monthly limit'];
+        note = 'Usage credits are on, with no monthly limit.';
+    }
+    return h(
+        'section',
+        {},
+        sectionHead('Usage credits', state.usage.snapshot && state.usage.snapshot.fetchedAt, FETCH_TIP),
+        h(
+            'div',
+            { class: 'meter-row group' },
+            h('div', { class: 'meter-name' }, 'This month'),
+            h('div', { class: 'meter-head' }, h('span', { class: 'meter-figure' }, figures[0]), h('span', { class: 'meter-figure' }, figures[1])),
+            bar,
+            h('div', { class: 'meter-detail' }, `${note} Credits cover usage beyond your plan limits.`),
+        ),
+    );
+}
+
+// ---- Where tokens went ----
+
+/** @type {'week' | number} the 7 days, or one day's index in state.usage.days */
+let spendPeriod = 'week';
+/** @type {string} 'all', or the id of the session the breakdown is narrowed to */
+let spendSession = 'all';
+
+/** @type {Record<string, [string, string]>} each kind of work: its name and what it covers */
+const KINDS = {
+    reload: [
+        'Reloading conversations',
+        'Writing a conversation\'s whole context to the cache again: after a break of over an hour, after a compaction, or when a session starts or resumes.',
+    ],
+    shell: ['Shell commands', 'Running commands, and the output they send back.'],
+    read: ['Reading and searching files', 'Read, Grep and Glob, and the file contents they send back.'],
+    edit: ['Editing files', 'Edit and Write: the changes Claude writes, and the confirmations.'],
+    agent: ['Subagents', 'Starting subagents, their own work, and the reports they send back.'],
+    reply: ['Claude\'s replies', 'What Claude writes to you, including its thinking.'],
+    prompt: ['Your messages', 'What you type, with the reminders Claude Code adds to it.'],
+    web: ['Web pages and searches', 'WebFetch and WebSearch, and the pages they send back.'],
+    mcp: ['MCP tools', 'Tools from MCP servers, and what they send back.'],
+    skills: ['Skills', 'Loading skills\' instructions, and following them.'],
+    tools: ['Other tools', 'Other built-in tools, such as planning, questions and scheduling.'],
+};
+
+/**
+ * @param {any[]} kinds
+ * @returns {number}
+ */
+function totalOf(kinds) {
+    return kinds.reduce((/** @type {number} */ a, /** @type {any} */ k) => a + k.used, 0);
+}
+
+/**
+ * @param {{ week: any[], days: any[][], sessions: any[] }} spend
+ * @param {any[]} days
+ */
+function spendSection(spend, days) {
+    const ofPeriod = (/** @type {{ week: any[], days: any[][] }} */ x) => (spendPeriod === 'week' ? x.week : x.days[spendPeriod] ?? []);
+    const sessions = (spend.sessions || []).map((/** @type {any} */ s) => ({ ...s, used: totalOf(ofPeriod(s)) }));
+    const chosen = sessions.find((/** @type {any} */ s) => s.id === spendSession);
+    if (!chosen) spendSession = 'all';
+    const kinds = chosen ? ofPeriod(chosen) : ofPeriod(spend);
+    const total = kinds.reduce((/** @type {number} */ a, /** @type {any} */ k) => a + k.used, 0);
+    const max = kinds.length ? kinds[0].used : 1;
+    const dayName = (/** @type {number} */ i) =>
+        i === days.length - 1 ? 'Today' : new Date(days[i].start).toLocaleDateString(undefined, { weekday: 'long', month: 'short', day: 'numeric' });
+    const picker = h(
+        'select',
+        {
+            class: 'period',
+            'aria-label': 'Period',
+            onchange: (/** @type {any} */ e) => {
+                spendPeriod = e.target.value === 'week' ? 'week' : Number(e.target.value);
+                render();
+            },
+        },
+        h('option', { value: 'week', selected: spendPeriod === 'week' }, 'Last 7 days'),
+        ...days.map((_, i) => days.length - 1 - i).map((i) => h('option', { value: String(i), selected: spendPeriod === i }, dayName(i))),
+    );
+    const sessionPicker = h(
+        'select',
+        {
+            class: 'period session-picker',
+            'aria-label': 'Session',
+            onchange: (/** @type {any} */ e) => {
+                spendSession = e.target.value;
+                render();
+            },
+        },
+        h('option', { value: 'all', selected: spendSession === 'all' }, 'All sessions from the last 7 days'),
+        ...sessions.map((/** @type {any} */ s) => h('option', { value: s.id, selected: s.id === spendSession }, `${s.title} (${s.project})`)),
+    );
+    // The sessions of the period, largest first: a click narrows the breakdown above to that session.
+    const ranked = sessions.filter((/** @type {any} */ s) => s.used > 0).sort((/** @type {any} */ a, /** @type {any} */ b) => b.used - a.used);
+    const topSession = ranked.length ? ranked[0].used : 1;
+    const periodTotal = totalOf(ofPeriod(spend));
+    const bySession =
+        ranked.length === 0
+            ? null
+            : h(
+                  'div',
+                  { class: 'by-session' },
+                  h('div', { class: 'sub-head' }, 'By session'),
+                  h(
+                      'p',
+                      { class: 'desc session-scope' },
+                      spendPeriod === 'week'
+                          ? 'Sessions used in the last 7 days.'
+                          : `${spendPeriod === days.length - 1 ? 'Sessions used today' : `Sessions used on ${dayName(/** @type {number} */ (spendPeriod))}`}. Only the last 7 days are shown.`,
+                  ),
+                  ...ranked.map((/** @type {any} */ s) => {
+                      const bar = h('div', { class: s.id === spendSession || spendSession === 'all' ? 'spend-bar session-bar' : 'spend-bar session-bar dim' });
+                      bar.style.width = `${Math.max(1, (s.used / topSession) * 100)}%`;
+                      const row = h(
+                          'div',
+                          {
+                              class: s.id === spendSession ? 'spend-row session selected' : 'spend-row session',
+                              tabindex: 0,
+                              role: 'button',
+                              'aria-pressed': s.id === spendSession ? 'true' : 'false',
+                              onclick: () => {
+                                  spendSession = spendSession === s.id ? 'all' : s.id;
+                                  hideTip();
+                                  render();
+                              },
+                          },
+                          h(
+                              'div',
+                              { class: 'meter-head' },
+                              h('span', { class: 'session-title' }, s.title),
+                              h('span', { class: 'spend-figure' }, `${compact(s.used)} · ${pct(periodTotal ? (s.used / periodTotal) * 100 : 0)}`),
+                          ),
+                          h('div', { class: 'session-project' }, s.project),
+                          bar,
+                      );
+                      row.addEventListener('mousemove', (e) =>
+                          showTip(/** @type {MouseEvent} */ (e), [
+                              h('div', { class: 'tip-title' }, `${full(s.used)} tokens`),
+                              h('div', {}, s.title),
+                              h('div', { class: 'tip-sub' }, `${s.project} · last used ${when(s.lastAt)}`),
+                              ...ofPeriod(s)
+                                  .slice(0, 3)
+                                  .map((/** @type {any} */ k) => h('div', { class: 'tip-sub' }, `${(KINDS[k.key] ?? [k.key])[0]}: ${full(k.used)}`)),
+                              h('div', { class: 'tip-sub' }, s.id === spendSession ? 'Click to show all sessions above.' : 'Click to see this session above.'),
+                          ]),
+                      );
+                      row.addEventListener('mouseleave', hideTip);
+                      return row;
+                  }),
+              );
+    return h(
+        'section',
+        {},
+        sectionHead('Where tokens went', lastReply(), REPLY_TIP),
+        h(
+            'div',
+            { class: 'group' },
+            h('div', { class: 'meter-head' }, picker, h('span', { class: 'meter-figure' }, `${compact(total)} used`)),
+            sessions.length > 0 && sessionPicker,
+            kinds.length === 0
+                ? h('p', { class: 'empty' }, 'No tokens used in this period.')
+                : h(
+                      'div',
+                      { class: 'spend-list' },
+                      ...kinds.map((/** @type {any} */ k) => {
+                          const [name, about] = KINDS[k.key] ?? [k.key, ''];
+                          const bar = h('div', { class: `spend-bar kind-${k.key}` });
+                          bar.style.width = `${Math.max(1, (k.used / max) * 100)}%`;
+                          const row = h(
+                              'div',
+                              { class: 'spend-row', tabindex: 0 },
+                              h('div', { class: 'meter-head' }, h('span', {}, name), h('span', { class: 'spend-figure' }, `${compact(k.used)} · ${pct((k.used / total) * 100)}`)),
+                              bar,
+                          );
+                          const tip = (/** @type {MouseEvent} */ e) =>
+                              showTip(e, [
+                                  h('div', { class: 'tip-title' }, `${full(k.used)} tokens`),
+                                  h('div', {}, name),
+                                  h('div', { class: 'tip-sub' }, about),
+                                  ...k.items.slice(0, 5).map((/** @type {any} */ it) => h('div', { class: 'tip-sub' }, `${it.name}: ${full(it.used)}`)),
+                                  h('div', { class: 'tip-sub' }, `Cache reads ${full(k.cacheReads)} (not included above)`),
+                              ]);
+                          row.addEventListener('mousemove', tip);
+                          row.addEventListener('mouseleave', hideTip);
+                          return row;
+                      }),
+                  ),
+            h(
+                'p',
+                { class: 'desc chart-note' },
+                'Each request\'s output counts toward what Claude did (a reply, or the tool it called). Its input counts toward what it received: your message, or the result of the tool called before. Click a day in the chart above to see that day, or a session below to see that session.',
+            ),
+            bySession,
+        ),
+    );
+}
+
+let showTable = false;
+/** @type {HTMLElement | null} */
+let tooltip = null;
+
+/** @param {MouseEvent} e @param {Node[]} lines */
+function showTip(e, lines) {
+    if (!tooltip) {
+        tooltip = h('div', { class: 'tooltip', role: 'tooltip' });
+        document.body.append(tooltip);
+    }
+    tooltip.replaceChildren(...lines);
+    tooltip.style.display = 'block';
+    const r = tooltip.getBoundingClientRect();
+    const x = Math.min(e.clientX + 12, window.innerWidth - r.width - 4);
+    const y = e.clientY - r.height - 10 < 0 ? e.clientY + 14 : e.clientY - r.height - 10;
+    tooltip.style.left = `${Math.max(4, x)}px`;
+    tooltip.style.top = `${y}px`;
+}
+
+function hideTip() {
+    if (tooltip) tooltip.style.display = 'none';
+}
+
+/** @param {number} max */
+function niceMax(max) {
+    if (max <= 0) return 1;
+    const p = Math.pow(10, Math.floor(Math.log10(max)));
+    for (const m of [1, 2, 2.5, 3, 4, 5, 6, 8, 10]) if (m * p >= max) return m * p;
+    return 10 * p;
+}
+
+/** @param {any[]} days */
+function tokensSection(days) {
+    const app = /** @type {HTMLElement} */ (document.getElementById('app'));
+    const width = Math.max(200, app.clientWidth - GROUP_INSET);
+    const height = 150;
+    const m = { left: 34, right: 4, top: 18, bottom: 20 };
+    const plotW = width - m.left - m.right;
+    const plotH = height - m.top - m.bottom;
+    const values = days.map((d) => usedOf(d.tokens));
+    const top = niceMax(Math.max(...values));
+    const y = (/** @type {number} */ v) => m.top + plotH - (v / top) * plotH;
+    const band = plotW / days.length;
+    const barW = Math.min(24, band * 0.6);
+    const todayIdx = days.length - 1;
+
+    const chart = svg('svg', { width, height, viewBox: `0 0 ${width} ${height}`, role: 'img', 'aria-label': 'Tokens used per day, last 7 days' });
+    for (const t of [0, top / 2, top]) {
+        chart.append(svg('line', { class: t === 0 ? 'axis' : 'grid', x1: m.left, x2: width - m.right, y1: y(t), y2: y(t) }));
+        const label = svg('text', { class: 'tick', x: m.left - 6, y: y(t) + 4, 'text-anchor': 'end' });
+        label.textContent = compact(t);
+        chart.append(label);
+    }
+    days.forEach((d, i) => {
+        const v = values[i];
+        const cx = m.left + band * i + band / 2;
+        const x0 = cx - barW / 2;
+        const yTop = y(v);
+        const r = Math.min(4, (m.top + plotH - yTop) / 2, barW / 2);
+        if (v > 0) {
+            // Rounded at the data end, square at the baseline.
+            const base = m.top + plotH;
+            chart.append(
+                svg('path', {
+                    // With a day picked for "Where tokens went", the other days step back.
+                    class: spendPeriod !== 'week' && spendPeriod !== i ? 'bar dim' : 'bar',
+                    d: `M${x0},${base} V${yTop + r} Q${x0},${yTop} ${x0 + r},${yTop} H${x0 + barW - r} Q${x0 + barW},${yTop} ${x0 + barW},${yTop + r} V${base} Z`,
+                }),
+            );
+        }
+        const day = new Date(d.start);
+        const lbl = svg('text', { class: 'tick', x: cx, y: height - 5, 'text-anchor': 'middle' });
+        lbl.textContent = i === todayIdx ? 'Today' : day.toLocaleDateString(undefined, { weekday: 'short' });
+        chart.append(lbl);
+        // Each day's total sits on its column (the user's choice: 7 values, so they stay readable).
+        const val = svg('text', { class: 'value', x: cx, y: (v > 0 ? yTop : m.top + plotH) - 5, 'text-anchor': 'middle' });
+        val.textContent = compact(v);
+        chart.append(val);
+        const hit = svg('rect', { class: 'hit', x: m.left + band * i, y: m.top, width: band, height: plotH + m.bottom });
+        hit.addEventListener('mousemove', (e) =>
+            showTip(/** @type {MouseEvent} */ (e), [
+                h('div', { class: 'tip-title' }, day.toLocaleDateString(undefined, { weekday: 'long', month: 'short', day: 'numeric' })),
+                h('div', {}, `${full(v)} tokens used`),
+                h('div', { class: 'tip-sub' }, `Input ${full(d.tokens[0])} · Output ${full(d.tokens[1])}`),
+                h('div', { class: 'tip-sub' }, `Cache writes ${full(d.tokens[2])}`),
+                h('div', { class: 'tip-sub' }, `Cache reads ${full(d.tokens[3])} (not included above)`),
+                h('div', { class: 'tip-sub' }, spendPeriod === i ? 'Click again to show all 7 days below.' : 'Click to see below where they went.'),
+            ]),
+        );
+        hit.addEventListener('mouseleave', hideTip);
+        hit.addEventListener('click', () => {
+            spendPeriod = spendPeriod === i ? 'week' : i;
+            hideTip();
+            render();
+        });
+        chart.append(hit);
+    });
+
+    const week = values.reduce((a, b) => a + b, 0);
+    return h(
+        'section',
+        {},
+        sectionHead('Tokens used, last 7 days', lastReply(), REPLY_TIP),
+        h(
+            'div',
+            { class: 'group' },
+        // The totals sit above the chart the way a limit's "% left" sits above its bar.
+        h(
+            'div',
+            { class: 'meter-head', title: `${full(week)} tokens in 7 days, ${full(values[todayIdx])} today` },
+            h('span', { class: 'meter-figure' }, `${compact(values[todayIdx])} today`),
+            h('span', { class: 'meter-figure' }, `${compact(week)} this week`),
+        ),
+        showTable
+            ? h(
+                  'table',
+                  { class: 'data' },
+                  h('thead', {}, h('tr', {}, h('th', {}, 'Day'), h('th', {}, 'Used'), h('th', {}, 'Cache reads'))),
+                  h(
+                      'tbody',
+                      {},
+                      ...days.map((d, i) =>
+                          h(
+                              'tr',
+                              {},
+                              h('td', {}, new Date(d.start).toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' })),
+                              h('td', {}, full(values[i])),
+                              h('td', {}, full(d.tokens[3])),
+                          ),
+                      ),
+                  ),
+              )
+            : h('div', { class: 'chart' }, chart),
+        h('p', { class: 'desc chart-note' }, 'Counts input, output and cache-write tokens. Hover over a day to see cache reads.'),
+        h(
+            'a',
+            { href: '#', class: 'small-link', onclick: (/** @type {Event} */ e) => (e.preventDefault(), (showTable = !showTable), render()) },
+            showTable ? 'Show as chart' : 'Show as table',
+        ),
+        ),
+    );
+}
+
+// ---- Conversation caches ----
+
+// Each conversation used in the last day, with when its cache expires. A message after that reloads the whole
+// context (the biggest kind in "Where tokens went"), so it pays to send it before, or to start fresh with /clear.
+/** @param {any[]} caches */
+function cacheSection(caches) {
+    const now = Date.now();
+    const live = caches.filter((c) => c.expiresAt > now).sort((a, b) => a.expiresAt - b.expiresAt);
+    const expired = caches.filter((c) => c.expiresAt <= now);
+    const row = (/** @type {any} */ c, /** @type {boolean} */ isLive) => {
+        const soon = isLive && c.expiresAt - now <= 10 * 60_000;
+        return h(
+            'div',
+            { class: 'cache-row' },
+            h(
+                'div',
+                { class: 'meter-head' },
+                h('span', { class: 'session-title' }, c.title),
+                isLive
+                    ? h('span', { class: soon ? 'cache-left soon' : 'cache-left' }, soon ? '⚠ ' : '', h('span', { 'data-resets': c.expiresAt }, countdown(c.expiresAt - now)))
+                    : h('span', { class: 'cache-left gone' }, 'Expired'),
+            ),
+            h('div', { class: 'session-project' }, c.project),
+            h(
+                'div',
+                { class: 'meter-detail' },
+                isLive
+                    ? `Context ${compact(c.context)} tokens · cache expires ${aboutAt(c.expiresAt)}. ` +
+                          (soon ? 'Send your next message before then, or it reloads the whole context.' : '')
+                    : `Expired ${at(c.expiresAt)}. Your next message here reloads about ${compact(c.context)} tokens; starting fresh with /clear costs far less.`,
+            ),
+        );
+    };
+    return h(
+        'section',
+        {},
+        sectionHead('Conversation caches', lastReply(), REPLY_TIP),
+        h(
+            'div',
+            { class: 'group' },
+            caches.length === 0 ? h('p', { class: 'empty' }, 'No conversations in the last day.') : null,
+            ...live.map((c) => row(c, true)),
+            ...expired.map((c) => row(c, false)),
+            h(
+                'p',
+                { class: 'desc chart-note' },
+                'Anthropic keeps a conversation' + "'" + 's context cached for an hour after its last request. A message after that writes the whole context again (a reload), which was the biggest share of your tokens this week. Times are about a minute late at most: they count from when each reply was saved.',
+            ),
+        ),
+    );
+}
+
+// ---- Claude Code's tips ----
+
+// The tips /usage gives ("What's contributing to your usage?"), saved from the dashboard's background runs.
+/** @param {any} report */
+function tipsSection(report) {
+    if (!report || !report.periods || report.periods.length === 0) return null;
+    const label = (/** @type {string} */ l) => l.replace(/^Last 24h$/, 'Last 24 hours').replace(/^Last 7d$/, 'Last 7 days');
+    return h(
+        'section',
+        {},
+        sectionHead('Claude Code' + "'" + 's tips', report.at, 'From Claude Code' + "'" + 's /usage, which the dashboard runs in the background.'),
+        h(
+            'div',
+            { class: 'group' },
+            ...report.periods.map((/** @type {any} */ p, /** @type {number} */ i) =>
+                h(
+                    'div',
+                    { class: i ? 'tips-period later' : 'tips-period' },
+                    h('div', { class: 'sub-head' }, `${label(p.label)} · ${p.summary}`),
+                    ...p.tips.map((/** @type {any} */ t) =>
+                        h(
+                            'div',
+                            { class: 'tip-row' },
+                            h('span', { class: 'tip-pct' }, `${t.percent}%`),
+                            h('span', { class: 'tip-text' }, t.text, t.detail ? h('span', { class: 'tip-detail' }, ` · ${t.detail}`) : null),
+                        ),
+                    ),
+                    ...p.notes.map((/** @type {string} */ n) => h('div', { class: 'meter-detail' }, n)),
+                ),
+            ),
+            h(
+                'p',
+                { class: 'desc chart-note' },
+                'The share of your usage each tip applies to, as Claude Code works it out from the sessions on this PC. Approximate, and the shares overlap.',
+            ),
+        ),
+    );
+}
+
+// ---- Sign-in warning ----
+
+// Claude Code warns on /usage when its sign-in ends soon; shown on every tab until a run no longer warns.
+function signInBanner() {
+    const r = state.usage && state.usage.report;
+    if (!r || !r.signInWarning) return null;
+    const m = /between (\d{4}-\d{2}-\d{2}) and (\d{4}-\d{2}-\d{2})(?: \(([^)]*)\))?/.exec(r.signInWarning);
+    const day = (/** @type {string} */ d) => new Date(`${d}T12:00:00`).toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
+    const when = m ? `between ${day(m[1])} and ${day(m[2])}${m[3] ? ` (${m[3]})` : ''}` : null;
+    return h(
+        'div',
+        { class: 'banner', role: 'alert', title: `Claude Code: ${r.signInWarning}` },
+        h('strong', {}, '⚠ Claude Code sign-in ends soon. '),
+        when ? `It ends ${when}. ` : `${r.signInWarning} `,
+        'Sign in again before then: run ',
+        h('code', {}, 'claude auth login'),
+        ' in a terminal, or sign out and back in from the Claude Code panel.',
+    );
+}
+
+function usageTab() {
+    const snap = state.usage.snapshot;
+    return [
+        snap
+            ? limitsSection(snap)
+            : h(
+                  'section',
+                  {},
+                  h('h2', {}, 'Plan limits'),
+                  h('p', { class: 'empty' }, 'No usage figures yet. Claude Code saves them when it checks your usage, which it does while it\'s running.'),
+              ),
+        snap && creditsSection(snap.credits),
+        tokensSection(state.usage.days),
+        spendSection(state.usage.spend, state.usage.days),
+        cacheSection(state.usage.caches || []),
+    ];
+}
+
+// ---- Tabs ----
+
+/** @type {'usage'|'limits'|'tips'|'settings'} */
+let tab = (vscode.getState() || {}).tab || 'usage';
+
+/** @param {'usage'|'limits'|'tips'|'settings'} t */
+function selectTab(t) {
+    tab = t;
+    vscode.setState({ ...(vscode.getState() || {}), tab });
+    hideTip();
+    render();
+}
+
+function tabBar() {
+    const waiting = state.paused.length;
+    /** @type {[ 'usage'|'limits'|'tips'|'settings', string ][]} */
+    const tabs = [
+        ['usage', 'Usage'],
+        ['tips', 'Tips'],
+        ['limits', waiting ? `Limits (${waiting})` : 'Limits'],
+        ['settings', 'Settings'],
+    ];
+    return h(
+        'nav',
+        { class: 'tabs', role: 'tablist' },
+        ...tabs.map(([id, label]) =>
+            h('button', { role: 'tab', class: id === tab ? 'tab selected' : 'tab', 'aria-selected': id === tab ? 'true' : 'false', onclick: () => selectTab(id) }, label),
+        ),
+    );
+}
+
+function render() {
+    if (!state) return;
+    const app = /** @type {HTMLElement} */ (document.getElementById('app'));
+    const active = document.activeElement;
+    // Don't redraw under the user's typing in the text box.
+    if (active && active.tagName === 'INPUT' && /** @type {HTMLInputElement} */ (active).type === 'text') return;
+    const scanning = state.scanning.total > 0;
+    /** @type {(Node|null|false)[]} */
+    let body;
+    if (tab === 'usage') body = usageTab();
+    else if (tab === 'limits')
+        body = [
+            h(
+                'section',
+                {},
+                sectionHead('Waiting for reset', lastReply(), REPLY_TIP),
+                state.paused.length === 0
+                    ? h('p', { class: 'empty' }, scanning ? 'Reading your Claude Code sessions…' : 'No session is waiting for a usage limit to reset.')
+                    : h('div', { class: 'cards' }, ...state.paused.map(pausedCard)),
+            ),
+            historySection(),
+        ];
+    else if (tab === 'tips')
+        body = [
+            tipsSection(state.usage.report) ??
+                h(
+                    'section',
+                    {},
+                    h('h2', {}, 'Claude Code' + "'" + 's tips'),
+                    h('p', { class: 'empty' }, 'No tips yet. The dashboard gets them from Claude Code' + "'" + 's /usage, which it runs in the background when Refresh usage figures is on (Settings tab).'),
+                ),
+        ];
+    else body = [settingsSection()];
+    app.replaceChildren(
+        ...[signInBanner()].filter((x) => x),
+        tabBar(),
+        ...body.filter((x) => x),
+        h(
+            'footer',
+            {},
+            scanning ? `Reading session files (${state.scanning.done} of ${state.scanning.total})…` : 'Session files are up to date.',
+            !scanning && state.scanning.nextSweepAt
+                ? h(
+                      'span',
+                      { title: 'The dashboard reads each change as soon as Claude Code writes it. Once a minute it also checks every file, in case it missed one.' },
+                      ' Next full check ',
+                      h('span', { 'data-next': state.scanning.nextSweepAt }, `in ${Math.max(0, Math.ceil((state.scanning.nextSweepAt - Date.now()) / 1000))}s`),
+                      '.',
+                  )
+                : null,
+            ' ',
+            h('a', { href: '#', onclick: (/** @type {Event} */ e) => (e.preventDefault(), vscode.postMessage({ type: 'rescan' })) }, 'Rescan'),
+        ),
+    );
+}
+
+// The chart is drawn to the view's width: redraw it when the sidebar is resized.
+let lastWidth = 0;
+new ResizeObserver(() => {
+    const w = /** @type {HTMLElement} */ (document.getElementById('app')).clientWidth;
+    if (Math.abs(w - lastWidth) > 4) {
+        lastWidth = w;
+        if (tab === 'usage') render();
+    }
+}).observe(/** @type {HTMLElement} */ (document.getElementById('app')));

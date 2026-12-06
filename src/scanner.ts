@@ -1,0 +1,571 @@
+import * as fs from 'fs';
+import * as os from 'os';
+import * as path from 'path';
+import { EventEmitter } from 'events';
+
+// One usage limit that stopped a session: the record Claude Code writes when a request is refused with a
+// rate_limit error (a synthetic assistant message with quotaLimits.resetsAt in Unix seconds).
+export interface LimitEvent {
+    id: string;                 // the record's uuid
+    sessionId: string;
+    hitAt: number;              // ms
+    resetsAt: number | null;    // ms
+    limitType: string | null;   // five_hour, seven_day, ...
+    message: string;            // what Claude Code showed, e.g. "You've hit your 5-hour limit · resets 4:50am"
+    cwd: string | null;
+    // How the session went on after the limit. "superseded": the limit was hit again before anyone continued.
+    outcome: 'waiting' | 'you' | 'automatic' | 'superseded';
+    continuedAt: number | null;
+    continuedVia: string | null; // the next prompt's origin kind, when it wasn't typed by the user
+}
+
+// Token counts: input, output, cache writes, cache reads, and the number of replies they came from.
+export type Tokens = [number, number, number, number, number];
+
+export const NO_TOKENS = (): Tokens => [0, 0, 0, 0, 0];
+
+// What a reply costs relative to its input tokens, at Anthropic's prices: output 5x, cache writes 2x (Claude Code
+// caches for an hour), cache reads 0.1x. Cache reads grow with the conversation, since every reply re-reads the whole
+// context, so this is what makes a long conversation cost more per reply.
+export function costOf(t: Tokens): number {
+    return t[0] + 5 * t[1] + 2 * t[2] + 0.1 * t[3];
+}
+
+export const BUCKET_MS = 10 * 60_000;
+
+export interface SessionFile {
+    file: string;
+    // A session's own file, or one of its subagents' files (only their tokens are read).
+    kind: 'session' | 'subagent';
+    sessionId: string;
+    size: number;
+    mtimeMs: number;
+    offset: number;             // bytes read so far, always at the start of a line
+    aiTitle: string | null;
+    customTitle: string | null;
+    lastPrompt: string | null;
+    limits: LimitEvent[];
+    // Tokens per 10-minute bucket (key: the bucket's start in ms). A streamed reply is written as several records
+    // carrying the same message id and usage, so a reply is held in `pending` until the next one starts.
+    tokens: Record<string, Tokens>;
+    pending: { id: string; bucket: number; t: Tokens; at: number; feed: string; actions: string[] } | null;
+    // Tokens per 15-minute block (key: its start in ms) and per kind of work (see kindOfTool): what each request's input
+    // and cache writes carried (`feed`: the user's message, or the result of the tool called before), and what its
+    // output was (a reply, or the tool it called).
+    kinds: Record<string, Record<string, Tokens>>;
+    feed: string;
+    lastAt: number;             // the latest reply's time (ms)
+    mainAt: number;             // the latest main-conversation request's time (ms)
+    context: number;            // that request's context: input, cache writes and cache reads
+    cacheTtlMs: number;         // how long its cache lives without use
+    lastModel: string | null;
+    // The cost (costOf) of the last few replies in the main conversation, newest last.
+    recent: { id: string; at: number; cost: number }[];
+    cwd: string | null;         // the folder of the session's latest reply
+    // Replies per folder (key: the folder in lower case on Windows; value: [replies, the folder as written]). The
+    // session's project is the folder most of its replies ran in: a session can start in one folder and move.
+    cwds: Record<string, [number, string]>;
+}
+
+const CACHE_VERSION = 10;
+
+// How often every session file is checked, in case the file watcher missed a change.
+const SWEEP_MS = 60_000;
+
+export function claudeHome(): string {
+    return process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude');
+}
+
+export function projectsDir(): string {
+    return path.join(claudeHome(), 'projects');
+}
+
+// Byte patterns checked on each raw line before any JSON parsing: session files run to hundreds of MB.
+const RATE_LIMIT = Buffer.from('"rate_limit"');
+const AI_TITLE = Buffer.from('"type":"ai-title"');
+const CUSTOM_TITLE = Buffer.from('"type":"custom-title"');
+const LAST_PROMPT = Buffer.from('"type":"last-prompt"');
+const TYPE_USER = Buffer.from('"type":"user"');
+const TYPE_ASSISTANT = Buffer.from('"type":"assistant"');
+const USAGE = Buffer.from('"usage":{');
+const TOOL_RESULT = Buffer.from('"tool_result"');
+const IS_META = Buffer.from('"isMeta":true');
+
+// Per-kind tokens are kept in 15-minute blocks: every timezone's midnight falls on one, so a day never shares a block.
+export const KIND_BUCKET_MS = 15 * 60_000;
+
+// The kind of work a tool call is, for the "Where tokens went" chart.
+export function kindOfTool(name: string, input: any): string {
+    if (name.startsWith('mcp__')) return `mcp:${name.split('__')[1] || 'other'}`;
+    switch (name) {
+        case 'Bash':
+        case 'PowerShell':
+        case 'BashOutput':
+        case 'KillShell':
+        case 'Monitor':
+            return 'shell';
+        case 'Read':
+        case 'Grep':
+        case 'Glob':
+        case 'LS':
+        case 'NotebookRead':
+            return 'read';
+        case 'Edit':
+        case 'Write':
+        case 'MultiEdit':
+        case 'NotebookEdit':
+            return 'edit';
+        case 'WebFetch':
+        case 'WebSearch':
+            return 'web';
+        case 'Skill':
+            return `skill:${typeof input?.skill === 'string' ? input.skill : 'other'}`;
+        case 'Agent':
+        case 'Task':
+            return 'agent';
+        default:
+            return `tool:${name}`;
+    }
+}
+
+function textOf(content: unknown): string {
+    if (typeof content === 'string') return content;
+    if (Array.isArray(content)) {
+        return content
+            .map((c) => (c && typeof c === 'object' && typeof (c as { text?: unknown }).text === 'string' ? (c as { text: string }).text : ''))
+            .join(' ');
+    }
+    return '';
+}
+
+function openLimit(s: SessionFile): LimitEvent | undefined {
+    const last = s.limits[s.limits.length - 1];
+    return last && last.outcome === 'waiting' ? last : undefined;
+}
+
+function addTokens(s: SessionFile, bucket: number, t: Tokens): void {
+    const cur = s.tokens[bucket] ?? (s.tokens[bucket] = NO_TOKENS());
+    for (let i = 0; i < cur.length; i++) cur[i] += t[i];
+}
+
+function addKind(s: SessionFile, hour: number, kind: string, t: Tokens): void {
+    const h = s.kinds[hour] ?? (s.kinds[hour] = {});
+    const cur = h[kind] ?? (h[kind] = NO_TOKENS());
+    for (let i = 0; i < cur.length; i++) cur[i] += t[i];
+}
+
+// Splits a finished reply by kind: input, cache writes and cache reads to what fed it, output to what it did.
+function kindsOfReply(p: NonNullable<SessionFile['pending']>, kindOf: string): [string, Tokens][] {
+    const t = p.t;
+    const did = p.actions.length ? p.actions : [kindOf];
+    // A request that writes more to the cache than it reads from it is reloading the conversation: the cache expired
+    // (an hour's break), the conversation was compacted, or a session started or resumed. Most of a "message" is
+    // that, not what was typed.
+    const feed = t[2] > 20_000 && t[3] < t[2] ? 'reload' : p.feed;
+    const out: [string, Tokens][] = [[feed, [t[0], 0, t[2], t[3], 0]]];
+    for (const a of did) out.push([a, [0, t[1] / did.length, 0, 0, 1 / did.length]]);
+    return out;
+}
+
+function commitPending(s: SessionFile): void {
+    const p = s.pending;
+    if (!p) return;
+    addTokens(s, p.bucket, p.t);
+    const hour = Math.floor(p.at / KIND_BUCKET_MS) * KIND_BUCKET_MS;
+    for (const [k, t] of kindsOfReply(p, s.kind === 'subagent' ? 'agent' : 'reply')) addKind(s, hour, k, t);
+    // A reply that called tools feeds the next request with their results.
+    if (p.actions.length) s.feed = p.actions[0];
+    s.pending = null;
+}
+
+let tokenRecords = 0;
+
+function countTokens(s: SessionFile, r: any): void {
+    const m = r.message;
+    const u = m?.usage;
+    if (!u || typeof m.id !== 'string' || m.model === '<synthetic>') return;
+    const at = Date.parse(r.timestamp);
+    if (!at) return;
+    const t: Tokens = [u.input_tokens || 0, u.output_tokens || 0, u.cache_creation_input_tokens || 0, u.cache_read_input_tokens || 0, 1];
+    // A streamed reply comes as several records with the same id: one per content block, each with the usage.
+    const tools: string[] = (Array.isArray(m.content) ? m.content : [])
+        .filter((c: any) => c && c.type === 'tool_use' && typeof c.name === 'string')
+        .map((c: any) => (s.kind === 'subagent' ? 'agent' : kindOfTool(c.name, c.input)));
+    if (s.pending && s.pending.id === m.id) {
+        s.pending.t = t;
+        s.pending.actions.push(...tools);
+    } else {
+        commitPending(s);
+        s.pending = { id: m.id, bucket: Math.floor(at / BUCKET_MS) * BUCKET_MS, t, at, feed: s.kind === 'subagent' ? 'agent' : s.feed, actions: tools };
+    }
+    tokenRecords++;
+    if (at > s.lastAt) s.lastAt = at;
+    if (typeof m.model === 'string') s.lastModel = m.model;
+    // The folder of the latest reply: a session can start in one folder and be resumed from its project's.
+    if (typeof r.cwd === 'string') {
+        s.cwd = r.cwd;
+        const key = process.platform === 'win32' ? r.cwd.toLowerCase() : r.cwd;
+        const c = s.cwds[key] ?? (s.cwds[key] = [0, r.cwd]);
+        c[0]++;
+    }
+    if (s.kind === 'session' && !r.isSidechain) {
+        // The conversation's cache: what the latest request sent (its context), and how long Anthropic keeps it
+        // (an hour, or five minutes, by which cache the request wrote to; a request that wrote nothing keeps the last).
+        s.mainAt = at;
+        s.context = t[0] + t[2] + t[3];
+        const cc = u.cache_creation;
+        if (cc && (cc.ephemeral_1h_input_tokens || 0) > 0) s.cacheTtlMs = 3600_000;
+        else if (cc && (cc.ephemeral_5m_input_tokens || 0) > 0) s.cacheTtlMs = 300_000;
+        const last = s.recent[s.recent.length - 1];
+        if (last && last.id === m.id) last.cost = costOf(t);
+        else {
+            s.recent.push({ id: m.id, at, cost: costOf(t) });
+            if (s.recent.length > 5) s.recent.shift();
+        }
+    }
+}
+
+// The file's tokens per hour and kind, with the reply still being written.
+export function kindsOf(s: SessionFile): Record<string, Record<string, Tokens>> {
+    if (!s.pending) return s.kinds;
+    const out: Record<string, Record<string, Tokens>> = {};
+    for (const [h, ks] of Object.entries(s.kinds)) out[h] = { ...ks };
+    const hour = Math.floor(s.pending.at / KIND_BUCKET_MS) * KIND_BUCKET_MS;
+    const h = out[hour] ?? (out[hour] = {});
+    for (const [k, t] of kindsOfReply(s.pending, s.kind === 'subagent' ? 'agent' : 'reply')) {
+        h[k] = (h[k] ?? NO_TOKENS()).map((v, i) => v + t[i]) as Tokens;
+    }
+    return out;
+}
+
+// The file's tokens per bucket, with the reply still being written.
+export function tokensOf(s: SessionFile): Record<string, Tokens> {
+    if (!s.pending) return s.tokens;
+    const out: Record<string, Tokens> = { ...s.tokens };
+    const cur = out[s.pending.bucket] ?? NO_TOKENS();
+    out[s.pending.bucket] = cur.map((v, i) => v + s.pending!.t[i]) as Tokens;
+    return out;
+}
+
+function handleLine(s: SessionFile, line: Buffer): void {
+    const isUsage = line.indexOf(USAGE) !== -1 && line.indexOf(TYPE_ASSISTANT) !== -1;
+    if (s.kind === 'subagent') {
+        if (!isUsage) return;
+        try {
+            const r = JSON.parse(line.toString('utf8'));
+            if (r?.type === 'assistant') countTokens(s, r);
+        } catch {
+            // A broken line: skip it.
+        }
+        return;
+    }
+    // A message of the user's (not a tool's result, not a hidden reminder) feeds the next request.
+    if (!isUsage && line.indexOf(TYPE_USER) !== -1 && line.indexOf(TOOL_RESULT) === -1 && line.indexOf(IS_META) === -1) s.feed = 'prompt';
+    const isLimit = line.indexOf(RATE_LIMIT) !== -1;
+    const isTitle = line.indexOf(AI_TITLE) !== -1 || line.indexOf(CUSTOM_TITLE) !== -1 || line.indexOf(LAST_PROMPT) !== -1;
+    const open = openLimit(s);
+    const isTurn = open !== undefined && (line.indexOf(TYPE_USER) !== -1 || line.indexOf(TYPE_ASSISTANT) !== -1);
+    if (!isLimit && !isTitle && !isTurn && !isUsage) return;
+
+    let r: any;
+    try {
+        r = JSON.parse(line.toString('utf8'));
+    } catch {
+        return;
+    }
+    if (!r || typeof r !== 'object') return;
+
+    switch (r.type) {
+        case 'ai-title':
+            if (typeof r.aiTitle === 'string') s.aiTitle = r.aiTitle;
+            return;
+        case 'custom-title':
+            if (typeof r.customTitle === 'string') s.customTitle = r.customTitle;
+            return;
+        case 'last-prompt':
+            if (typeof r.lastPrompt === 'string') s.lastPrompt = r.lastPrompt.replace(/\s+/g, ' ').trim().slice(0, 120);
+            return;
+    }
+    if (r.type === 'assistant') countTokens(s, r);
+    if (r.isSidechain) return;
+    const at = Date.parse(r.timestamp) || 0;
+
+    if (r.type === 'assistant' && r.error === 'rate_limit') {
+        const q = r.quotaLimits ?? r.apiErrorParams?.rate_limit_info ?? {};
+        const resets = typeof q.resetsAt === 'number' ? q.resetsAt * 1000 : null;
+        const prev = openLimit(s);
+        if (prev) {
+            prev.outcome = 'superseded';
+            prev.continuedAt = at;
+        }
+        s.limits.push({
+            id: String(r.uuid ?? `${s.sessionId}:${at}`),
+            sessionId: s.sessionId,
+            hitAt: at,
+            resetsAt: resets,
+            limitType: typeof q.rateLimitType === 'string' ? q.rateLimitType : null,
+            message: textOf(r.message?.content).trim(),
+            cwd: typeof r.cwd === 'string' ? r.cwd : null,
+            outcome: 'waiting',
+            continuedAt: null,
+            continuedVia: null,
+        });
+        return;
+    }
+
+    const lim = openLimit(s);
+    if (!lim) return;
+    if (r.type === 'user') {
+        // Hidden records (command caveats, reminders) and slash commands with their output aren't a continuation of
+        // the task. If Claude Code continues with a hidden prompt, Claude's answer after it counts instead (below).
+        if (r.isMeta) return;
+        const text = textOf(r.message?.content).trimStart();
+        if (text.startsWith('<command-') || text.startsWith('<local-command')) return;
+        const kind = r.origin && typeof r.origin.kind === 'string' ? r.origin.kind : null;
+        lim.continuedAt = at;
+        if (kind === null || kind === 'human') {
+            lim.outcome = 'you';
+        } else {
+            lim.outcome = 'automatic';
+            lim.continuedVia = kind;
+        }
+    } else if (r.type === 'assistant' && r.message?.model !== '<synthetic>') {
+        // Claude answered again without a prompt of the user's in between.
+        lim.continuedAt = at;
+        lim.outcome = 'automatic';
+    }
+}
+
+// Reads complete lines from `start` and returns the offset after the last complete line.
+function readLines(file: string, start: number, onLine: (line: Buffer) => void): Promise<number> {
+    return new Promise((resolve, reject) => {
+        let committed = start;
+        const parts: Buffer[] = [];
+        const stream = fs.createReadStream(file, { start, highWaterMark: 1 << 20 });
+        stream.on('data', (chunk: Buffer | string) => {
+            const buf = typeof chunk === 'string' ? Buffer.from(chunk) : chunk;
+            let from = 0;
+            let nl: number;
+            while ((nl = buf.indexOf(10, from)) !== -1) {
+                let line = buf.subarray(from, nl);
+                if (parts.length) {
+                    parts.push(line);
+                    line = Buffer.concat(parts);
+                    parts.length = 0;
+                }
+                committed += line.length + 1;
+                onLine(line);
+                from = nl + 1;
+            }
+            if (from < buf.length) parts.push(Buffer.from(buf.subarray(from)));
+        });
+        stream.on('error', reject);
+        stream.on('end', () => resolve(committed));
+    });
+}
+
+export interface ScanProgress {
+    done: number;
+    total: number;
+}
+
+export class Scanner extends EventEmitter {
+    private sessions = new Map<string, SessionFile>();
+    private queue: string[] = [];
+    private queued = new Set<string>();
+    private running = false;
+    private watcher: fs.FSWatcher | undefined;
+    private poll: NodeJS.Timeout | undefined;
+    private saveTimer: NodeJS.Timeout | undefined;
+    progress: ScanProgress = { done: 0, total: 0 };
+    // When the next full check of every file is due (ms). Changes the watcher sees are read at once anyway.
+    nextSweepAt = 0;
+
+    constructor(private readonly load: () => unknown, private readonly save: (data: unknown) => void) {
+        super();
+        const cached = load() as { v?: number; sessions?: SessionFile[] } | undefined;
+        if (cached?.v === CACHE_VERSION && Array.isArray(cached.sessions)) {
+            for (const s of cached.sessions) this.sessions.set(s.file, s);
+        }
+    }
+
+    all(): SessionFile[] {
+        return [...this.sessions.values()];
+    }
+
+    start(): void {
+        this.sweep();
+        try {
+            this.watcher = fs.watch(projectsDir(), { recursive: true }, (_ev, name) => {
+                if (!name) return;
+                const rel = name.toString();
+                if (!rel.endsWith('.jsonl')) return;
+                // A session's own file (<project>/<session>.jsonl) or a subagent's (<project>/<session>/subagents/x.jsonl).
+                const parts = rel.split(/[\\/]/);
+                if (parts.length === 2 || (parts.length === 4 && parts[2] === 'subagents')) this.enqueue(path.join(projectsDir(), rel));
+            });
+        } catch {
+            // No projects folder yet: the sweep picks it up later.
+        }
+        // A sweep every minute catches anything the watcher missed.
+        this.nextSweepAt = Date.now() + SWEEP_MS;
+        this.poll = setInterval(() => {
+            this.sweep();
+            this.nextSweepAt = Date.now() + SWEEP_MS;
+            this.emit('swept');
+        }, SWEEP_MS);
+    }
+
+    dispose(): void {
+        this.watcher?.close();
+        if (this.poll) clearInterval(this.poll);
+        this.flushSave();
+    }
+
+    rescan(): void {
+        this.sessions.clear();
+        this.save(undefined);
+        this.emit('changed');
+        this.sweep();
+    }
+
+    private sweep(): void {
+        let dirs: string[] = [];
+        try {
+            dirs = fs.readdirSync(projectsDir());
+        } catch {
+            return;
+        }
+        const seen = new Set<string>();
+        for (const d of dirs) {
+            let names: string[] = [];
+            try {
+                names = fs.readdirSync(path.join(projectsDir(), d));
+            } catch {
+                continue;
+            }
+            const files: string[] = [];
+            for (const n of names) {
+                if (n.endsWith('.jsonl')) {
+                    files.push(path.join(projectsDir(), d, n));
+                    continue;
+                }
+                let subs: string[] = [];
+                try {
+                    subs = fs.readdirSync(path.join(projectsDir(), d, n, 'subagents'));
+                } catch {
+                    continue;
+                }
+                for (const x of subs) if (x.endsWith('.jsonl')) files.push(path.join(projectsDir(), d, n, 'subagents', x));
+            }
+            for (const f of files) {
+                seen.add(f);
+                const known = this.sessions.get(f);
+                let st: fs.Stats;
+                try {
+                    st = fs.statSync(f);
+                } catch {
+                    continue;
+                }
+                if (!known || known.size !== st.size || known.mtimeMs !== st.mtimeMs) this.enqueue(f);
+            }
+        }
+        let removed = false;
+        for (const f of [...this.sessions.keys()]) {
+            if (!seen.has(f)) {
+                this.sessions.delete(f);
+                removed = true;
+            }
+        }
+        if (removed) {
+            this.emit('changed');
+            this.scheduleSave();
+        }
+    }
+
+    private enqueue(file: string): void {
+        if (this.queued.has(file)) return;
+        this.queued.add(file);
+        this.queue.push(file);
+        this.progress.total++;
+        void this.drain();
+    }
+
+    private async drain(): Promise<void> {
+        if (this.running) return;
+        this.running = true;
+        this.emit('progress');
+        try {
+            while (this.queue.length) {
+                const file = this.queue.shift()!;
+                this.queued.delete(file);
+                let changed = false;
+                try {
+                    changed = await this.update(file);
+                } catch {
+                    // Unreadable for now (being written, or gone): the next sweep tries again.
+                }
+                this.progress.done++;
+                if (changed) this.emit('changed');
+                if (this.progress.done % 20 === 0) this.emit('progress');
+            }
+        } finally {
+            this.running = false;
+            this.progress = { done: 0, total: 0 };
+            this.emit('progress');
+            this.scheduleSave();
+        }
+    }
+
+    private async update(file: string): Promise<boolean> {
+        const st = fs.statSync(file);
+        let s = this.sessions.get(file);
+        if (s && s.size === st.size && s.mtimeMs === st.mtimeMs) return false;
+        if (!s || st.size < s.offset) {
+            const isSubagent = path.basename(path.dirname(file)) === 'subagents';
+            s = {
+                file,
+                kind: isSubagent ? 'subagent' : 'session',
+                sessionId: isSubagent ? path.basename(path.dirname(path.dirname(file))) : path.basename(file, '.jsonl'),
+                size: 0,
+                mtimeMs: 0,
+                offset: 0,
+                aiTitle: null,
+                customTitle: null,
+                lastPrompt: null,
+                limits: [],
+                tokens: {},
+                pending: null,
+                lastModel: null,
+                recent: [],
+                kinds: {},
+                feed: 'prompt',
+                lastAt: 0,
+                mainAt: 0,
+                context: 0,
+                cacheTtlMs: 3600_000,
+                cwd: null,
+                cwds: {},
+            };
+            this.sessions.set(file, s);
+        }
+        const before = JSON.stringify([s.limits, s.aiTitle, s.customTitle]);
+        const tokensBefore = tokenRecords;
+        const session = s;
+        s.offset = await readLines(file, s.offset, (line) => handleLine(session, line));
+        s.size = st.size;
+        s.mtimeMs = st.mtimeMs;
+        return tokenRecords !== tokensBefore || JSON.stringify([s.limits, s.aiTitle, s.customTitle]) !== before;
+    }
+
+    private scheduleSave(): void {
+        if (this.saveTimer) clearTimeout(this.saveTimer);
+        this.saveTimer = setTimeout(() => this.flushSave(), 5_000);
+    }
+
+    private flushSave(): void {
+        if (this.saveTimer) clearTimeout(this.saveTimer);
+        this.saveTimer = undefined;
+        this.save({ v: CACHE_VERSION, sessions: this.all() });
+    }
+}
