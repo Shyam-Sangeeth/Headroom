@@ -22,6 +22,9 @@ has five tabs:
   history.
 - **[Settings](#settings):** billing, the usage refresh and your plan's price.
 
+The panel remembers the open tab and the choices you make in it (periods, the session you narrowed to, the table
+view, a collapsed history), also when you switch the sidebar to another view and back.
+
 Two status bar items appear when needed: a countdown while a session waits for its limit to reset, and a cache
 countdown when a conversation's cache expires within 10 minutes. Each opens its tab.
 

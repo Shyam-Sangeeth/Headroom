@@ -68,6 +68,9 @@
   every few minutes. A refresh setting under a minute counts as a minute.
 - A period menu no longer closes by itself while Claude Code is working: new figures wait until you've chosen.
 - A chart's tooltip no longer stays stuck on screen when the panel redraws while you hover it.
+- The panel keeps your choices when you switch the sidebar to another view and back: the period and session in
+  **Where tokens went**, the period in **Models and API cost**, **Show as table** and the collapsed limit history.
+  Before, only the tab was kept. A chosen day is kept by its date, so after midnight it's still the same day.
 - **Context windows** takes a conversation's model from its own replies, so a subagent's reply on another model in
   the same session file can't change the window it's measured against.
 - A session file that fails to read partway is no longer counted twice.

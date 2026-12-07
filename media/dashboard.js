@@ -2,7 +2,11 @@
 const vscode = acquireVsCodeApi();
 /** @type {any} */
 let state = null;
-let historyOpen = true;
+// VS Code unloads a hidden panel and loads it again when it's shown: the choices made in it are kept in its saved
+// state (remember()), so they survive switching the sidebar to another view and back.
+/** @type {any} */
+const saved = vscode.getState() || {};
+let historyOpen = saved.historyOpen !== false;
 
 // New figures come every few seconds while Claude Code works. Redrawing then would close a menu you're choosing from
 // or move the cursor in a text box, so the redraw waits until you leave it (or the panel loses focus).
@@ -131,7 +135,10 @@ function tick() {
     });
     // The countdowns beside "Updated at" to the next background /usage run.
     document.querySelectorAll('[data-due]').forEach((el) => {
-        el.textContent = nextIn(Number(el.getAttribute('data-due')) - now);
+        const text = nextIn(Number(el.getAttribute('data-due')) - now);
+        el.textContent = text;
+        // The pill's spoken label follows the timer too.
+        el.parentElement?.setAttribute('aria-label', nextLabel(Number(el.getAttribute('data-due')) - now));
     });
     if (crossed) redraw();
 }
@@ -404,7 +411,7 @@ function sectionHead(title, t, tip, next = null) {
             ? null
             : h(
                   'span',
-                  { class: 'next-update', title: running ? 'Headroom is running /usage now to update these.' : NEXT_TIP, 'aria-label': running ? 'Updating now' : `Next update ${nextIn(next - Date.now())}` },
+                  { class: 'next-update', title: running ? 'Headroom is running /usage now to update these.' : NEXT_TIP, 'aria-label': running ? 'Updating now' : nextLabel(next - Date.now()) },
                   h('span', { class: 'next-icon', 'aria-hidden': 'true' }, '↻'),
                   running ? h('span', {}, 'updating…') : h('span', { class: 'next-time', 'data-due': next }, nextIn(next - Date.now())),
               );
@@ -420,6 +427,13 @@ function nextRun(which) {
 
 const NEXT_TIP =
     "When Headroom next runs Claude Code's /usage in the background to update these (see Settings). It checks once a minute, so it can start up to a minute later. Claude Code also updates the figures itself while it's running, so they can change sooner.";
+
+// The pill's spoken label: "Next update in 4:08", or "Next update soon".
+/** @param {number} ms */
+function nextLabel(ms) {
+    const text = nextIn(ms);
+    return text === 'soon' ? 'Next update soon' : `Next update in ${text}`;
+}
 
 // The countdown in the pill beside "Updated at", like a timer: "4:08", "1:05:10", or "soon" once it's due.
 /** @param {number} ms */
@@ -861,7 +875,11 @@ function creditsSection(c) {
 /** @type {'week' | number} the 7 days, or one day's index in state.usage.days */
 let spendPeriod = 'week';
 /** @type {string} 'all', or the id of the session the breakdown is narrowed to */
-let spendSession = 'all';
+let spendSession = typeof saved.spendSession === 'string' ? saved.spendSession : 'all';
+// A day chosen before the panel was hidden, by its start (an index would point at another day after midnight):
+// resolved to its index in render(), or the 7 days when it's no longer among them.
+/** @type {number | null} */
+let spendDayStart = typeof saved.spendDay === 'number' ? saved.spendDay : null;
 
 /** @type {Record<string, [string, string]>} each kind of work: its name and what it covers */
 const KINDS = {
@@ -1034,7 +1052,7 @@ function spendSection(spend, days) {
     );
 }
 
-let showTable = false;
+let showTable = saved.showTable === true;
 /** @type {HTMLElement | null} */
 let tooltip = null;
 
@@ -1184,7 +1202,7 @@ function tokensSection(days) {
 // ---- Models and API cost ----
 
 /** @type {'today' | 'week' | 'month'} */
-let modelPeriod = 'week';
+let modelPeriod = ['today', 'week', 'month'].includes(saved.modelPeriod) ? saved.modelPeriod : 'week';
 
 // Dollars as the section shows them: cents under $100, whole dollars above.
 /** @param {number} x */
@@ -1605,12 +1623,17 @@ function usageTab() {
 
 /** @typedef {'usage'|'cache'|'tips'|'limits'|'settings'} Tab */
 /** @type {Tab} */
-let tab = (vscode.getState() || {}).tab || 'usage';
+let tab = saved.tab || 'usage';
+
+// Saves the tab and the choices made in the panel (see `saved`).
+function remember() {
+    const day = typeof spendPeriod === 'number' && state && state.usage ? state.usage.days[spendPeriod] : null;
+    vscode.setState({ tab, historyOpen, spendSession, showTable, modelPeriod, spendDay: day ? day.start : null });
+}
 
 /** @param {Tab} t */
 function selectTab(t) {
     tab = t;
-    vscode.setState({ ...(vscode.getState() || {}), tab });
     hideTip();
     render();
 }
@@ -1640,6 +1663,12 @@ function render() {
     // Every element is rebuilt, so the one a tooltip belongs to is gone and would never say the mouse left it. The
     // tooltip comes back with the next mouse movement.
     hideTip();
+    // A day chosen before the panel was hidden: its index today, or the 7 days when it's no longer among them.
+    if (spendDayStart !== null && state.usage && state.usage.days) {
+        const i = state.usage.days.findIndex((/** @type {any} */ d) => d.start === spendDayStart);
+        spendPeriod = i >= 0 ? i : 'week';
+        spendDayStart = null;
+    }
     const app = /** @type {HTMLElement} */ (document.getElementById('app'));
     const scanning = state.scanning.total > 0;
     /** @type {(Node|null|false)[]} */
@@ -1693,6 +1722,8 @@ function render() {
             h('a', { href: '#', onclick: (/** @type {Event} */ e) => (e.preventDefault(), vscode.postMessage({ type: 'rescan' })) }, 'Rescan'),
         ),
     );
+    // Every choice in the panel ends in a render, so this keeps them all.
+    remember();
 }
 
 // The chart is drawn to the view's width: redraw it when the sidebar is resized.

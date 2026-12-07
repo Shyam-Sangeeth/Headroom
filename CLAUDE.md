@@ -68,7 +68,12 @@ Layout:
   once, in one window. None imports vscode.
 - `src/extension.ts` holds only the VS Code side: the webview view, status bar items, dialogs, reminder timers and
   the wiring. What they show comes from the modules above.
-- `media/` holds the webview's script, styles and the activity bar icon.
+- `media/` holds the webview's script, styles and the activity bar icon. The webview has no
+  `retainContextWhenHidden`: VS Code unloads it when hidden, and the extension posts the state again when it's shown
+  (it doesn't post to a hidden view). So the panel's own choices (tab, periods, session, table view, collapsed
+  history) live in `vscode.setState`, saved by `remember()` at the end of every `render()` and read from `saved` at
+  load. A new choice in the panel goes there too, or it resets every time the sidebar switches view (found on
+  2026-12-08). A chosen day is kept by its start time, not its index, which means another day after midnight.
 - `hook/auto-continue.js` is the hook script. It must stay plain Node.js with no dependencies.
 - `test/*.test.js`: `npm test` (node:test, no dependencies) on the compiled `out/`. Each file sets
   `CLAUDE_CONFIG_DIR` to a temporary folder before requiring anything, so tests never touch the real files. Only
