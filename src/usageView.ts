@@ -208,6 +208,8 @@ export function usageView(files: SessionFile[], snap: UsageSnapshot | null, repo
 export interface LimitAlert {
     key: string;     // shown once per key: the limit, its window and the kind of alert
     message: string;
+    // The limit's whole state in one or two sentences, for a notification that shows several alerts at once.
+    summary: string;
 }
 
 // Limit alerts: at 75% and 90% of a limit (the percentage Anthropic reports, not the estimate), and when the
@@ -221,15 +223,27 @@ export function limitAlerts(limits: LimitsView | null, now: number): LimitAlert[
         const name = w.label.charAt(0).toLowerCase() + w.label.slice(1);
         const resets = `resets ${new Date(w.resetsAt).toLocaleString(undefined, { weekday: w.label.startsWith('5-hour') ? undefined : 'short', hour: 'numeric', minute: '2-digit' })}`;
         const windowKey = `${w.label}:${limitWindowKey(w.resetsAt)}`;
-        if (w.percent >= 90) out.push({ key: `${windowKey}:90`, message: `Your Claude ${name} is ${w.percent}% used: almost at the limit. It ${resets}.` });
-        else if (w.percent >= 75) out.push({ key: `${windowKey}:75`, message: `Your Claude ${name} is ${w.percent}% used. It ${resets}.` });
-        if (w.runsOutAt !== null && w.runsOutAt - now <= 30 * 60_000 && w.runsOutAt > now) {
-            const at = new Date(w.runsOutAt).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
-            const pace = w.forecast ? 'At your usual pace' : 'At your current pace';
-            out.push({ key: `${windowKey}:runout`, message: `${pace}, your Claude ${name} runs out at about ${at}, before it ${resets}.` });
-        }
+        const used = w.percent >= 90 ? `Your Claude ${name} is ${w.percent}% used: almost at the limit.` : w.percent >= 75 ? `Your Claude ${name} is ${w.percent}% used.` : null;
+        const runsOut = w.runsOutAt !== null && w.runsOutAt - now <= 30 * 60_000 && w.runsOutAt > now;
+        const at = runsOut ? new Date(w.runsOutAt!).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' }) : '';
+        const pace = w.forecast ? 'At your usual pace' : 'At your current pace';
+        const summary = [
+            used,
+            runsOut ? (used ? `${pace} it runs out at about ${at}, before it ${resets}.` : `${pace}, your Claude ${name} runs out at about ${at}, before it ${resets}.`) : `It ${resets}.`,
+        ]
+            .filter((x) => x)
+            .join(' ');
+        if (used) out.push({ key: `${windowKey}:${w.percent >= 90 ? 90 : 75}`, message: `${used} It ${resets}.`, summary });
+        if (runsOut) out.push({ key: `${windowKey}:runout`, message: `${pace}, your Claude ${name} runs out at about ${at}, before it ${resets}.`, summary });
     }
     return out;
+}
+
+// One notification for the alerts that are new now: each limit's summary once, in order. Null when none is new.
+// Installing Headroom when limits are already high used to show up to two notifications per limit at once.
+export function alertNotice(fresh: LimitAlert[]): string | null {
+    const summaries = [...new Set(fresh.map((a) => a.summary))];
+    return summaries.length > 0 ? summaries.join(' ') : null;
 }
 
 // The status bar warning for the conversation whose cache expires next, within CACHE_WARN_MS. Null when none does.

@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **Fewer notifications at once:** installing Headroom with limits already high could show several notifications
+  together: a percentage alert and a run-out alert for each limit, and a reminder for every limit stop of the last 8
+  days. Alerts due at the same time now come as one notification, reminders are only for a reset in the last 30
+  minutes and several share one notification, and neither shows until the first read of the session files is done.
+
 - **Continuing automatically survives a VS Code restart:** a session stopped by a usage limit didn't continue at the
   reset if VS Code restarted or reloaded while waiting, because the hook could only wake the session through the
   Claude Code process that was gone. The hook now also runs when the panel opens a session again, and takes the

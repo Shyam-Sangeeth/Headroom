@@ -12,12 +12,10 @@ import { Billing, readAccount, readUsage, watchUsage } from './claudeUsage';
 import { UsageRefresher } from './usageRefresh';
 import { readUsageReport, reportPath } from './usageReport';
 import { activeStops, cacheStates, DAY } from './usageMath';
-import { findLimit, limitHistory, pausedLimits, pausedStatus, samePath, ViewLimit } from './limitList';
-import { cacheWarning, lastReplyAt, limitAlerts, limitsView, usageView } from './usageView';
+import { findLimit, limitHistory, pausedLimits, pausedStatus, REMIND_LATE_MS, reminderDueAt, reminderDueNow, reminderText, samePath, ViewLimit } from './limitList';
+import { alertNotice, cacheWarning, lastReplyAt, limitAlerts, limitsView, usageView } from './usageView';
 import { OnceMarkers } from './onceMarkers';
 
-// A reminder for a session from another folder waits this long, so the window that has that folder open gets it.
-const OTHER_WINDOW_DELAY_MS = 15_000;
 // Alert and reminder markers older than this are deleted at startup: their limit windows are long over.
 const MARKER_MAX_AGE_MS = 30 * DAY;
 const CLAUDE_OPEN = 'claude-vscode.editor.open';
@@ -290,25 +288,35 @@ class Dashboard {
         }
     }
 
+    // While the session files are still being read (the first scan after installing takes a few seconds), the paused
+    // sessions and the pace estimates are incomplete: alerts and reminders wait for the scan to finish.
+    private scanning(): boolean {
+        return this.scanner.progress.total > 0;
+    }
+
     private updateStatus(): void {
         const now = Date.now();
         const files = this.scanner.all();
         show(this.cacheStatus, cacheWarning(cacheStates(files, now, DAY, os.homedir()), now));
         // Usage limits, their alerts and the paused-session countdown are a plan's: API billing has none.
         const plan = billing() === 'plan';
-        if (plan && config().get<boolean>('limitAlerts', true)) {
-            for (const a of limitAlerts(limitsView(readUsage(), files, now), now)) this.alertOnce(a.key, a.message);
+        if (plan && config().get<boolean>('limitAlerts', true) && !this.scanning()) {
+            // Each alert shows once per limit window and kind, in one VS Code window only; the ones new now share one
+            // notification.
+            const fresh = limitAlerts(limitsView(readUsage(), files, now), now).filter((a) => this.shown.claim(`alert:${a.key}`));
+            const text = alertNotice(fresh);
+            if (text) {
+                void vscode.window.showWarningMessage(text, 'Open Dashboard', 'Turn Off Alerts').then(async (pick) => {
+                    if (pick === 'Open Dashboard') await vscode.commands.executeCommand('headroom.show', 'usage');
+                    else if (pick === 'Turn Off Alerts') await config().update('limitAlerts', false, vscode.ConfigurationTarget.Global);
+                });
+            }
         }
         show(this.status, plan ? pausedStatus(this.paused(), now) : null);
     }
 
-    // Each alert shows once per limit window and kind, in one window only.
-    private alertOnce(key: string, message: string): void {
-        if (!this.shown.claim(`alert:${key}`)) return;
-        void vscode.window.showWarningMessage(message, 'Open Dashboard', 'Turn Off Alerts').then(async (pick) => {
-            if (pick === 'Open Dashboard') await vscode.commands.executeCommand('headroom.show');
-            else if (pick === 'Turn Off Alerts') await config().update('limitAlerts', false, vscode.ConfigurationTarget.Global);
-        });
+    private dueAt(p: ViewLimit): number | null {
+        return reminderDueAt(p, Math.max(0, Number(config().get<number>('reminderDelaySeconds', 120)) || 0) * 1000);
     }
 
     scheduleReminders(): void {
@@ -324,10 +332,11 @@ class Dashboard {
             this.timers.clear();
             return;
         }
-        const delay = Math.max(0, config().get<number>('reminderDelaySeconds', 120)) * 1000;
+        if (this.scanning()) return; // scheduled once the scan is done
         for (const p of paused.values()) {
-            if (p.resetsAt === null || this.timers.has(p.id) || this.shown.has(p.id)) continue;
-            const due = p.resetsAt + delay + (p.inThisWindow ? 0 : OTHER_WINDOW_DELAY_MS);
+            const due = this.dueAt(p);
+            if (due === null || this.timers.has(p.id) || this.shown.has(p.id)) continue;
+            if (Date.now() - due > REMIND_LATE_MS) continue; // long past: the Limits tab shows it
             const wait = Math.min(Math.max(0, due - Date.now()), 2_000_000_000);
             this.timers.set(
                 p.id,
@@ -337,23 +346,28 @@ class Dashboard {
                         this.scheduleReminders(); // a wait longer than a timer can hold
                         return;
                     }
-                    void this.remind(p.id);
+                    void this.remindDue();
                 }, wait),
             );
         }
     }
 
-    // Only one VS Code window shows a reminder: the first to claim it.
-    private async remind(id: string): Promise<void> {
-        const p = this.paused().find((x) => x.id === id);
-        if (!p || !config().get<boolean>('remindAtReset', true) || !this.shown.claim(id)) return;
-        const pick = await vscode.window.showInformationMessage(
-            `Your Claude ${p.limitLabel.toLowerCase()} has reset, but "${p.title}" (${p.project}) hasn't continued yet.`,
-            'Continue',
-            'Dismiss',
-        );
-        if (pick === 'Continue') await this.openSession(p, true);
-        else if (pick === 'Dismiss') await this.dismiss(id);
+    // Reminds about every paused session whose reminder is due now, in one notification. Only one VS Code window shows
+    // each: the first to claim it.
+    private async remindDue(): Promise<void> {
+        if (!config().get<boolean>('remindAtReset', true)) return;
+        const now = Date.now();
+        const due = this.paused().filter((p) => reminderDueNow(this.dueAt(p), now) && this.shown.claim(p.id));
+        if (due.length === 0) return;
+        if (due.length === 1) {
+            const pick = await vscode.window.showInformationMessage(reminderText(due), 'Continue', 'Dismiss');
+            if (pick === 'Continue') await this.openSession(due[0], true);
+            else if (pick === 'Dismiss') await this.dismiss(due[0].id);
+            return;
+        }
+        const pick = await vscode.window.showInformationMessage(reminderText(due), 'Show Sessions', 'Dismiss All');
+        if (pick === 'Show Sessions') await vscode.commands.executeCommand('headroom.show', 'limits');
+        else if (pick === 'Dismiss All') for (const p of due) await this.dismiss(p.id);
     }
 }
 

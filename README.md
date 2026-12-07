@@ -266,12 +266,16 @@ On the Limits tab, between the waiting sessions and the limit history.
   Headroom won't change a settings file that isn't plain JSON.
 - **Limit alerts** (`headroom.limitAlerts`). A notification when the 5-hour or weekly limit reaches 75% and
   90% (the percentage Anthropic reports, as in `/usage`), and when the projection says it will run out within 30
-  minutes, before it resets. Each alert shows once per limit window, in one VS Code window. The notification has
-  **Open Dashboard** and **Turn Off Alerts** buttons.
+  minutes, before it resets. Each alert shows once per limit window, in one VS Code window. Alerts due at the same
+  time, for example when you install Headroom with both limits already over 90%, come as one notification with a
+  sentence per limit. It has **Open Dashboard** and **Turn Off Alerts** buttons. Alerts wait until Headroom has
+  read your session files, so a first scan's half-read figures can't trigger one.
 - **Remind me at reset** (`headroom.remindAtReset`). If a paused session still hasn't continued
   `headroom.reminderDelaySeconds` after its reset (2 minutes by default), a notification appears with a
-  **Continue** button. When several VS Code windows are open, only one shows the notification. The window that has
-  the session's folder open gets it first.
+  **Continue** button. Several sessions due at once share one notification, with **Show Sessions** to open the
+  Limits tab. A reminder is only for a reset in the last 30 minutes: an older stop, such as one from before you
+  installed Headroom, stays in the Limits tab without a notification. When several VS Code windows are open, only one
+  shows each reminder. The window that has the session's folder open gets it first.
 - **Continue message** (`headroom.continueMessage`). The text that **Continue** types into the session. The
   default is `Continue`.
 - `headroom.historyDays`: how many days of limits the history shows. The default is 7.

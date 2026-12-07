@@ -132,3 +132,32 @@ export function pausedStatus(paused: ViewLimit[], now: number): { text: string; 
         tooltip: `The limit has reset. ${n} session${n > 1 ? 's haven\'t' : ' hasn\'t'} continued yet. Click to open Headroom.`,
     };
 }
+
+// A reminder is only for a reset this recent (counting from when it was due). An older one, such as a stop from days
+// before Headroom was installed, stays in the Limits tab without a notification.
+export const REMIND_LATE_MS = 30 * 60_000;
+
+// The reset reminder's text: one session by name, or several in one notification.
+export function reminderText(due: Pick<ViewLimit, 'title' | 'project' | 'limitLabel'>[]): string {
+    if (due.length === 1) {
+        const p = due[0];
+        return `Your Claude ${p.limitLabel.toLowerCase()} has reset, but "${p.title}" (${p.project}) hasn't continued yet.`;
+    }
+    const names = due.map((p) => `"${p.title}" (${p.project})`);
+    const list = names.length > 3 ? `${names.slice(0, 3).join(', ')} and ${names.length - 3} more` : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
+    return `Your Claude usage limits have reset, but ${due.length} sessions haven't continued yet: ${list}.`;
+}
+
+// A reminder for a session from another folder waits this long, so the window that has that folder open gets it.
+export const OTHER_WINDOW_DELAY_MS = 15_000;
+
+// When a paused session's reminder is due: its reset plus the set delay, later for a session from another folder.
+export function reminderDueAt(p: Pick<ViewLimit, 'resetsAt' | 'inThisWindow'>, delayMs: number): number | null {
+    if (p.resetsAt === null) return null;
+    return p.resetsAt + delayMs + (p.inThisWindow ? 0 : OTHER_WINDOW_DELAY_MS);
+}
+
+// Whether a reminder due at `due` should still show at `now`: once due, and not long past.
+export function reminderDueNow(due: number | null, now: number): boolean {
+    return due !== null && now >= due && now - due <= REMIND_LATE_MS;
+}

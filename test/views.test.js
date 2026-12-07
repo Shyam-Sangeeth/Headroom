@@ -7,8 +7,8 @@ const path = require('path');
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'headroom-test-'));
 process.env.CLAUDE_CONFIG_DIR = dir;
-const { pausedLimits, limitHistory, findLimit, pausedStatus, formatLeft, limitLabel, PAUSED_WINDOW_MS } = require('../out/limitList');
-const { limitAlerts, cacheWarning, latestReplyCost, lastSevenDays, usageView, biggestRequests, tokenBuckets, CACHE_WARN_MS } = require('../out/usageView');
+const { pausedLimits, limitHistory, findLimit, pausedStatus, formatLeft, limitLabel, reminderText, reminderDueAt, reminderDueNow, REMIND_LATE_MS, PAUSED_WINDOW_MS } = require('../out/limitList');
+const { limitAlerts, alertNotice, cacheWarning, latestReplyCost, lastSevenDays, usageView, biggestRequests, tokenBuckets, CACHE_WARN_MS } = require('../out/usageView');
 const { BUCKET_MS } = require('../out/scanner');
 const { OnceMarkers } = require('../out/onceMarkers');
 const { HOUR, DAY, limitWindowKey } = require('../out/usageMath');
@@ -102,6 +102,34 @@ test('an alert when the pace runs the limit out within 30 minutes', () => {
     assert.deepEqual(keys(now + 20 * MIN), ['runout']);
     assert.deepEqual(keys(now + 40 * MIN), []);
     assert.deepEqual(keys(now - MIN), []);
+});
+
+test('alerts due at once make one notification, one summary per limit', () => {
+    // Installing with both limits over 90% and the 5-hour one running out: three alerts, one notification.
+    const fresh = limitAlerts(limits({ fiveHour: win({ percent: 92, runsOutAt: now + 20 * MIN }), weekly: win({ label: 'Weekly limit', percent: 91 }) }), now);
+    assert.equal(fresh.length, 3);
+    const text = alertNotice(fresh);
+    assert.match(text, /^Your Claude 5-hour limit is 92% used: almost at the limit\. At your current pace it runs out at about .+, before it resets .+\. Your Claude weekly limit is 91% used: almost at the limit\. It resets .+\.$/);
+    assert.equal(alertNotice(fresh.slice(1)), text, "the run-out alert alone still gives its limit's whole summary");
+    assert.equal(alertNotice([]), null);
+});
+
+test('the reset reminder names one session, or lists several in one notification', () => {
+    const p = (title) => ({ title, project: 'proj', limitLabel: '5-hour limit' });
+    assert.equal(reminderText([p('Fix it')]), 'Your Claude 5-hour limit has reset, but "Fix it" (proj) hasn\'t continued yet.');
+    assert.equal(reminderText([p('A'), p('B'), p('C')]), 'Your Claude usage limits have reset, but 3 sessions haven\'t continued yet: "A" (proj), "B" (proj) and "C" (proj).');
+    assert.match(reminderText([p('A'), p('B'), p('C'), p('D'), p('E')]), /: "A" \(proj\), "B" \(proj\), "C" \(proj\) and 2 more\.$/);
+});
+
+test('reminders: due after the reset and delay, and none for a reset long past', () => {
+    const delay = 2 * MIN;
+    const here = reminderDueAt({ resetsAt: now, inThisWindow: true }, delay);
+    assert.equal(here, now + delay);
+    assert.equal(reminderDueAt({ resetsAt: now, inThisWindow: false }, delay), now + delay + 15_000, 'another folder: a little later');
+    assert.equal(reminderDueAt({ resetsAt: null, inThisWindow: true }, delay), null);
+    assert.equal(reminderDueNow(here, now), false, 'not yet');
+    assert.equal(reminderDueNow(here, here + MIN), true);
+    assert.equal(reminderDueNow(here, here + REMIND_LATE_MS + MIN), false, 'a stop from before Headroom was installed');
 });
 
 test('cache warning: the conversation whose cache expires next, within 10 minutes', () => {
