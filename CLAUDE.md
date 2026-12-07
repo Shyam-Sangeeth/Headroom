@@ -1,11 +1,19 @@
-# Claude Dashboard
+# Headroom
 
-A VS Code extension (TypeScript, no runtime dependencies) for the user's own use. It has three tabs:
-- **Usage:** plan-limit meters, usage credits, and tokens per day.
+A VS Code extension (TypeScript, no runtime dependencies) for the user's own use, named Headroom since 2026-12-07
+(it was "Claude Dashboard", extension ID `shyam-sangeeth.claude-dashboard`). It has four tabs:
+- **Usage:** plan-limit meters with charts and estimates, usage credits, tokens per day, where tokens went (by kind
+  and by session), and each conversation's cache expiry.
+- **Tips:** the tips from Claude Code's `/usage`.
 - **Limits:** sessions a limit stopped, with a countdown to the reset, and the limit history.
-- **Settings:** the switch for Claude Code's `autoContinueAtUsageLimit`, and the reminder.
+- **Settings:** the auto-continue switch (Claude Code's `autoContinueAtUsageLimit` plus Headroom's hook), the usage
+  refresh, limit alerts, and the reset reminder.
 
-The README describes it for the user. Keep it current, and redraw its three screenshots with `tools/screenshot.ps1`
+The auto-continue hook (below) continues a session in the VS Code panel after a limit resets. The extension installs
+it, keeps it current and removes it. The user plans to publish Headroom, so nothing may assume this PC: no fixed
+paths, no Node.js, and macOS and Linux must work too.
+
+The README describes it for the user. Keep it current, and redraw its four screenshots with `tools/screenshot.ps1`
 when the view changes.
 
 Layout:
@@ -20,12 +28,19 @@ Layout:
   Kinds are kept in 15-minute blocks, so every timezone's midnight falls on a block edge and the day totals match
   the daily chart exactly (checked on 2026-12-07). It doesn't import vscode, so `tools/usage-test.js` can
   run it on the real files.
-- `src/claudeSettings.ts` reads and writes the one setting in `~/.claude/settings.json`.
+- `src/claudeSettings.ts` reads and edits `~/.claude/settings.json` (`updateSettings` keeps everything it doesn't
+  change, and refuses a file that isn't plain JSON).
+- `src/autoContinueHook.ts` installs, refreshes and removes the hook entry, and copies `hook/auto-continue.js` to
+  `<Claude folder>/headroom`. Our entry is the one whose JSON mentions `headroom/auto-continue.js` (or the old
+  hand-installed `headroom-auto-continue.js`). `src/uninstall.ts` is the `vscode:uninstall` script. Neither imports
+  vscode.
 - `src/extension.ts` holds the webview view, status bar item and reminders.
 - `media/` holds the webview's script, styles and the activity bar icon.
-- `tools/` holds `scan-test.js`, `preview.html` with sample data, and `screenshot.ps1`.
+- `hook/auto-continue.js` is the hook script. It must stay plain Node.js with no dependencies.
+- `tools/` holds `scan-test.js`, `hook-test.js` (the installer on a temporary `CLAUDE_CONFIG_DIR`; run it with
+  `ELECTRON_RUN_AS_NODE=1` on `Code.exe`), `preview.html` with sample data, and `screenshot.ps1`.
 
-Build: `npm run compile`. Package: `npm run package`. Install: `code --install-extension claude-dashboard-<version>.vsix`.
+Build: `npm run compile`. Package: `npm run package`. Install: `code --install-extension headroom-<version>.vsix`.
 
 Facts it relies on, checked on 2026-12-07 against Claude Code 2.1.337:
 - **Limit records.** A limit stop is an assistant record with `error: "rate_limit"`, `isApiErrorMessage: true`,
@@ -60,13 +75,35 @@ Facts it relies on, checked on 2026-12-07 against Claude Code 2.1.337:
   such as `Top skills: /<skill> <n>%`. stderr has `Warning: this sign-in ends between <date> and <date> (...)`.
   `src/usageReport.ts` parses both and saves them to the extension's global storage (`usage-report.json`), which
   every window watches. The refresher also runs when that report is over an hour old.
+- **A limit is reached before the figures say so.** The cached percentage can lag a limit stop by minutes
+  (on 2026-12-07 the bars still showed the old figure after a stop). So `activeStops` in `usageMath.ts` takes the
+  latest `five_hour` and `seven_day*` stop whose reset is ahead and whose session hasn't gone on, and `windowView`
+  shows that window as 100% used with `reachedAt`, and runs `/usage` at once (`UsageRefresher.runNow`).
 - **Cache lifetime.** A reply's `usage.cache_creation` splits cache writes into `ephemeral_1h_input_tokens` and
   `ephemeral_5m_input_tokens`. Claude Code's sessions here write the 1-hour cache. A conversation's cache expires
   that long after its last request (`cacheStates` in `usageMath.ts`), and its context is the last request's input +
   cache writes + cache reads.
 - **The setting.** `autoContinueAtUsageLimit` is a documented Claude Code setting, offered in the terminal's
-  `/config` but not in the VS Code panel's. It's untested whether a session in the VS Code panel continues by itself
-  when it's on. The history shows this the first time it happens.
+  `/config` but not in the VS Code panel's. It does nothing in the panel: on 2026-12-07 a panel session hit its
+  5-hour limit with the setting on, and nothing happened at the reset (no records until the user typed).
+- **The auto-continue hook** (a `StopFailure` hook with matcher `rate_limit`, `asyncRewake: true`, timeout 30000 s).
+  A test hook proved on 2026-12-07 that an `asyncRewake` hook exiting with code 2 wakes an idle VS Code panel session
+  (its stderr reaches the model as a stop-hook message), and that such a hook may run past the 10-minute default when
+  its `timeout` says so (one slept 660 s with timeout 900 and still woke the session). StopFailure's input has
+  `error` and `transcript_path`, but no reset time, so the script reads `quotaLimits.resetsAt` from the session file.
+- **What runs the hook script** (checked 2026-12-07):
+  - Claude Code's program can't run scripts: `BUN_BE_BUN=1 claude.exe script.js` sent the path to the model as a
+    prompt. Don't try that again.
+  - Hooks get no Node.js and no `ELECTRON_RUN_AS_NODE` from the panel. `Code.exe` with `ELECTRON_RUN_AS_NODE=1`
+    runs scripts (Node 24 in VS Code 1.149), passing stdin, stderr and the exit code on.
+  - A hook entry has no `env` field. Exec form (`command` + `args`) spawns without a shell. Without `args`, the
+    command runs in Git Bash, or PowerShell on Windows without Git Bash. A `.cmd` as an exec-form command doesn't run.
+  - So on Windows the entry runs `powershell.exe -NoProfile -NonInteractive -Command "$env:ELECTRON_RUN_AS_NODE='1';
+    & '<Code.exe>' '<script>' | Out-Host; exit $LASTEXITCODE"`. Without `| Out-Host` PowerShell doesn't wait for
+    Code.exe (a windowed program) and returns 0. On macOS and Linux it runs `/usr/bin/env ELECTRON_RUN_AS_NODE=1
+    <program> <script>`, untested so far.
+  - Hooks fire during `claude -p /usage --no-session-persistence --settings <file>` (SessionEnd does), which uses no
+    tokens, so a hook entry can be tried there without touching the real settings.
 
 Rules:
 - **The session files are the user's real data.** Read them, never write them. The same goes for `~/.claude.json`,

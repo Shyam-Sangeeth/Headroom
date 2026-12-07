@@ -7,24 +7,14 @@ import { claudeHome } from './scanner';
 // but the VS Code panel's /config doesn't offer it, so the dashboard does.
 export const AUTO_CONTINUE_KEY = 'autoContinueAtUsageLimit';
 
+export type Settings = Record<string, any>;
+
 export function settingsPath(): string {
     return path.join(claudeHome(), 'settings.json');
 }
 
-// true / false when set, null when the file doesn't set it.
-export function readAutoContinue(): boolean | null {
-    try {
-        const data = JSON.parse(fs.readFileSync(settingsPath(), 'utf8'));
-        const v = data?.[AUTO_CONTINUE_KEY];
-        return typeof v === 'boolean' ? v : null;
-    } catch {
-        return null;
-    }
-}
-
-// Changes only this one key and keeps everything else in the file. Refuses a file that isn't plain JSON (comments,
-// for instance) rather than rewriting it.
-export function writeAutoContinue(on: boolean): void {
+// The file's contents, {} when it doesn't exist. Throws when it isn't a plain JSON object (comments, for instance).
+export function readSettings(): Settings {
     const file = settingsPath();
     let text = '';
     try {
@@ -32,19 +22,40 @@ export function writeAutoContinue(on: boolean): void {
     } catch (e) {
         if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e;
     }
-    let data: Record<string, unknown> = {};
-    if (text.trim() !== '') {
-        const parsed = JSON.parse(text.replace(/^﻿/, ''));
-        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-            throw new Error(`${file} doesn't hold a JSON object.`);
-        }
-        data = parsed;
-    }
-    data[AUTO_CONTINUE_KEY] = on;
+    if (text.trim() === '') return {};
+    const parsed = JSON.parse(text.charCodeAt(0) === 0xfeff ? text.slice(1) : text);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error(`${file} doesn't hold a JSON object.`);
+    return parsed;
+}
+
+// Reads the file, lets `change` edit it, and writes it back only if `change` returns true. Everything `change`
+// leaves alone is kept. Refuses a file that isn't plain JSON rather than rewriting it.
+export function updateSettings(change: (data: Settings) => boolean): void {
+    const data = readSettings();
+    if (!change(data)) return;
+    const file = settingsPath();
     fs.mkdirSync(path.dirname(file), { recursive: true });
-    const tmp = `${file}.claude-dashboard.tmp`;
+    const tmp = `${file}.headroom.tmp`;
     fs.writeFileSync(tmp, JSON.stringify(data, null, 2) + '\n', 'utf8');
     fs.renameSync(tmp, file);
+}
+
+// true / false when set, null when the file doesn't set it.
+export function readAutoContinue(): boolean | null {
+    try {
+        const v = readSettings()[AUTO_CONTINUE_KEY];
+        return typeof v === 'boolean' ? v : null;
+    } catch {
+        return null;
+    }
+}
+
+export function writeAutoContinue(on: boolean): void {
+    updateSettings((data) => {
+        if (data[AUTO_CONTINUE_KEY] === on) return false;
+        data[AUTO_CONTINUE_KEY] = on;
+        return true;
+    });
 }
 
 export function watchSettings(onChange: () => void): { dispose(): void } {

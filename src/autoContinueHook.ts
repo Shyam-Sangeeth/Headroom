@@ -1,0 +1,204 @@
+import * as fs from 'fs';
+import * as path from 'path';
+import { spawnSync } from 'child_process';
+import { claudeHome } from './scanner';
+import { readSettings, Settings, updateSettings } from './claudeSettings';
+
+// Headroom's auto-continue hook: installing it in Claude Code's settings.json, keeping it working, and removing it.
+// It doesn't import vscode, so the uninstall script (uninstall.ts) can use it too.
+//
+// The hook runs hook/auto-continue.js, copied to <Claude folder>/headroom. Claude Code's own program can't run a
+// script, and Node.js may not be installed, but every VS Code build is Electron, which runs as plain Node.js when
+// ELECTRON_RUN_AS_NODE=1 (VS Code's own `code` command relies on that). A hook can't set environment variables, so:
+//   Windows: powershell.exe sets it and runs the script. Its output is piped so it waits for Code.exe, a windowed
+//            program, and passes its exit code on.
+//   macOS, Linux: /usr/bin/env sets it.
+
+export const HOOK_EVENT = 'StopFailure';
+export const HOOK_MATCHER = 'rate_limit';
+// In seconds. The script never waits longer than 8 hours (28,800 s).
+const HOOK_TIMEOUT = 30_000;
+// Marks an entry as ours: the installed script's path, or the hand-installed copy's (headroom-auto-continue.js).
+// Tested on the entry as JSON, where a Windows path's backslashes are doubled.
+const OURS = /headroom[\\/-]+auto-continue\.js/i;
+
+type HookEntry = { type: string; command: string; args?: string[]; [key: string]: unknown };
+
+export function hookDir(): string {
+    return path.join(claudeHome(), 'headroom');
+}
+
+export function hookScriptPath(): string {
+    return path.join(hookDir(), 'auto-continue.js');
+}
+
+export function hookLogPath(): string {
+    return path.join(hookDir(), 'auto-continue.log');
+}
+
+export const NO_RUNTIME =
+    "This editor doesn't let extensions run scripts with its own program (ELECTRON_RUN_AS_NODE), and Node.js isn't " +
+    'installed. Install Node.js from nodejs.org, then turn the switch on again.';
+
+function runsScripts(exe: string, env: NodeJS.ProcessEnv): boolean {
+    try {
+        return spawnSync(exe, ['-e', 'process.exit(42)'], { env, timeout: 15_000, windowsHide: true }).status === 42;
+    } catch {
+        return false;
+    }
+}
+
+// The program that will run the script: this editor's own, or else Node.js. null when neither works.
+export function findRuntime(): string | null {
+    if (runsScripts(process.execPath, { ...process.env, ELECTRON_RUN_AS_NODE: '1' })) return process.execPath;
+    try {
+        const r = spawnSync('node', ['-p', 'process.execPath'], { encoding: 'utf8', timeout: 15_000, windowsHide: true });
+        const exe = r.status === 0 ? r.stdout.trim() : '';
+        if (exe && fs.existsSync(exe)) return exe;
+    } catch {
+        // No Node.js.
+    }
+    return null;
+}
+
+const psQuote = (s: string) => `'${s.replace(/'/g, "''")}'`;
+
+export function hookEntry(runtime: string, script: string): HookEntry {
+    const common = { asyncRewake: true, timeout: HOOK_TIMEOUT };
+    if (process.platform === 'win32') {
+        const ps = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+        const run = `$env:ELECTRON_RUN_AS_NODE='1'; & ${psQuote(runtime)} ${psQuote(script)} | Out-Host; exit $LASTEXITCODE`;
+        return { type: 'command', command: ps, args: ['-NoProfile', '-NonInteractive', '-Command', run], ...common };
+    }
+    return { type: 'command', command: '/usr/bin/env', args: ['ELECTRON_RUN_AS_NODE=1', runtime, script], ...common };
+}
+
+// The runtime an entry of ours runs, or null for an entry in another form (such as the hand-installed one).
+function runtimeOf(entry: HookEntry): string | null {
+    const args = entry.args ?? [];
+    if (process.platform === 'win32') {
+        const m = /& '((?:[^']|'')*)'/.exec(args[args.length - 1] ?? '');
+        return m ? m[1].replace(/''/g, "'") : null;
+    }
+    return args[0] === 'ELECTRON_RUN_AS_NODE=1' && args[1] ? args[1] : null;
+}
+
+function isOurs(h: unknown): h is HookEntry {
+    return !!h && typeof h === 'object' && OURS.test(JSON.stringify(h));
+}
+
+function groupsOf(data: Settings): unknown[] {
+    const groups = data.hooks?.[HOOK_EVENT];
+    return Array.isArray(groups) ? groups : [];
+}
+
+function ourEntry(data: Settings): HookEntry | null {
+    for (const g of groupsOf(data) as any[]) {
+        const h = Array.isArray(g?.hooks) ? g.hooks.find(isOurs) : undefined;
+        if (h) return h;
+    }
+    return null;
+}
+
+// Takes our entries out, and any group or object left empty. Returns whether anything changed.
+function removeOurs(data: Settings): boolean {
+    let changed = false;
+    const kept: unknown[] = [];
+    for (const g of groupsOf(data) as any[]) {
+        if (!Array.isArray(g?.hooks)) {
+            kept.push(g);
+            continue;
+        }
+        const hooks = g.hooks.filter((h: unknown) => !isOurs(h));
+        if (hooks.length === g.hooks.length) kept.push(g);
+        else {
+            changed = true;
+            if (hooks.length > 0) kept.push({ ...g, hooks });
+        }
+    }
+    if (!changed) return false;
+    if (kept.length > 0) data.hooks[HOOK_EVENT] = kept;
+    else delete data.hooks[HOOK_EVENT];
+    if (Object.keys(data.hooks).length === 0) delete data.hooks;
+    return true;
+}
+
+function addOurs(data: Settings, entry: HookEntry): void {
+    if (!data.hooks || typeof data.hooks !== 'object' || Array.isArray(data.hooks)) data.hooks = {};
+    if (!Array.isArray(data.hooks[HOOK_EVENT])) data.hooks[HOOK_EVENT] = [];
+    data.hooks[HOOK_EVENT].push({ matcher: HOOK_MATCHER, hooks: [entry] });
+}
+
+// Copies the extension's script over the installed one when they differ.
+function copyScript(source: string): void {
+    const text = fs.readFileSync(source, 'utf8');
+    const dest = hookScriptPath();
+    let old: string | null = null;
+    try {
+        old = fs.readFileSync(dest, 'utf8');
+    } catch {
+        // Not copied yet.
+    }
+    if (old === text) return;
+    fs.mkdirSync(path.dirname(dest), { recursive: true });
+    fs.writeFileSync(dest, text, 'utf8');
+}
+
+export interface HookStatus {
+    installed: boolean;
+    // Set when the hook is in the settings but can't work: its program or script is missing.
+    problem?: string;
+}
+
+export function hookStatus(): HookStatus {
+    let entry: HookEntry | null;
+    try {
+        entry = ourEntry(readSettings());
+    } catch {
+        return { installed: false };
+    }
+    if (!entry) return { installed: false };
+    const runtime = runtimeOf(entry);
+    if (!runtime || !fs.existsSync(runtime)) return { installed: true, problem: "The program that runs the hook isn't there any more." };
+    if (!fs.existsSync(hookScriptPath())) return { installed: true, problem: `The hook's script (${hookScriptPath()}) is missing.` };
+    return { installed: true };
+}
+
+// Copies the script and puts our entry in the settings, replacing any earlier one. Throws NO_RUNTIME when nothing
+// can run the script.
+export function installHook(source: string): void {
+    const runtime = findRuntime();
+    if (!runtime) throw new Error(NO_RUNTIME);
+    copyScript(source);
+    const entry = hookEntry(runtime, hookScriptPath());
+    updateSettings((data) => {
+        removeOurs(data);
+        addOurs(data, entry);
+        return true;
+    });
+}
+
+// Takes our entry out of the settings. The copied script stays, so a hook already waiting can finish.
+export function removeHook(): void {
+    updateSettings(removeOurs);
+}
+
+// Keeps an installed hook working after the extension or the editor changes: copies a newer script, and when the
+// hook's program is gone (the editor moved) or the entry is in an older form, writes it again. Does nothing when
+// the hook isn't installed. A hook that still works keeps its program, so two editors don't keep swapping it.
+export function refreshHook(source: string): void {
+    const data = readSettings();
+    const entry = ourEntry(data);
+    if (!entry) return;
+    copyScript(source);
+    const old = runtimeOf(entry);
+    const runtime = old && fs.existsSync(old) ? old : findRuntime();
+    if (!runtime) return;
+    const want = hookEntry(runtime, hookScriptPath());
+    if (JSON.stringify(entry) === JSON.stringify(want)) return;
+    updateSettings((d) => {
+        removeOurs(d);
+        addOurs(d, want);
+        return true;
+    });
+}

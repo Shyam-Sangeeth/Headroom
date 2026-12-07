@@ -1,5 +1,5 @@
 import * as path from 'path';
-import { BUCKET_MS, costOf, KIND_BUCKET_MS, kindsOf, NO_TOKENS, SessionFile, Tokens } from './scanner';
+import { BUCKET_MS, costOf, KIND_BUCKET_MS, kindsOf, LimitEvent, NO_TOKENS, SessionFile, Tokens } from './scanner';
 import { LimitWindow } from './claudeUsage';
 
 // The arithmetic behind the Usage tab's estimates, apart from VS Code so tools/usage-test.js can run it.
@@ -36,6 +36,49 @@ export interface WindowView extends LimitWindow {
     end: number;
     curve: [number, number][] | null;
     projection: [[number, number], [number, number]] | null;
+    // When a limit stop in the session files shows the limit is used up (ms), else null. Then percent is 100.
+    reachedAt: number | null;
+}
+
+// A usage-limit stop from the session files: when it happened and when the limit resets.
+export interface LimitStop {
+    hitAt: number;
+    resetsAt: number;
+}
+
+// The window as the figures show it, unless a limit stop says it's used up. Claude Code saves the figures only
+// when it checks (every 15 to 30 minutes), but writes the stop to the session file at once. Until the reset, the
+// stop wins: the window shows 100% used, and the chart's line steps up to 100% at the stop. The figures still draw
+// the line before it when they're from the same window (the same reset time).
+export function windowView(
+    w: LimitWindow | null,
+    length: number,
+    rateMs: number,
+    fetchedAt: number,
+    buckets: Map<number, Tokens>,
+    replyCost: number | null,
+    stop: LimitStop | null = null,
+): WindowView | null {
+    const now = Date.now();
+    if (!w || !stop || stop.resetsAt <= now) return figuresView(w, length, rateMs, fetchedAt, buckets, replyCost);
+    const sameWindow = w.resetsAt !== null && Math.abs(w.resetsAt - stop.resetsAt) < 5 * 60_000;
+    const view = figuresView(sameWindow ? w : { ...w, percent: 0, precise: 0, resetsAt: stop.resetsAt }, length, rateMs, fetchedAt, buckets, replyCost)!;
+    return {
+        ...view,
+        percent: 100,
+        precise: 100,
+        resetsAt: stop.resetsAt,
+        hasReset: false,
+        start: stop.resetsAt - length,
+        end: stop.resetsAt,
+        leftAtPace: null,
+        lastsUntilReset: false,
+        runsOutAt: null,
+        repliesLeft: null,
+        projection: null,
+        curve: view.curve ? [...view.curve.filter(([t]) => t < stop.hitAt), [stop.hitAt, 100], [now, 100]] : null,
+        reachedAt: stop.hitAt,
+    };
 }
 
 // How the window's figures are turned into estimates. The cost of the window's use when Claude Code saved the
@@ -43,7 +86,7 @@ export interface WindowView extends LimitWindow {
 //  - Time: what's left, at the cost per hour of the last `rateMs` (an hour for the 5-hour limit, a day for the week).
 //  - Replies: what's left, over what a reply in the current conversation costs now (its last few replies). A long
 //    conversation re-reads its whole context on every reply, so it fits fewer replies.
-export function windowView(
+function figuresView(
     w: LimitWindow | null,
     length: number,
     rateMs: number,
@@ -70,6 +113,7 @@ export function windowView(
         end: w.resetsAt ?? start + length,
         curve: null,
         projection: null,
+        reachedAt: null,
     };
     // The precise figure (9.1 where /usage shows 10) gives the better pace.
     const p = w.precise ?? w.percent;
@@ -110,6 +154,25 @@ export function windowView(
         view.projection = [[now, nowPct], [view.end, Math.min(100, nowPct + slope * (view.end - now))]];
     }
     return view;
+}
+
+// The latest limit stop of each kind that is still in force: its reset is ahead, and its session hasn't gone on
+// since (a session that goes on before the reset is using credits, so the limit isn't stopping it).
+export function activeStops(files: SessionFile[], now: number): { fiveHour: LimitStop | null; weekly: LimitStop | null } {
+    let fiveHour: LimitEvent | null = null;
+    let weekly: LimitEvent | null = null;
+    for (const f of files) {
+        for (const l of f.limits) {
+            if (l.limitType === 'five_hour') {
+                if (!fiveHour || l.hitAt > fiveHour.hitAt) fiveHour = l;
+            } else if (l.limitType === 'seven_day' || l.limitType === 'seven_day_overage_included') {
+                if (!weekly || l.hitAt > weekly.hitAt) weekly = l;
+            }
+        }
+    }
+    const inForce = (l: LimitEvent | null): LimitStop | null =>
+        l && l.resetsAt !== null && l.resetsAt > now && l.outcome === 'waiting' ? { hitAt: l.hitAt, resetsAt: l.resetsAt } : null;
+    return { fiveHour: inForce(fiveHour), weekly: inForce(weekly) };
 }
 
 export interface KindSpend {

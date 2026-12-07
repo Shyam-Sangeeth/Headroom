@@ -3,10 +3,11 @@ import * as path from 'path';
 import * as vscode from 'vscode';
 import { LimitEvent, Scanner, SessionFile, Tokens, tokensOf } from './scanner';
 import { readAutoContinue, settingsPath, watchSettings, writeAutoContinue } from './claudeSettings';
+import { hookLogPath, hookScriptPath, hookStatus, installHook, refreshHook, removeHook } from './autoContinueHook';
 import { readUsage, watchUsage } from './claudeUsage';
 import { UsageRefresher } from './usageRefresh';
 import * as os from 'os';
-import { cacheStates, DAY, HOUR, spendByKind, spendBySession, sumTokens, windowView } from './usageMath';
+import { activeStops, cacheStates, DAY, HOUR, spendByKind, spendBySession, sumTokens, windowView } from './usageMath';
 import { readUsageReport, reportPath } from './usageReport';
 
 // A cache expiring this soon shows in the status bar.
@@ -80,7 +81,7 @@ function toView(s: SessionFile, l: LimitEvent): ViewLimit {
 }
 
 function config() {
-    return vscode.workspace.getConfiguration('claudeDashboard');
+    return vscode.workspace.getConfiguration('headroom');
 }
 
 function historyDays(): number {
@@ -107,9 +108,9 @@ class Dashboard {
     constructor(private readonly ctx: vscode.ExtensionContext, private readonly scanner: Scanner) {
         this.remindedDir = path.join(ctx.globalStorageUri.fsPath, 'reminded');
         fs.mkdirSync(this.remindedDir, { recursive: true });
-        this.status.command = 'claudeDashboard.show';
+        this.status.command = 'headroom.show';
         ctx.subscriptions.push(this.status);
-        this.cacheStatus.command = 'claudeDashboard.show';
+        this.cacheStatus.command = 'headroom.show';
         ctx.subscriptions.push(this.cacheStatus);
         const tick = setInterval(() => this.updateStatus(), 30_000);
         ctx.subscriptions.push({ dispose: () => clearInterval(tick) });
@@ -179,13 +180,14 @@ class Dashboard {
         }
         const replyCost = latest && latest.recent.length > 0 ? latest.recent.reduce((a, r) => a + r.cost, 0) / latest.recent.length : null;
         const snap = readUsage();
+        const stops = activeStops(this.scanner.all(), Date.now());
         return {
             snapshot: snap
                 ? {
                       fetchedAt: snap.fetchedAt,
                       plan: snap.plan,
-                      fiveHour: windowView(snap.fiveHour, 5 * HOUR, HOUR, snap.fetchedAt, buckets, replyCost),
-                      weekly: windowView(snap.weekly, 7 * DAY, DAY, snap.fetchedAt, buckets, replyCost),
+                      fiveHour: windowView(snap.fiveHour, 5 * HOUR, HOUR, snap.fetchedAt, buckets, replyCost, stops.fiveHour),
+                      weekly: windowView(snap.weekly, 7 * DAY, DAY, snap.fetchedAt, buckets, replyCost, stops.weekly),
                       modelWeekly: snap.modelWeekly.map((w) => windowView(w, 7 * DAY, DAY, snap.fetchedAt, buckets, replyCost)),
                       weeklyBreakdown: snap.weeklyBreakdown,
                       credits: snap.credits,
@@ -222,8 +224,10 @@ class Dashboard {
             settings: {
                 autoContinue: readAutoContinue(),
                 settingsPath: settingsPath(),
+                hook: { ...hookStatus(), logExists: fs.existsSync(hookLogPath()) },
                 remindAtReset: c.get<boolean>('remindAtReset', true),
-                refreshUsageMinutes: c.get<number>('refreshUsageMinutes', 15),
+                refreshUsageMinutes: c.get<number>('refreshUsageMinutes', 5),
+                limitAlerts: c.get<boolean>('limitAlerts', true),
                 reminderDelaySeconds: c.get<number>('reminderDelaySeconds', 120),
                 continueMessage: c.get<string>('continueMessage', 'Continue'),
             },
@@ -288,15 +292,18 @@ class Dashboard {
                 break;
             }
             case 'setAutoContinue':
-                try {
-                    writeAutoContinue(m.value === true);
-                } catch (e) {
-                    void vscode.window.showErrorMessage(`Couldn't change ${settingsPath()}: ${(e as Error).message}`);
-                }
+                await this.setAutoContinue(m.value === true);
                 this.post();
                 break;
+            case 'installHook':
+                await this.setAutoContinue(true);
+                this.post();
+                break;
+            case 'openHookLog':
+                await vscode.window.showTextDocument(vscode.Uri.file(hookLogPath()));
+                break;
             case 'setOption':
-                if (['remindAtReset', 'reminderDelaySeconds', 'continueMessage', 'refreshUsageMinutes'].includes(m.key)) {
+                if (['remindAtReset', 'reminderDelaySeconds', 'continueMessage', 'refreshUsageMinutes', 'limitAlerts'].includes(m.key)) {
                     await config().update(m.key, m.value, vscode.ConfigurationTarget.Global);
                 }
                 break;
@@ -306,6 +313,39 @@ class Dashboard {
             case 'openSettingsFile':
                 await vscode.window.showTextDocument(vscode.Uri.file(settingsPath()));
                 break;
+        }
+    }
+
+    // On: sets Claude Code's autoContinueAtUsageLimit and installs the hook, after asking, since it changes Claude
+    // Code's settings file. Off: turns the setting off and removes the hook.
+    private async setAutoContinue(on: boolean): Promise<void> {
+        try {
+            if (!on) {
+                writeAutoContinue(false);
+                removeHook();
+                return;
+            }
+            if (!hookStatus().installed || hookStatus().problem) {
+                const pick = await vscode.window.showInformationMessage(
+                    'Continue automatically at usage limit?',
+                    {
+                        modal: true,
+                        detail:
+                            `Headroom will change Claude Code's settings file (${settingsPath()}):\n\n` +
+                            '• Set autoContinueAtUsageLimit to true. Claude Code acts on it in the terminal.\n' +
+                            `• Add a StopFailure hook that runs Headroom's script (${hookScriptPath()}). This does the same in the VS Code panel.\n\n` +
+                            'When a usage limit stops a session, the script waits until the limit resets and then tells Claude to continue the task. ' +
+                            "It doesn't wait more than 8 hours, so it won't continue after a weekly limit. " +
+                            'Turning the switch off, or uninstalling Headroom, removes the hook.',
+                    },
+                    'Turn On',
+                );
+                if (pick !== 'Turn On') return;
+                installHook(this.ctx.asAbsolutePath('hook/auto-continue.js'));
+            }
+            writeAutoContinue(true);
+        } catch (e) {
+            void vscode.window.showErrorMessage(`Couldn't change ${settingsPath()}: ${(e as Error).message}`);
         }
     }
 
@@ -340,6 +380,7 @@ class Dashboard {
 
     private updateStatus(): void {
         this.updateCacheStatus();
+        this.checkLimitAlerts();
         const paused = this.paused();
         if (paused.length === 0) {
             this.status.hide();
@@ -351,10 +392,10 @@ class Dashboard {
         if (upcoming.length > 0) {
             const next = upcoming[0];
             this.status.text = `$(watch) Claude ${formatLeft(next.resetsAt! - now)}`;
-            this.status.tooltip = `${next.limitLabel} resets at ${new Date(next.resetsAt!).toLocaleString()}.\n${n} session${n > 1 ? 's' : ''} waiting. Click to open Claude Dashboard.`;
+            this.status.tooltip = `${next.limitLabel} resets at ${new Date(next.resetsAt!).toLocaleString()}.\n${n} session${n > 1 ? 's' : ''} waiting. Click to open Headroom.`;
         } else {
             this.status.text = '$(debug-continue) Claude: ready to continue';
-            this.status.tooltip = `The limit has reset. ${n} session${n > 1 ? 's haven\'t' : ' hasn\'t'} continued yet. Click to open Claude Dashboard.`;
+            this.status.tooltip = `The limit has reset. ${n} session${n > 1 ? 's haven\'t' : ' hasn\'t'} continued yet. Click to open Headroom.`;
         }
         this.status.show();
     }
@@ -373,7 +414,7 @@ class Dashboard {
         this.cacheStatus.text = `$(history) Cache ${left}m`;
         this.cacheStatus.tooltip =
             `"${soon.title}" (${soon.project}): its cache expires at about ${new Date(soon.expiresAt).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })}.\n` +
-            `A message after that writes its whole context again, about ${Math.round(soon.context / 1000)}K tokens. Click to open Claude Dashboard.`;
+            `A message after that writes its whole context again, about ${Math.round(soon.context / 1000)}K tokens. Click to open Headroom.`;
         this.cacheStatus.show();
     }
 
@@ -382,6 +423,39 @@ class Dashboard {
     }
 
     // Only one VS Code window shows a reminder: the first to create its marker file.
+    // Limit alerts, once per limit window and kind, in one window only: at 75% and 90% of the 5-hour or weekly limit
+    // (the percentage Anthropic reports, not the estimate), and when the projection runs it out within 30 minutes.
+    private checkLimitAlerts(): void {
+        if (!config().get<boolean>('limitAlerts', true)) return;
+        const snap = this.usage().snapshot;
+        if (!snap) return;
+        const now = Date.now();
+        for (const w of [snap.fiveHour, snap.weekly, ...snap.modelWeekly]) {
+            // A limit already reached needs no alert: Claude Code has said so in the session.
+            if (!w || w.hasReset || w.resetsAt === null || w.reachedAt !== null) continue;
+            const name = w.label.charAt(0).toLowerCase() + w.label.slice(1);
+            const resets = `resets ${new Date(w.resetsAt).toLocaleString(undefined, { weekday: w.label.startsWith('5-hour') ? undefined : 'short', hour: 'numeric', minute: '2-digit' })}`;
+            // Each /usage check gives the reset time with different milliseconds: the minute names the window.
+            const windowKey = Math.round(w.resetsAt / 60_000);
+            let alert: [string, string] | null = null;
+            if (w.percent >= 90) alert = ['90', `Your Claude ${name} is ${w.percent}% used: almost at the limit. It ${resets}.`];
+            else if (w.percent >= 75) alert = ['75', `Your Claude ${name} is ${w.percent}% used. It ${resets}.`];
+            if (alert) this.alertOnce(`${w.label}:${windowKey}:${alert[0]}`, alert[1]);
+            if (w.runsOutAt !== null && w.runsOutAt - now <= 30 * 60_000 && w.runsOutAt > now) {
+                const at = new Date(w.runsOutAt).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
+                this.alertOnce(`${w.label}:${windowKey}:runout`, `At your current pace, your Claude ${name} runs out at about ${at}, before it ${resets}.`);
+            }
+        }
+    }
+
+    private alertOnce(key: string, message: string): void {
+        if (!this.claim(`alert:${key}`)) return;
+        void vscode.window.showWarningMessage(message, 'Open Dashboard', 'Turn Off Alerts').then(async (pick) => {
+            if (pick === 'Open Dashboard') await vscode.commands.executeCommand('headroom.show');
+            else if (pick === 'Turn Off Alerts') await config().update('limitAlerts', false, vscode.ConfigurationTarget.Global);
+        });
+    }
+
     private claim(id: string): boolean {
         try {
             fs.closeSync(fs.openSync(path.join(this.remindedDir, encodeURIComponent(id)), 'wx'));
@@ -443,22 +517,33 @@ export function activate(ctx: vscode.ExtensionContext): void {
     );
     const dashboard = new Dashboard(ctx, scanner);
 
-    scanner.on('changed', () => dashboard.refresh());
+    // A new limit stop: fetch the figures now rather than at the next 15-minute check.
+    let lastStopAt = 0;
+    scanner.on('changed', () => {
+        dashboard.refresh();
+        const s = activeStops(scanner.all(), Date.now());
+        const hit = Math.max(s.fiveHour?.hitAt ?? 0, s.weekly?.hitAt ?? 0);
+        if (hit > lastStopAt) {
+            const first = lastStopAt === 0;
+            lastStopAt = hit;
+            if (!first || hit > (readUsage()?.fetchedAt ?? 0)) refresher.runNow();
+        }
+    });
     scanner.on('progress', () => dashboard.post());
     // Every minute: if the plan-limit figures are too old, have Claude Code fetch them again.
     const refresher = new UsageRefresher(ctx.globalStorageUri.fsPath, () => dashboard.post());
     dashboard.refresher = refresher;
-    const checkUsage = () => refresher.maybeRun(readUsage()?.fetchedAt ?? null);
+    const checkUsage = () => refresher.maybeRun(readUsage()?.fetchedAt ?? null, Math.max(0, ...scanner.all().map((f) => f.lastAt || 0)));
     scanner.on('swept', () => {
         dashboard.post();
         checkUsage();
     });
 
     ctx.subscriptions.push(
-        vscode.window.registerWebviewViewProvider('claudeDashboard.view', { resolveWebviewView: (v) => dashboard.resolve(v) }),
-        vscode.commands.registerCommand('claudeDashboard.show', () => vscode.commands.executeCommand('claudeDashboard.view.focus')),
-        vscode.commands.registerCommand('claudeDashboard.rescan', () => scanner.rescan()),
-        vscode.workspace.onDidChangeConfiguration((e) => e.affectsConfiguration('claudeDashboard') && dashboard.refresh()),
+        vscode.window.registerWebviewViewProvider('headroom.view', { resolveWebviewView: (v) => dashboard.resolve(v) }),
+        vscode.commands.registerCommand('headroom.show', () => vscode.commands.executeCommand('headroom.view.focus')),
+        vscode.commands.registerCommand('headroom.rescan', () => scanner.rescan()),
+        vscode.workspace.onDidChangeConfiguration((e) => e.affectsConfiguration('headroom') && dashboard.refresh()),
         vscode.workspace.onDidChangeWorkspaceFolders(() => dashboard.refresh()),
         watchSettings(() => dashboard.post()),
         watchUsage(() => dashboard.refresh()),
@@ -471,6 +556,16 @@ export function activate(ctx: vscode.ExtensionContext): void {
         })(),
         { dispose: () => scanner.dispose() },
     );
+
+    // A newer Headroom may bring a newer hook script, and a moved editor needs the hook pointed at its program again.
+    setTimeout(() => {
+        try {
+            refreshHook(ctx.asAbsolutePath('hook/auto-continue.js'));
+        } catch {
+            // The settings file isn't plain JSON, or the folder can't be written: the Settings tab shows the state.
+        }
+        dashboard.post();
+    }, 3000);
 
     scanner.start();
     checkUsage();

@@ -1,8 +1,8 @@
 {
-  "name": "claude-dashboard",
-  "displayName": "Claude Dashboard",
-  "description": "Shows Claude Code sessions paused by a usage limit, counts down to the reset, and keeps a history of limits.",
-  "version": "0.2.0",
+  "name": "headroom",
+  "displayName": "Headroom",
+  "description": "How much of your Claude Code usage limits is left, how long it lasts at your pace, and where your tokens go.",
+  "version": "0.3.0",
   "publisher": "shyam-sangeeth",
   "private": true,
   "license": "UNLICENSED",
@@ -20,59 +20,64 @@
     "viewsContainers": {
       "activitybar": [
         {
-          "id": "claudeDashboard",
-          "title": "Claude Dashboard",
+          "id": "headroom",
+          "title": "Headroom",
           "icon": "media/icon.svg"
         }
       ]
     },
     "views": {
-      "claudeDashboard": [
+      "headroom": [
         {
           "type": "webview",
-          "id": "claudeDashboard.view",
-          "name": "Dashboard"
+          "id": "headroom.view",
+          "name": "Headroom"
         }
       ]
     },
     "commands": [
       {
-        "command": "claudeDashboard.show",
+        "command": "headroom.show",
         "title": "Show",
-        "category": "Claude Dashboard"
+        "category": "Headroom"
       },
       {
-        "command": "claudeDashboard.rescan",
+        "command": "headroom.rescan",
         "title": "Rescan Sessions",
-        "category": "Claude Dashboard"
+        "category": "Headroom"
       }
     ],
     "configuration": {
-      "title": "Claude Dashboard",
+      "title": "Headroom",
       "properties": {
-        "claudeDashboard.remindAtReset": {
+        "headroom.remindAtReset": {
           "type": "boolean",
           "default": true,
           "description": "When a usage limit resets and a paused session hasn't continued by itself, show a notification with a button that opens the session with the continue message typed in."
         },
-        "claudeDashboard.reminderDelaySeconds": {
+        "headroom.reminderDelaySeconds": {
           "type": "number",
           "default": 120,
           "minimum": 0,
           "description": "Seconds to wait after the reset for Claude Code to continue the session by itself before the reminder appears."
         },
-        "claudeDashboard.continueMessage": {
+        "headroom.continueMessage": {
           "type": "string",
           "default": "Continue",
           "description": "The message the Continue button types into the paused session."
         },
-        "claudeDashboard.refreshUsageMinutes": {
-          "type": "number",
-          "default": 15,
-          "minimum": 0,
-          "description": "When the plan-limit figures are older than this many minutes, run Claude Code's /usage in the background to update them. It uses no tokens and saves no session. 0 turns it off."
+        "headroom.limitAlerts": {
+          "type": "boolean",
+          "default": true,
+          "description": "Show a notification when the 5-hour or weekly limit reaches 75% and 90%, and when it will run out within 30 minutes at your current pace."
         },
-        "claudeDashboard.historyDays": {
+        "headroom.refreshUsageMinutes": {
+          "type": "number",
+          "default": 5,
+          "minimum": 0,
+          "description": "While you're using Claude Code, run its /usage in the background when the plan-limit figures are older than this many minutes, to update them. When you haven't used it since the last check, it waits 30 minutes. It uses no tokens and saves no session. 0 turns it off."
+        },
+        "headroom.historyDays": {
           "type": "number",
           "default": 7,
           "minimum": 1,
@@ -83,6 +88,7 @@
   },
   "scripts": {
     "compile": "tsc -p .",
+    "vscode:uninstall": "node ./out/uninstall.js",
     "watch": "tsc -watch -p .",
     "package": "vsce package --no-dependencies --allow-missing-repository --skip-license --no-rewrite-relative-links"
   },

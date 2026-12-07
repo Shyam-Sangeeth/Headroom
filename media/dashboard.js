@@ -158,6 +158,20 @@ function toggle(label, checked, onChange, desc) {
     );
 }
 
+/** The auto-continue hook's state, under its switch. @param {any} s */
+function hookLine(s) {
+    const hook = s.hook || { installed: false };
+    const logLink = hook.logExists
+        ? [' ', h('a', { href: '#', onclick: (/** @type {Event} */ e) => (e.preventDefault(), vscode.postMessage({ type: 'openHookLog' })) }, 'Open its log')]
+        : [];
+    const install = (/** @type {string} */ label) => h('button', { class: 'primary', onclick: () => vscode.postMessage({ type: 'installHook' }) }, label);
+    if (hook.installed && hook.problem) return h('p', { class: 'hook-state warn' }, `The hook can't run: ${hook.problem} `, install('Repair the hook'));
+    if (s.autoContinue === true && !hook.installed)
+        return h('p', { class: 'hook-state warn' }, "The hook isn't installed, so sessions in the VS Code panel won't continue by themselves. ", install('Install the hook'));
+    if (hook.installed) return h('p', { class: 'hook-state' }, 'The hook is installed.', ...logLink);
+    return null;
+}
+
 function settingsSection() {
     const s = state.settings;
     const delayMin = Math.round(s.reminderDelaySeconds / 60);
@@ -174,22 +188,26 @@ function settingsSection() {
             s.autoContinue === true,
             (v) => vscode.postMessage({ type: 'setAutoContinue', value: v }),
             [
-                'Claude Code waits for the limit to reset, then continues the session on its own. This is Claude Code\'s own setting (',
+                "When a usage limit stops a session, Claude continues the task once the limit resets. Turning this on sets Claude Code's own ",
                 h('code', {}, 'autoContinueAtUsageLimit'),
-                ' in ',
+                " setting, which works in the terminal, and adds Headroom's hook to Claude Code's ",
                 h('a', { href: '#', onclick: (/** @type {Event} */ e) => (e.preventDefault(), vscode.postMessage({ type: 'openSettingsFile' })) }, 'settings.json'),
-                '). The /config menu in the VS Code panel doesn\'t show it.',
-                s.autoContinue === null ? ' It isn\'t set yet, so Claude Code uses its default.' : '',
+                ", which does the same in the VS Code panel. It doesn't wait more than 8 hours, so it won't continue after a weekly limit.",
             ],
         ),
+        hookLine(s),
         toggle(
             'Refresh usage figures',
             s.refreshUsageMinutes > 0,
-            (v) => vscode.postMessage({ type: 'setOption', key: 'refreshUsageMinutes', value: v ? 15 : 0 }),
+            // On goes back to the default (5 minutes).
+            (v) => vscode.postMessage({ type: 'setOption', key: 'refreshUsageMinutes', value: v ? undefined : 0 }),
             [
-                `When the plan-limit figures are over ${s.refreshUsageMinutes > 0 ? s.refreshUsageMinutes : 15} minutes old, run Claude Code's /usage in the background to update them. It uses no tokens and saves no session.`,
+                `While you're using Claude Code, run its /usage in the background every ${s.refreshUsageMinutes > 0 ? s.refreshUsageMinutes : 5} minutes to update the plan-limit figures, and right after a limit stops a session. When you aren't using it, every 30 minutes. It uses no tokens and saves no session.`,
             ],
         ),
+        toggle('Limit alerts', s.limitAlerts, (v) => vscode.postMessage({ type: 'setOption', key: 'limitAlerts', value: v }), [
+            'Show a notification when the 5-hour or weekly limit reaches 75% and 90%, and when it will run out within 30 minutes at your current pace. Each alert shows once per limit window.',
+        ]),
         toggle('Remind me at reset', s.remindAtReset, (v) => vscode.postMessage({ type: 'setOption', key: 'remindAtReset', value: v }), [
             `If a session hasn't continued ${delayText} after its limit resets, show a notification with a Continue button.`,
         ]),
@@ -372,7 +390,13 @@ function meterRow(w, ...extra) {
             { class: 'meter', role: 'meter', 'aria-valuemin': 0, 'aria-valuemax': 100, 'aria-valuenow': w.percent, 'aria-label': `${w.label}: ${pct(w.percent)} used` },
             fill,
         ),
-        sev !== 'normal' && h('div', { class: `status ${sev}` }, sev === 'critical' ? '⛔ Almost at the limit' : '⚠ Getting close to the limit'),
+        w.reachedAt
+            ? h(
+                  'div',
+                  { class: 'status critical', title: "From the limit message in your session. Claude Code's own figures can take a minute or two to catch up." },
+                  `⛔ Limit reached ${at(w.reachedAt)}`,
+              )
+            : sev !== 'normal' && h('div', { class: `status ${sev}` }, sev === 'critical' ? '⛔ Almost at the limit' : '⚠ Getting close to the limit'),
         detail,
         // The chart first, then the text that explains it.
         !w.hasReset && w.curve && limitChart(w),
@@ -416,8 +440,9 @@ function limitChart(w) {
     /** @type {[number, number][]} */
     const curve = w.curve;
     const [now, nowPct] = curve[curve.length - 1];
-    const [[, ], [endT, endPct]] = w.projection;
-    const runsOut = endPct >= 100 && endT < w.end;
+    // No projection once the limit is reached: the line ends at 100%.
+    const [[, ], [endT, endPct]] = w.projection ?? [[now, nowPct], [now, nowPct]];
+    const runsOut = !w.reachedAt && endPct >= 100 && endT < w.end;
 
     const chart = svg('svg', { width, height, viewBox: `0 0 ${width} ${height}`, role: 'img', 'aria-label': `${w.label}: ${pct(nowPct)} used now; ${runsOut ? `runs out around ${clock(endT)} at the current pace` : `${pct(endPct)} at the reset at the current pace`}` });
     for (const p of [0, 50, 100]) {
@@ -429,9 +454,10 @@ function limitChart(w) {
     const pts = curve.map(([t, p]) => `${x(t).toFixed(1)},${y(p).toFixed(1)}`).join(' ');
     chart.append(svg('polygon', { class: 'area', points: `${x(curve[0][0])},${y(0)} ${pts} ${x(now)},${y(0)}` }));
     chart.append(svg('polyline', { class: 'line', points: pts }));
-    chart.append(svg('line', { class: 'line projection', x1: x(now), y1: y(nowPct), x2: x(endT), y2: y(endPct) }));
+    if (w.projection) chart.append(svg('line', { class: 'line projection', x1: x(now), y1: y(nowPct), x2: x(endT), y2: y(endPct) }));
     chart.append(svg('circle', { class: 'dot', cx: x(now), cy: y(nowPct), r: 4 }));
     if (runsOut) chart.append(svg('circle', { class: 'dot out', cx: x(endT), cy: y(100), r: 4 }));
+    if (w.reachedAt) chart.append(svg('circle', { class: 'dot out', cx: x(w.reachedAt), cy: y(100), r: 4 }));
     // Time along the bottom: the window's start, now, and the reset.
     /** @type {[number, string, string][]} */
     const ticks = [
@@ -494,8 +520,9 @@ function limitChart(w) {
             { class: 'legend' },
             // Each key stays on one line with its label when the legend wraps.
             h('span', { class: 'legend-item' }, h('span', { class: 'key key-line' }), 'Used'),
-            h('span', { class: 'legend-item' }, h('span', { class: 'key key-dash' }), 'Projected at your current pace'),
+            w.projection ? h('span', { class: 'legend-item' }, h('span', { class: 'key key-dash' }), 'Projected at your current pace') : null,
             runsOut ? h('span', { class: 'legend-item' }, h('span', { class: 'key key-out' }), `Limit reached ${aboutAt(endT)}`) : null,
+            w.reachedAt ? h('span', { class: 'legend-item' }, h('span', { class: 'key key-out' }), `Limit reached ${at(w.reachedAt)}`) : null,
         ),
     );
 }

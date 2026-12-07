@@ -7,6 +7,8 @@ import { parseUsageReport, readUsageReport, writeUsageReport } from './usageRepo
 
 // /usage's tips and sign-in warning come only from these runs, so it also runs when its last report is this old.
 const REPORT_MAX_AGE_MS = 60 * 60_000;
+// How old the figures may get when Claude Code hasn't replied since they were saved.
+const IDLE_MINUTES = 30;
 
 // Keeps the plan-limit figures fresh. Claude Code saves them in ~/.claude.json only when it checks your usage, and
 // that can be long ago when you haven't used it for a while. When they're older than the set number of minutes, this
@@ -24,7 +26,7 @@ export class UsageRefresher {
     }
 
     private minutes(): number {
-        return Math.max(0, vscode.workspace.getConfiguration('claudeDashboard').get<number>('refreshUsageMinutes', 15));
+        return Math.max(0, vscode.workspace.getConfiguration('headroom').get<number>('refreshUsageMinutes', 5));
     }
 
     // Claude Code's program: the copy inside the Claude Code extension, or `claude` on the PATH.
@@ -55,17 +57,27 @@ export class UsageRefresher {
         }
     }
 
-    // Runs /usage when the figures saved at `fetchedAt` are too old. Called every minute.
-    maybeRun(fetchedAt: number | null): void {
+    // Runs /usage when the figures saved at `fetchedAt` are too old. Called every minute. They're too old after the
+    // set minutes (5) when Claude Code has replied since they were saved (`lastReplyAt`), so they lag your use by at
+    // most that. With no use since, they can only change through claude.ai or another device, so then every
+    // IDLE_MINUTES (30) is enough, and spares Anthropic needless requests.
+    maybeRun(fetchedAt: number | null, lastReplyAt: number): void {
         const minutes = this.minutes();
         if (minutes === 0 || this.running) return;
         const interval = minutes * 60_000;
         const report = readUsageReport(this.storageDir);
-        const figuresFresh = fetchedAt !== null && Date.now() - fetchedAt < interval;
+        const maxAge = fetchedAt !== null && lastReplyAt <= fetchedAt ? Math.max(interval, IDLE_MINUTES * 60_000) : interval;
+        const figuresFresh = fetchedAt !== null && Date.now() - fetchedAt < maxAge;
         const reportFresh = report !== null && Date.now() - report.at < REPORT_MAX_AGE_MS;
         if (figuresFresh && reportFresh) return;
         if (!this.claim(interval)) return;
         this.run();
+    }
+
+    // For a new limit stop: runs at once, but not more than once a minute across all windows.
+    runNow(): void {
+        if (this.minutes() === 0 || this.running) return;
+        if (this.claim(60_000)) this.run();
     }
 
     run(): void {

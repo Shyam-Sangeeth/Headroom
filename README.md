@@ -1,10 +1,10 @@
-# Claude Dashboard
+# Headroom
 
 A VS Code extension for your Claude Code use. It shows how much of your plan's 5-hour and weekly limits is left
 and how many tokens you've used. It also tracks sessions that a usage limit stopped, counts down to each reset,
-and can turn on Claude Code's own "continue automatically" setting.
+and can have Claude continue the task by itself once the limit resets, in the VS Code panel as well as the terminal.
 
-Open it from the clock icon in the activity bar, or with **Claude Dashboard: Show**. It has four tabs.
+Open it from the clock icon in the activity bar, or with **Headroom: Show**. It has four tabs.
 
 | Usage | Tips | Limits | Settings |
 |---|---|---|---|
@@ -19,7 +19,10 @@ Open it from the clock icon in the activity bar, or with **Claude Dashboard: Sho
   - the tokens used in the current window
 
   At 75% a bar turns amber and says "Getting close to the limit". At 90% it turns red and says "Almost at the
-  limit". The percentages are whole numbers, as in `/usage`. Anthropic rounds them up, so 9.1% shows as 10%, and
+  limit". When a limit stops a session, the bar shows 100% at once and says "Limit reached at 2:33", without waiting
+  for Claude Code's next check of the figures. The limit message in the session file says so first. The chart's line
+  then steps up to 100% at that time. This lasts until the reset, or until the session goes on before it, for
+  example on usage credits. The percentages are whole numbers, as in `/usage`. Anthropic rounds them up, so 9.1% shows as 10%, and
   hovering the figure shows the exact one. When more than one product has use this week, a line below the bars shows
   how the week's use splits between them, for example "Claude Code 92%, Chats 8%".
 - **Tokens left.** Anthropic gives limits only as a percentage, never as a number of tokens. So "about 1.2M left at this
@@ -135,23 +138,77 @@ background `/usage` run (see Settings), which runs at least once an hour for the
 
 ## Settings
 
-- **Continue automatically at usage limit.** This is Claude Code's own setting, `autoContinueAtUsageLimit` in
-  `~/.claude/settings.json`. When it's on, Claude Code waits for the limit to reset and continues the task by itself.
-  The VS Code panel's `/config` doesn't list this setting, so the dashboard provides the switch. The switch changes
-  only that one key in the file. The dashboard won't change the file if it isn't plain JSON.
-- **Refresh usage figures** (`claudeDashboard.refreshUsageMinutes`, 15 by default, 0 for off). Claude Code saves the
-  plan-limit figures only when it checks your usage, so they go stale while you aren't using it. When they're over 15
-  minutes old, the dashboard runs Claude Code's own `/usage` in the background (`claude -p /usage
+- **Continue automatically at usage limit.** When a usage limit stops a session, Claude continues the task once the
+  limit resets. Turning it on asks first, then changes Claude Code's settings file, `~/.claude/settings.json`:
+  - It sets `autoContinueAtUsageLimit`, Claude Code's own setting. Claude Code acts on it only in the terminal.
+  - It adds Headroom's auto-continue hook (below), which does the same in the VS Code panel.
+
+  Turning it off sets `autoContinueAtUsageLimit` to false and removes the hook. Under the switch, a line says
+  whether the hook is installed, with a link to its log. If the setting is on but the hook is missing, for example
+  because you turned it on in the terminal's `/config`, the line says so and has an **Install the hook** button.
+  Headroom won't change a settings file that isn't plain JSON.
+- **Refresh usage figures** (`headroom.refreshUsageMinutes`, 5 by default, 0 for off). Claude Code saves the
+  plan-limit figures only when it checks your usage, about every half hour. While you're using Claude Code, the
+  dashboard keeps them at most 5 minutes behind; when you haven't used it since the last check, it checks every 30
+  minutes, enough to catch use on claude.ai or another device. To do that it runs Claude Code's own `/usage` in the background (`claude -p /usage
   --no-session-persistence`, from your home folder, with no window). Claude Code answers `/usage` itself: it fetches
   the figures from Anthropic and saves them, without sending anything to the model. So it uses no tokens and saves
-  no session. Only one VS Code window runs it at a time. While it runs, Plan limits says "Updating…".
-- **Remind me at reset** (`claudeDashboard.remindAtReset`). If a paused session still hasn't continued
-  `claudeDashboard.reminderDelaySeconds` after its reset (2 minutes by default), a notification appears with a
+  no session. Only one VS Code window runs it at a time. While it runs, Plan limits says "Updating…". It also runs
+  as soon as a limit stops a session (at most once a minute), so the figures catch up with the limit.
+- **Limit alerts** (`headroom.limitAlerts`). A notification when the 5-hour or weekly limit reaches 75% and
+  90% (the percentage Anthropic reports, as in `/usage`), and when the projection says it will run out within 30
+  minutes, before it resets. Each alert shows once per limit window, in one VS Code window. The notification has
+  **Open Dashboard** and **Turn Off Alerts** buttons.
+- **Remind me at reset** (`headroom.remindAtReset`). If a paused session still hasn't continued
+  `headroom.reminderDelaySeconds` after its reset (2 minutes by default), a notification appears with a
   **Continue** button. When several VS Code windows are open, only one shows the notification. The window that has
   the session's folder open gets it first.
-- **Continue message** (`claudeDashboard.continueMessage`). The text that **Continue** types into the session. The
+- **Continue message** (`headroom.continueMessage`). The text that **Continue** types into the session. The
   default is `Continue`.
-- `claudeDashboard.historyDays`: how many days of limits the history shows. The default is 7.
+- `headroom.historyDays`: how many days of limits the history shows. The default is 7.
+
+### The auto-continue hook
+
+Claude Code's own "continue automatically" works only in the terminal. In the VS Code panel, a session that a limit
+stopped stays idle after the reset, with the setting on. Claude Code does run hooks in the panel, though, and a hook
+started with `asyncRewake` can wake an idle session. So Headroom adds a `StopFailure` hook that runs its script,
+`hook/auto-continue.js`, copied to `~/.claude/headroom/auto-continue.js`. The script:
+
+1. Gives up unless the stop was a usage limit and `autoContinueAtUsageLimit` is on.
+2. Reads the reset time from the limit record in the session's own file.
+3. Sleeps until 90 seconds after the reset. It gives up on waits over 8 hours, such as a weekly limit.
+4. Gives up if the session went on meanwhile, for example because you typed.
+5. Otherwise wakes Claude with "Your Claude usage limit has reset. Continue the task you were working on…".
+
+It logs each step to `~/.claude/headroom/auto-continue.log`. Each continue uses your plan like any other message.
+
+**What runs the script.** Claude Code's own program can't run scripts, and Node.js may not be installed, so the hook
+runs the script on VS Code's own program: VS Code is built on Electron, which runs as plain Node.js when
+`ELECTRON_RUN_AS_NODE=1` is set. VS Code's `code` command works the same way. A hook can't set environment
+variables, so on Windows the hook starts PowerShell to set it, and on macOS and Linux `/usr/bin/env`. On Windows the
+entry looks like this:
+
+```json
+"StopFailure": [{
+  "matcher": "rate_limit",
+  "hooks": [{
+    "type": "command",
+    "command": "C:\\WINDOWS\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
+    "args": ["-NoProfile", "-NonInteractive", "-Command",
+      "$env:ELECTRON_RUN_AS_NODE='1'; & 'C:\\Program Files\\Microsoft VS Code\\Code.exe' 'C:\\Users\\you\\.claude\\headroom\\auto-continue.js' | Out-Host; exit $LASTEXITCODE"],
+    "asyncRewake": true,
+    "timeout": 30000
+  }]
+}]
+```
+
+If the editor doesn't allow `ELECTRON_RUN_AS_NODE`, Headroom uses Node.js instead, and says so if neither is there.
+
+**Keeping it working.** Each time VS Code starts, Headroom copies a newer script over the installed one. If the
+program the hook runs is gone, for example because VS Code moved, it points the hook at the current one. It changes
+only its own entry, and leaves your other hooks alone. When you uninstall Headroom, VS Code runs its cleanup script
+after the next restart: it removes the hook and the `~/.claude/headroom` folder, and leaves
+`autoContinueAtUsageLimit` as it is, since the terminal still uses it.
 
 ### Why Continue doesn't send the message
 
@@ -177,7 +234,8 @@ Claude Code writes every session to `~/.claude/projects/<project>/<session>.json
 
 What the extension touches:
 - It reads these files, `~/.claude.json` and `~/.claude/settings.json`.
-- It writes only the one setting above.
+- In `~/.claude/settings.json` it writes only `autoContinueAtUsageLimit` and its own hook entry, and only when you
+  use the switch. It also keeps the hook's script in `~/.claude/headroom`.
 - It doesn't use your Claude login itself, and sends nothing anywhere. To refresh the plan-limit figures it runs
   Claude Code's own `/usage` (see Settings), and Claude Code does the asking.
 
@@ -185,7 +243,7 @@ How it reads the session files:
 - The first time, it reads all the files in the background. That took about 3 seconds for 1.4 GB of session data.
 - It remembers what it read in each file, so later it reads only the lines a session adds. It follows the files as
   Claude Code writes them, and checks every file once a minute in case it missed a change.
-- **Rescan** in the footer, or **Claude Dashboard: Rescan Sessions**, reads everything again.
+- **Rescan** in the footer, or **Headroom: Rescan Sessions**, reads everything again.
 
 ## Building
 
@@ -194,8 +252,8 @@ Requires Node.js.
 ```
 npm install
 npm run compile
-npm run package          # writes claude-dashboard-<version>.vsix
-code --install-extension claude-dashboard-<version>.vsix
+npm run package          # writes headroom-<version>.vsix
+code --install-extension headroom-<version>.vsix
 ```
 
 To try it without installing, open this folder in VS Code and press F5.
@@ -204,5 +262,8 @@ Helper scripts in `tools/`:
 
 - `scan-test.js` runs the scanner over your session files outside VS Code and prints every limit it finds. Run it
   with `node tools/scan-test.js` after `npm run compile`.
-- `screenshot.ps1` redraws the three screenshots in `docs/screenshots/` from the sample data in
+- `hook-test.js` tests the hook's installer on a temporary copy of the settings, and runs the hook for a limit
+  that has already reset. Run it on VS Code's own program after `npm run compile`:
+  `ELECTRON_RUN_AS_NODE=1 "C:/Program Files/Microsoft VS Code/Code.exe" tools/hook-test.js`.
+- `screenshot.ps1` redraws the four screenshots in `docs/screenshots/` from the sample data in
   `tools/preview.html`.
