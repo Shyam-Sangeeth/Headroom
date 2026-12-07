@@ -74,7 +74,7 @@
         "headroom.remindAtReset": {
           "type": "boolean",
           "default": true,
-          "description": "When a usage limit resets and a paused session hasn't continued by itself, show a notification with a button that opens the session with the continue message typed in."
+          "description": "When a usage limit resets and a paused session hasn't continued by itself, show a notification with a button that opens the session with the continue message typed in. Only for a reset in the last 30 minutes; several sessions due at once share one notification."
         },
         "headroom.reminderDelaySeconds": {
           "type": "number",
@@ -90,13 +90,13 @@
         "headroom.limitAlerts": {
           "type": "boolean",
           "default": true,
-          "description": "Show a notification when the 5-hour or weekly limit reaches 75% and 90%, and when it will run out within 30 minutes at your pace (for the weekly limit, your usual week once there are 2 weeks of history)."
+          "description": "Show a notification when the 5-hour or weekly limit reaches 75% and 90%, and when it will run out within 30 minutes at your pace (for the weekly limit, your usual week once there are 2 weeks of history). Each alert shows once per limit window, and alerts due at the same time share one notification."
         },
         "headroom.refreshUsageMinutes": {
           "type": "number",
           "default": 5,
           "minimum": 0,
-          "description": "While you're using Claude Code, run its /usage in the background when the plan-limit figures are older than this many minutes, to update them. When you haven't used it since the last check, it waits 30 minutes. It uses no tokens and saves no session. 0 turns it off."
+          "description": "While you're using Claude Code, run its /usage in the background when the plan-limit figures are older than this many minutes, to update them. When you haven't used it since the last check, it waits 30 minutes. It also runs at least once an hour for the Tips tab and the sign-in warning. It uses no tokens and saves no session. 0 turns it off."
         },
         "headroom.billing": {
           "type": "string",

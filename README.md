@@ -72,29 +72,30 @@ Pictured at the top of this page.
   limit". When a limit stops a session, the bar shows 100% at once and says "Limit reached at 2:33", without waiting
   for Claude Code's next check of the figures. The limit message in the session file says so first. The chart's line
   then steps up to 100% at that time. This lasts until the reset, or until the session goes on before it, for
-  example on usage credits. The percentages are whole numbers, as in `/usage`. Anthropic rounds them up, so 9.1% shows as 10%, and
-  hovering the figure shows the exact one. When more than one product has use this week, a line below the bars shows
-  how the week's use splits between them, for example "Claude Code 92%, Chats 8%".
+  example on usage credits. The percentages are whole numbers, as in `/usage`. Anthropic rounds them up, so 9.1%
+  shows as 10%, and hovering the figure shows the exact one. When more than one product has use this week, a line
+  below the bars shows how the week's use splits between them, for example "Claude Code 92%, Chats 8%".
 - **Tokens left.** Anthropic gives limits only as a percentage, never as a number of tokens. So "about 1.2M left at this
   rate" is an estimate. It takes the tokens you used in this window per percent of the limit, and applies
   that to the percent left. It appears once at least 3% of the limit is used. Fewer tokens fit if you switch to a
   costlier model, Opus rather than Haiku for instance, or write longer replies.
 - **How long it lasts.** Under each bar, two estimates:
   - **Time.** Whether the limit lasts until its reset at your current pace, or about when it runs out, for example
-    "you'll reach this limit in about 1h 25m (around 3:05), before it resets". The pace is your use over the last hour for the
-    5-hour limit, and over the last day for the weekly limit.
+    "you'll reach this limit in about 1h 25m (around 3:05), before it resets". The pace is your use over the last
+    hour for the 5-hour limit, and over the last day for the weekly limit (or your usual week: see **Weekly
+    forecast**).
   - **Replies.** About how many more replies fit in your current conversation, for example "That leaves room for
-    about 65 more replies". This depends on the conversation's size, because every reply re-reads its whole context. Starting a
-    new conversation fits more replies.
+    about 65 more replies". This depends on the conversation's size, because every reply re-reads its whole
+    context. Starting a new conversation fits more replies.
 
-  A chart above this text shows the same. A solid line shows the limit used so far in this window, and a dashed line
-  shows where your current pace takes it: up to 100%, marked "Limit reached at about 3:05", or on to the reset. Hover the chart
-  for the % used at any time.
+  A chart above this text shows the same. A solid line shows the limit used so far in this window, and a dashed
+  line (**Projected at your current pace**) shows where your current pace takes it: up to 100%, marked "Limit
+  reached at about 3:05", or on to the reset. Hover the chart for the % used at any time.
 
   Both estimates weigh each reply by what it would cost on the Claude API, at its own model's list price (see
   **Models and API cost**). On Opus 5.5, for example, output costs 5× an input token, a write to the 1-hour cache 2×
-  and a cache read 0.05×. The cost of your use so far in the window, against the percentage used, gives the cost of 1%
-  of the limit. Hover the line for how it was worked out. Switching model changes both estimates.
+  and a cache read 0.05×. The cost of your use so far in the window, against the percentage used, gives the cost of
+  1% of the limit. Hover the estimate's text for how it was worked out. Switching model changes both estimates.
 - **Weekly forecast.** One day's pace swings a lot: a busy evening projects running out, and a quiet night projects
   plenty left. So once your session files go back at least 2 weeks, the weekly limit uses your usual week instead. It
   adds what you used in the same days and hours of your last 2 to 4 weeks to what you've used so far, for example
@@ -103,10 +104,9 @@ Pictured at the top of this page.
   second sentence says when. On the chart, the dashed **Typical week** line runs through a shaded band from your
   quietest past week to your busiest (**Quietest to busiest**). Small bars below show a typical Monday to Sunday:
   each weekday's median over the same weeks, so the bars for the days left add up to about what the sentence says.
-  The weekly limit's
-  run-out alert then uses the typical week too ("At your usual pace, …"), so it fires less often on a single busy
-  evening.
-  Claude Code deletes session files after 30 days by default, so 4 weeks is as far back as it can look.
+  The weekly limit's run-out alert then uses the typical week too ("At your usual pace, …"), so it fires less often
+  on a single busy evening. Claude Code deletes session files after 30 days by default, so 4 weeks is as far back as
+  it can look.
 
 ### Usage credits
 
@@ -153,9 +153,9 @@ its name too. The bars in **By session** are grey, because they show sessions ra
 
 **By session.** Below the bars, every session used in the period, largest first, with its share of the period's
 tokens. Only sessions used in the last 7 days are listed, and subagents count toward the session that started them.
-The section says so ("Sessions used in the last 7 days"). Click a session, or pick it from the list under the period, to narrow the bars above to that session. Click it
-again, or pick **All sessions**, to go back. Hover a session for its project, when it was last used, and its three
-biggest kinds of work.
+The section says so ("Sessions used in the last 7 days"). Click a session, or pick it from the list under the
+period, to narrow the bars above to that session. Click it again, or pick **All sessions**, to go back. Hover a
+session for its project, when it was last used, and its three biggest kinds of work.
 
 Each request's output counts toward what Claude did: a reply, or the tool it called. Its input and cache writes
 count toward what it received: your message, or the result of the tool called before it. A request that writes more
@@ -367,14 +367,20 @@ workspace.
 
 - **Billing** (`headroom.billing`): Automatic (the default), A Claude plan, or API billing. See
   [Plans and API billing](#plans-and-api-billing).
-- **Refresh usage figures** (`headroom.refreshUsageMinutes`, 5 by default, 0 for off). Claude Code saves the
-  plan-limit figures only when it checks your usage, about every half hour. While you're using Claude Code, the
-  dashboard keeps them at most 5 minutes behind; when you haven't used it since the last check, it checks every 30
-  minutes, enough to catch use on claude.ai or another device. To do that it runs Claude Code's own `/usage` in the background (`claude -p /usage
-  --no-session-persistence`, from your home folder, with no window). Claude Code answers `/usage` itself: it fetches
-  the figures from Anthropic and saves them, without sending anything to the model. So it uses no tokens and saves
-  no session. Only one VS Code window runs it at a time. While it runs, Plan limits says "Updating…". It also runs
-  as soon as a limit stops a session (at most once a minute), so the figures catch up with the limit.
+- **Refresh usage figures** (`headroom.refreshUsageMinutes`, 5 by default, 0 for off; called **Refresh usage tips**
+  with API billing). Claude Code saves the plan-limit figures only when it checks your usage, about every half hour.
+  While you're using Claude Code, the dashboard keeps them at most 5 minutes behind; when you haven't used it since
+  the last check, it checks every 30 minutes, enough to catch use on claude.ai or another device. To do that it runs
+  Claude Code's own `/usage` in the background (`claude -p /usage --no-session-persistence`, from your home folder,
+  with no window). Claude Code answers `/usage` itself: it fetches the figures from Anthropic and saves them, without
+  sending anything to the model. So it uses no tokens and saves no session. Only one VS Code window runs it at a time.
+  While it runs, Plan limits says "Updating…".
+
+  It also runs:
+  - as soon as a limit stops a session (at most once a minute), so the figures catch up with the limit;
+  - at least once an hour, for the **Tips** tab and the sign-in warning;
+  - while the sign-in banner shows, soon after `~/.claude.json` changes (at most every 5 minutes), so the banner goes
+    once you've signed in again.
 - **Plan price per month** (`headroom.planPrice`). What your plan costs a month in US dollars, for the comparison
   in **Models and API cost**. Empty (0) uses your plan's US monthly price.
 
@@ -399,9 +405,12 @@ check, which Headroom asks Claude Code to run (see **Refresh usage figures**). C
 figures from Anthropic itself, as it does when you type `/usage`.
 
 What the extension touches:
-- It reads these files, `~/.claude.json` and `~/.claude/settings.json`.
-- In `~/.claude/settings.json` it writes only `autoContinueAtUsageLimit` and its own hook entry, and only when you
-  use the switch. It also keeps the hook's script in `~/.claude/headroom`.
+- It reads the session files, `~/.claude.json` (the usage figures Claude Code saved, and your account's type, to
+  tell a plan from API billing) and `~/.claude/settings.json`. It never writes the session files or
+  `~/.claude.json`.
+- In `~/.claude/settings.json` it writes only `autoContinueAtUsageLimit` and its own two hook entries, and only when
+  you use the switch (or when VS Code starts, to keep an installed hook working). It keeps the hook's script, its log
+  and a marker for each limit it woke a session for in `~/.claude/headroom`.
 - It doesn't use your Claude login itself, and sends nothing anywhere. To refresh the plan-limit figures it runs
   Claude Code's own `/usage` (see Settings), and Claude Code does the asking.
 
@@ -427,8 +436,10 @@ code --install-extension headroom-<version>.vsix
 To try it without installing, open this folder in VS Code and press F5.
 
 `npm test` compiles and runs the tests in `test/` with Node's built-in test runner. They cover the hook's
-installer and script, the session-file scanner, the limit estimates and the weekly forecast, the prices and the cost
-per model, the Limits tab's lists, the alerts, the settings edits, the account's billing and the `/usage` parser.
+installer and script (including a reopened session and a Claude Code process that closed), the session-file scanner,
+the limit estimates and the weekly forecast, the prices and the cost per model, the Limits tab's lists, the alerts
+and reminders and their texts, the settings edits, the account's billing, the `/usage` parser and the sign-in
+recheck.
 Each test file works in its own temporary folder (through `CLAUDE_CONFIG_DIR`), so the tests never touch your real
 Claude Code files.
 

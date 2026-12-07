@@ -1021,9 +1021,10 @@ function hideTip() {
 
 /** @param {number} max */
 function niceMax(max) {
-    if (max <= 0) return 1;
+    if (max <= 0) return 2;
     const p = Math.pow(10, Math.floor(Math.log10(max)));
-    for (const m of [1, 2, 2.5, 3, 4, 5, 6, 8, 10]) if (m * p >= max) return m * p;
+    // Under 10, only even tops, so the halfway line's label is a whole number (3 would label 1.5 as "2").
+    for (const m of [1, 2, 2.5, 3, 4, 5, 6, 8, 10]) if (m * p >= max && (m * p >= 10 || (m * p) % 2 === 0)) return m * p;
     return 10 * p;
 }
 
@@ -1043,7 +1044,8 @@ function tokensSection(days) {
     const todayIdx = days.length - 1;
 
     const chart = svg('svg', { width, height, viewBox: `0 0 ${width} ${height}`, role: 'img', 'aria-label': 'Tokens used per day, last 7 days' });
-    for (const t of [0, top / 2, top]) {
+    // A week with no use has only its 0 line: a scale above it would be made up.
+    for (const t of Math.max(...values) > 0 ? [0, top / 2, top] : [0]) {
         chart.append(svg('line', { class: t === 0 ? 'axis' : 'grid', x1: m.left, x2: width - m.right, y1: y(t), y2: y(t) }));
         const label = svg('text', { class: 'tick', x: m.left - 6, y: y(t) + 4, 'text-anchor': 'end' });
         label.textContent = compact(t);
@@ -1526,7 +1528,7 @@ function signInBanner() {
         'div',
         { class: 'banner', role: 'alert', title: `Claude Code: ${r.signInWarning}` },
         h('strong', {}, '⚠ Claude Code sign-in ends soon. '),
-        when ? `It ends ${when}. ` : `${r.signInWarning} `,
+        when ? `It ends ${when}. ` : `${r.signInWarning.replace(/[.\s]*$/, '')}. `,
         'Sign in again before then: run ',
         h('code', {}, 'claude auth login'),
         ' in a terminal, or sign out and back in from the Claude Code panel. ',
@@ -1623,7 +1625,7 @@ function render() {
                     'section',
                     {},
                     h('h2', {}, 'Claude Code' + "'" + 's tips'),
-                    h('p', { class: 'empty' }, 'No tips yet. The dashboard gets them from Claude Code' + "'" + 's /usage, which it runs in the background when Refresh usage figures is on (Settings tab).'),
+                    h('p', { class: 'empty' }, `No tips yet. The dashboard gets them from Claude Code's /usage, which it runs in the background when ${apiBilling() ? 'Refresh usage tips' : 'Refresh usage figures'} is on (Settings tab).`),
                 ),
         ];
     else body = [settingsSection()];

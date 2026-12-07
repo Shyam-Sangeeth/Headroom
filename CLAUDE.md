@@ -1,7 +1,8 @@
 # Headroom
 
-A VS Code extension (TypeScript, no runtime dependencies), MIT-licensed and prepared for the Marketplace, named Headroom since 2026-12-07
-(it was "Claude Dashboard", extension ID `shyam-sangeeth.claude-dashboard`). It has five tabs:
+A VS Code extension (TypeScript, no runtime dependencies), MIT-licensed and prepared for the Marketplace, named
+Headroom since 2026-12-07 (it was "Claude Dashboard", extension ID `shyam-sangeeth.claude-dashboard`). It is public
+on GitHub (Shyam-Sangeeth/Headroom) since 2026-12-07. It has five tabs:
 - **Usage:** plan-limit meters with charts and estimates (the weekly one from your usual week), usage credits, tokens
   per day, where tokens went (by kind and by session), models and API cost, and the biggest requests.
 - **Cache:** each conversation's cache expiry (since 2026-12-07; it was the last Usage section), and below it each
@@ -56,13 +57,15 @@ Layout:
   on 2026-12-07). When Anthropic changes prices, update `prices.ts` and `PRICES_AS_OF`.
 - `src/claudeSettings.ts` reads and edits `~/.claude/settings.json` (`updateSettings` keeps everything it doesn't
   change, and refuses a file that isn't plain JSON).
-- `src/autoContinueHook.ts` installs, refreshes and removes the hook entry, and copies `hook/auto-continue.js` to
-  `<Claude folder>/headroom`. Our entry is the one whose JSON mentions `headroom/auto-continue.js` (or the old
-  hand-installed `headroom-auto-continue.js`). `src/uninstall.ts` is the `vscode:uninstall` script. Neither imports
-  vscode.
-- `src/limitList.ts` builds the Limits tab's lists (paused sessions, history) and the status bar countdown;
-  `src/usageView.ts` builds the Usage tab's data, the limit alerts and the cache warning; `src/onceMarkers.ts` holds
-  the marker files that show each reminder and alert once, in one window. None imports vscode.
+- `src/autoContinueHook.ts` installs, refreshes and removes the hook entries (`StopFailure` and `SessionStart`; see
+  the facts below), and copies `hook/auto-continue.js` to `<Claude folder>/headroom`. Our entry is the one whose JSON
+  mentions `headroom/auto-continue.js` (or the old hand-installed `headroom-auto-continue.js`). `src/uninstall.ts` is
+  the `vscode:uninstall` script. Neither imports vscode.
+- `src/limitList.ts` builds the Limits tab's lists (paused sessions, history), the status bar countdown, and the
+  reset reminders' timing (`reminderDueAt`, `reminderDueNow`: only for a reset in the last 30 minutes) and text;
+  `src/usageView.ts` builds the Usage tab's data, the limit alerts (`alertNotice` joins the ones due at once into one
+  notification) and the cache warning; `src/onceMarkers.ts` holds the marker files that show each reminder and alert
+  once, in one window. None imports vscode.
 - `src/extension.ts` holds only the VS Code side: the webview view, status bar items, dialogs, reminder timers and
   the wiring. What they show comes from the modules above.
 - `media/` holds the webview's script, styles and the activity bar icon.
@@ -74,8 +77,9 @@ Layout:
   texts moved out of `extension.ts` on 2026-12-07). Run `npm test` before packaging.
 - `tools/` holds `scan-test.js` (the scanner on the real files, read-only), `real-check.js` (what every tab would
   show from the real files, read-only, with timings: use it to check a change on real data), `preview.html` with
-  sample data, `screenshot.ps1`, `readme-preview.js` (the README rendered locally) and `icon.ps1` (`media/icon.png`
-  from `docs/logo.svg`).
+  sample data, `notifications.html` (VS Code's notifications and status bar items, drawn with Headroom's texts),
+  `screenshot.ps1`, `readme-preview.js` (the README rendered locally) and `icon.ps1` (`media/icon.png` from
+  `docs/logo.svg`).
 
 Build: `npm run compile`. Package: `npm run package`. Install: `code --install-extension headroom-<version>.vsix`.
 The package step rewrites the README's relative links (the screenshots) to the GitHub repository in package.json,
@@ -129,7 +133,8 @@ Facts it relies on, checked on 2026-12-07 against Claude Code 2.1.337:
   in, so `src/usageRefresh.ts` runs it from the home folder.
 - **/usage output** (2.1.337): stdout has "What's contributing to your usage?" with periods headed
   `Last 24h · <n> requests · <n> sessions` and lines `  <n>%  Start fresh when you switch tasks · run /clear`, plus notes
-  such as `Top skills: /<skill> <n>%`. stderr has `Warning: this sign-in ends between <date> and <date> (...)`.
+  such as `Top skills: /<skill> <n>%`. stderr has
+  `Warning: this sign-in ends between <date> and <date> (...)`.
   `src/usageReport.ts` parses both and saves them to the extension's global storage (`usage-report.json`), which
   every window watches. The refresher also runs when that report is over an hour old, and, while the report holds
   a sign-in warning, when `~/.claude.json` changed since it (`signInRecheck`; at most every 5 minutes): on 2026-12-08
