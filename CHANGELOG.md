@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Limit settings moved to the Limits tab:** continuing automatically at usage limit, limit alerts, the reset
+  reminder and the continue message. The Settings tab keeps the usage refresh and the plan price.
 - **Models and API cost:** a new Usage section with which models did the work today, in the last 7 days or in the
   last 30, and what the same requests would cost at Claude API list prices, split by kind of token. A line compares
   it with your plan's price (the new **Plan price per month** setting, or the plan's US price).

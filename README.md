@@ -175,7 +175,9 @@ background `/usage` run (see Settings), which runs at least once an hour for the
 - **Status bar**: while a session is waiting, the status bar shows the time to the next reset, for example
   `Claude 1h 23m`. After the reset it shows `Claude: ready to continue`. Clicking it opens this tab.
 
-## Settings
+### Limit settings
+
+At the bottom of the Limits tab.
 
 - **Continue automatically at usage limit.** When a usage limit stops a session, Claude continues the task once the
   limit resets. Turning it on asks first, then changes Claude Code's settings file, `~/.claude/settings.json`:
@@ -186,14 +188,6 @@ background `/usage` run (see Settings), which runs at least once an hour for the
   whether the hook is installed, with a link to its log. If the setting is on but the hook is missing, for example
   because you turned it on in the terminal's `/config`, the line says so and has an **Install the hook** button.
   Headroom won't change a settings file that isn't plain JSON.
-- **Refresh usage figures** (`headroom.refreshUsageMinutes`, 5 by default, 0 for off). Claude Code saves the
-  plan-limit figures only when it checks your usage, about every half hour. While you're using Claude Code, the
-  dashboard keeps them at most 5 minutes behind; when you haven't used it since the last check, it checks every 30
-  minutes, enough to catch use on claude.ai or another device. To do that it runs Claude Code's own `/usage` in the background (`claude -p /usage
-  --no-session-persistence`, from your home folder, with no window). Claude Code answers `/usage` itself: it fetches
-  the figures from Anthropic and saves them, without sending anything to the model. So it uses no tokens and saves
-  no session. Only one VS Code window runs it at a time. While it runs, Plan limits says "Updating…". It also runs
-  as soon as a limit stops a session (at most once a minute), so the figures catch up with the limit.
 - **Limit alerts** (`headroom.limitAlerts`). A notification when the 5-hour or weekly limit reaches 75% and
   90% (the percentage Anthropic reports, as in `/usage`), and when the projection says it will run out within 30
   minutes, before it resets. Each alert shows once per limit window, in one VS Code window. The notification has
@@ -204,8 +198,6 @@ background `/usage` run (see Settings), which runs at least once an hour for the
   the session's folder open gets it first.
 - **Continue message** (`headroom.continueMessage`). The text that **Continue** types into the session. The
   default is `Continue`.
-- **Plan price per month** (`headroom.planPrice`). What your plan costs a month in US dollars, for the comparison
-  in **Models and API cost**. Empty (0) uses your plan's US monthly price.
 - `headroom.historyDays`: how many days of limits the history shows. The default is 7.
 
 ### The auto-continue hook
@@ -259,6 +251,19 @@ go on with nobody at the PC, turn on **Continue automatically at usage limit**.
 
 A session that ran in another folder opens in a new window for that folder, because Claude Code opens sessions per
 workspace.
+
+## Settings
+
+- **Refresh usage figures** (`headroom.refreshUsageMinutes`, 5 by default, 0 for off). Claude Code saves the
+  plan-limit figures only when it checks your usage, about every half hour. While you're using Claude Code, the
+  dashboard keeps them at most 5 minutes behind; when you haven't used it since the last check, it checks every 30
+  minutes, enough to catch use on claude.ai or another device. To do that it runs Claude Code's own `/usage` in the background (`claude -p /usage
+  --no-session-persistence`, from your home folder, with no window). Claude Code answers `/usage` itself: it fetches
+  the figures from Anthropic and saves them, without sending anything to the model. So it uses no tokens and saves
+  no session. Only one VS Code window runs it at a time. While it runs, Plan limits says "Updating…". It also runs
+  as soon as a limit stops a session (at most once a minute), so the figures catch up with the limit.
+- **Plan price per month** (`headroom.planPrice`). What your plan costs a month in US dollars, for the comparison
+  in **Models and API cost**. Empty (0) uses your plan's US monthly price.
 
 ## How it works
 

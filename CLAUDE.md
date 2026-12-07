@@ -7,9 +7,10 @@ A VS Code extension (TypeScript, no runtime dependencies), MIT-licensed and prep
 - **Cache:** each conversation's cache expiry (since 2026-12-07; it was the last Usage section). The status bar's
   cache countdown opens it, and the reset countdown opens Limits (`headroom.show` takes the tab).
 - **Tips:** the tips from Claude Code's `/usage`.
-- **Limits:** sessions a limit stopped, with a countdown to the reset, and the limit history.
-- **Settings:** the auto-continue switch (Claude Code's `autoContinueAtUsageLimit` plus Headroom's hook), the usage
-  refresh, limit alerts, and the reset reminder.
+- **Limits:** sessions a limit stopped, with a countdown to the reset, the limit history, and the limit settings:
+  the auto-continue switch (Claude Code's `autoContinueAtUsageLimit` plus Headroom's hook), limit alerts, the reset
+  reminder and the continue message (moved from Settings on 2026-12-07).
+- **Settings:** the usage refresh and the plan price.
 
 The auto-continue hook (below) continues a session in the VS Code panel after a limit resets. The extension installs
 it, keeps it current and removes it. The user plans to publish Headroom, so nothing may assume this PC: no fixed

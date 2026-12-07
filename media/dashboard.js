@@ -175,14 +175,15 @@ function hookLine(s) {
     return null;
 }
 
-function settingsSection() {
+// The Limits tab's settings: what happens when a limit stops a session, and the alerts before it does.
+function limitSettingsSection() {
     const s = state.settings;
     const delayMin = Math.round(s.reminderDelaySeconds / 60);
     const delayText = s.reminderDelaySeconds < 60 ? `${s.reminderDelaySeconds} seconds` : `${delayMin} minute${delayMin === 1 ? '' : 's'}`;
     return h(
         'section',
         {},
-        h('h2', {}, 'Settings'),
+        h('h2', {}, 'Limit settings'),
         h(
             'div',
             { class: 'group settings-group' },
@@ -199,15 +200,6 @@ function settingsSection() {
             ],
         ),
         hookLine(s),
-        toggle(
-            'Refresh usage figures',
-            s.refreshUsageMinutes > 0,
-            // On goes back to the default (5 minutes).
-            (v) => vscode.postMessage({ type: 'setOption', key: 'refreshUsageMinutes', value: v ? undefined : 0 }),
-            [
-                `While you're using Claude Code, run its /usage in the background every ${s.refreshUsageMinutes > 0 ? s.refreshUsageMinutes : 5} minutes to update the plan-limit figures, and right after a limit stops a session. When you aren't using it, every 30 minutes. It uses no tokens and saves no session.`,
-            ],
-        ),
         toggle('Limit alerts', s.limitAlerts, (v) => vscode.postMessage({ type: 'setOption', key: 'limitAlerts', value: v }), [
             'Show a notification when the 5-hour or weekly limit reaches 75% and 90%, and when it will run out within 30 minutes at your current pace. Each alert shows once per limit window.',
         ]),
@@ -224,6 +216,28 @@ function settingsSection() {
                 onchange: (/** @type {any} */ e) => vscode.postMessage({ type: 'setOption', key: 'continueMessage', value: e.target.value.trim() || 'Continue' }),
             }),
             h('span', { class: 'desc' }, 'The text the Continue button types into the session. Claude Code doesn\'t let other extensions send messages, so you press Enter yourself.'),
+        ),
+        ),
+    );
+}
+
+function settingsSection() {
+    const s = state.settings;
+    return h(
+        'section',
+        {},
+        h('h2', {}, 'Settings'),
+        h(
+            'div',
+            { class: 'group settings-group' },
+        toggle(
+            'Refresh usage figures',
+            s.refreshUsageMinutes > 0,
+            // On goes back to the default (5 minutes).
+            (v) => vscode.postMessage({ type: 'setOption', key: 'refreshUsageMinutes', value: v ? undefined : 0 }),
+            [
+                `While you're using Claude Code, run its /usage in the background every ${s.refreshUsageMinutes > 0 ? s.refreshUsageMinutes : 5} minutes to update the plan-limit figures, and right after a limit stops a session. When you aren't using it, every 30 minutes. It uses no tokens and saves no session.`,
+            ],
         ),
         h(
             'label',
@@ -246,6 +260,7 @@ function settingsSection() {
             ),
         ),
         ),
+        h('p', { class: 'desc' }, 'The settings for usage limits (continuing automatically, alerts and reminders) are on the Limits tab.'),
     );
 }
 
@@ -1475,6 +1490,7 @@ function render() {
                     : h('div', { class: 'cards' }, ...state.paused.map(pausedCard)),
             ),
             historySection(),
+            limitSettingsSection(),
         ];
     else if (tab === 'tips')
         body = [
