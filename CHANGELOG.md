@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- **Continuing automatically survives a VS Code restart:** a session stopped by a usage limit didn't continue at the
+  reset if VS Code restarted or reloaded while waiting, because the hook could only wake the session through the
+  Claude Code process that was gone. The hook now also runs when the panel opens a session again, and takes the
+  wait over there; a hook whose Claude Code process has closed stops instead of waiting for nothing. Headroom adds
+  the new hook entry by itself when VS Code starts.
+
 - **New icon:** a usage line rising toward a limit line, with room left under it, in place of the stopwatch. The
   README has a screenshot beside each section it describes.
 - **For developers:** `tools/real-check.js` prints what each tab would show from your real files, read-only, with

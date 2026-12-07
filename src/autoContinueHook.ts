@@ -14,8 +14,17 @@ import { readSettings, Settings, updateSettings } from './claudeSettings';
 //            program, and passes its exit code on.
 //   macOS, Linux: /usr/bin/env sets it.
 
+// The script runs for two events: when a usage limit stops a session, and when a session is opened again (after VS
+// Code restarts, the Claude Code process that hit the limit is gone, and the reopened session's new one takes the
+// wait over). Claude Code passes the event to the script, which handles both.
 export const HOOK_EVENT = 'StopFailure';
 export const HOOK_MATCHER = 'rate_limit';
+export const RESUME_EVENT = 'SessionStart';
+export const RESUME_MATCHER = 'resume';
+const EVENTS: [string, string][] = [
+    [HOOK_EVENT, HOOK_MATCHER],
+    [RESUME_EVENT, RESUME_MATCHER],
+];
 // In seconds. The script never waits longer than 8 hours (28,800 s).
 const HOOK_TIMEOUT = 30_000;
 // Marks an entry as ours: the installed script's path, or the hand-installed copy's (headroom-auto-continue.js).
@@ -87,24 +96,31 @@ function isOurs(h: unknown): h is HookEntry {
     return !!h && typeof h === 'object' && OURS.test(JSON.stringify(h));
 }
 
-function groupsOf(data: Settings): unknown[] {
-    const groups = data.hooks?.[HOOK_EVENT];
+function groupsOf(data: Settings, event: string): unknown[] {
+    const groups = data.hooks?.[event];
     return Array.isArray(groups) ? groups : [];
 }
 
-function ourEntry(data: Settings): HookEntry | null {
-    for (const g of groupsOf(data) as any[]) {
+function ourEntry(data: Settings, event = HOOK_EVENT): HookEntry | null {
+    for (const g of groupsOf(data, event) as any[]) {
         const h = Array.isArray(g?.hooks) ? g.hooks.find(isOurs) : undefined;
         if (h) return h;
     }
     return null;
 }
 
-// Takes our entries out, and any group or object left empty. Returns whether anything changed.
+// Takes our entries out of both events, and any group or object left empty. Returns whether anything changed.
 function removeOurs(data: Settings): boolean {
     let changed = false;
+    for (const [event] of EVENTS) changed = removeOursFrom(data, event) || changed;
+    if (changed && data.hooks && Object.keys(data.hooks).length === 0) delete data.hooks;
+    return changed;
+}
+
+function removeOursFrom(data: Settings, event: string): boolean {
+    let changed = false;
     const kept: unknown[] = [];
-    for (const g of groupsOf(data) as any[]) {
+    for (const g of groupsOf(data, event) as any[]) {
         if (!Array.isArray(g?.hooks)) {
             kept.push(g);
             continue;
@@ -117,16 +133,17 @@ function removeOurs(data: Settings): boolean {
         }
     }
     if (!changed) return false;
-    if (kept.length > 0) data.hooks[HOOK_EVENT] = kept;
-    else delete data.hooks[HOOK_EVENT];
-    if (Object.keys(data.hooks).length === 0) delete data.hooks;
+    if (kept.length > 0) data.hooks[event] = kept;
+    else delete data.hooks[event];
     return true;
 }
 
 function addOurs(data: Settings, entry: HookEntry): void {
     if (!data.hooks || typeof data.hooks !== 'object' || Array.isArray(data.hooks)) data.hooks = {};
-    if (!Array.isArray(data.hooks[HOOK_EVENT])) data.hooks[HOOK_EVENT] = [];
-    data.hooks[HOOK_EVENT].push({ matcher: HOOK_MATCHER, hooks: [entry] });
+    for (const [event, matcher] of EVENTS) {
+        if (!Array.isArray(data.hooks[event])) data.hooks[event] = [];
+        data.hooks[event].push({ matcher, hooks: [entry] });
+    }
 }
 
 // Copies the extension's script over the installed one when they differ.
@@ -178,14 +195,15 @@ export function installHook(source: string): void {
     });
 }
 
-// Takes our entry out of the settings. The copied script stays, so a hook already waiting can finish.
+// Takes our entries out of the settings. The copied script stays, so a hook already waiting can finish.
 export function removeHook(): void {
     updateSettings(removeOurs);
 }
 
 // Keeps an installed hook working after the extension or the editor changes: copies a newer script, and when the
-// hook's program is gone (the editor moved) or the entry is in an older form, writes it again. Does nothing when
-// the hook isn't installed. A hook that still works keeps its program, so two editors don't keep swapping it.
+// hook's program is gone (the editor moved), an entry is in an older form or the reopened-session entry is missing
+// (installed before 0.4), writes both again. Does nothing when the hook isn't installed. A hook that still works
+// keeps its program, so two editors don't keep swapping it.
 export function refreshHook(source: string): void {
     const data = readSettings();
     const entry = ourEntry(data);
@@ -194,11 +212,11 @@ export function refreshHook(source: string): void {
     const old = runtimeOf(entry);
     const runtime = old && fs.existsSync(old) ? old : findRuntime();
     if (!runtime) return;
-    const want = hookEntry(runtime, hookScriptPath());
-    if (JSON.stringify(entry) === JSON.stringify(want)) return;
+    const want = JSON.stringify(hookEntry(runtime, hookScriptPath()));
+    if (EVENTS.every(([event]) => JSON.stringify(ourEntry(data, event)) === want)) return;
     updateSettings((d) => {
         removeOurs(d);
-        addOurs(d, want);
+        addOurs(d, JSON.parse(want));
         return true;
     });
 }

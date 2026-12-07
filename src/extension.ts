@@ -253,7 +253,7 @@ class Dashboard {
                         detail:
                             `Headroom will change Claude Code's settings file (${settingsPath()}):\n\n` +
                             '• Set autoContinueAtUsageLimit to true. Claude Code acts on it in the terminal.\n' +
-                            `• Add a StopFailure hook that runs Headroom's script (${hookScriptPath()}). This does the same in the VS Code panel.\n\n` +
+                            `• Add a hook that runs Headroom's script (${hookScriptPath()}) when a limit stops a session and when a session is opened again. This does the same in the VS Code panel.\n\n` +
                             'When a usage limit stops a session, the script waits until the limit resets and then tells Claude to continue the task. ' +
                             "It doesn't wait more than 8 hours, so it won't continue after a weekly limit. " +
                             'Turning the switch off, or uninstalling Headroom, removes the hook.',

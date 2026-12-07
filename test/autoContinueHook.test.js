@@ -15,7 +15,7 @@ const SOURCE = path.join(__dirname, '..', 'hook', 'auto-continue.js');
 const SETTINGS = path.join(dir, 'settings.json');
 const read = () => JSON.parse(fs.readFileSync(SETTINGS, 'utf8'));
 const write = (data) => fs.writeFileSync(SETTINGS, typeof data === 'string' ? data : JSON.stringify(data));
-const ourGroups = (s) => (s.hooks?.StopFailure ?? []).filter((g) => JSON.stringify(g).includes('auto-continue.js'));
+const ourGroups = (s, event = 'StopFailure') => (s.hooks?.[event] ?? []).filter((g) => JSON.stringify(g).includes('auto-continue.js'));
 const OTHER = { type: 'command', command: 'echo', args: ['other'] };
 
 test.after(() => fs.rmSync(dir, { recursive: true, force: true }));
@@ -37,6 +37,10 @@ test('install adds one entry and keeps everything else', () => {
     assert.ok(ours.hooks[0].timeout > 8 * 3600, 'the timeout outlasts the 8-hour wait');
     assert.ok(fs.existsSync(hook.hookScriptPath()));
     assert.deepEqual(hook.hookStatus(), { installed: true });
+    // The same script also runs when a session is opened again, to take a wait over after VS Code restarts.
+    const [resume] = ourGroups(s, 'SessionStart');
+    assert.equal(resume.matcher, 'resume');
+    assert.deepEqual(resume.hooks[0], ours.hooks[0]);
 });
 
 test('installing again replaces the entry rather than adding a second', () => {
@@ -56,6 +60,15 @@ test('refresh replaces the old hand-installed entry', () => {
     const groups = ourGroups(read());
     assert.equal(groups.length, 1);
     assert.ok(!JSON.stringify(groups).includes('C:/x/'), 'points at the copied script now');
+});
+
+test('refresh adds the reopened-session entry to a hook installed before it existed', () => {
+    const s = read();
+    delete s.hooks.SessionStart;
+    write(s);
+    hook.refreshHook(SOURCE);
+    assert.equal(ourGroups(read(), 'SessionStart').length, 1);
+    assert.equal(ourGroups(read()).length, 1);
 });
 
 test('refresh points the hook at a working program when its program is gone', () => {
@@ -111,13 +124,15 @@ function session(records) {
 const limitRecord = (resetsAt) => ({ type: 'assistant', uuid: 'a1', error: 'rate_limit', isApiErrorMessage: true, quotaLimits: { resetsAt: Math.floor(resetsAt / 1000), rateLimitType: 'five_hour' }, message: { model: '<synthetic>' } });
 const prompt = { type: 'user', uuid: 'u1', message: { role: 'user', content: 'hi' } };
 
-function runHook(input, autoContinue = true) {
+function runHook(input, autoContinue = true, env = {}) {
     write({ autoContinueAtUsageLimit: autoContinue });
     hook.installHook(SOURCE);
     const entry = ourGroups(read())[0].hooks[0];
-    return spawnSync(entry.command, entry.args, { input: JSON.stringify(input), encoding: 'utf8', timeout: 60_000, env: process.env });
+    return spawnSync(entry.command, entry.args, { input: JSON.stringify(input), encoding: 'utf8', timeout: 60_000, env: { ...process.env, ...env } });
 }
 const stop = (file) => ({ hook_event_name: 'StopFailure', error: 'rate_limit', session_id: 'test', transcript_path: file });
+const reopened = (file, source = 'resume') => ({ hook_event_name: 'SessionStart', source, session_id: 'test', transcript_path: file });
+const lastLog = () => fs.readFileSync(hook.hookLogPath(), 'utf8').trim().split(String.fromCharCode(10)).pop();
 
 test('hook: wakes Claude (exit 2) once the limit has reset', () => {
     const r = runHook(stop(session([prompt, limitRecord(Date.now() - 2 * 60_000)])));
@@ -161,4 +176,37 @@ test('hook: doesn\'t wait more than 8 hours', () => {
 test('hook: ignores other errors', () => {
     const r = runHook({ ...stop(session([prompt])), error: 'server_error' });
     assert.equal(r.status, 0);
+});
+
+test('hook: a session reopened after VS Code restarts is woken once its limit has reset', () => {
+    const r = runHook(reopened(session([prompt, limitRecord(Date.now() - 2 * 60_000)])));
+    assert.equal(r.status, 2);
+    assert.match(r.stderr, /usage limit has reset/);
+});
+
+test('hook: a reopened session with no limit waiting is left alone', () => {
+    const answered = session([prompt, limitRecord(Date.now() - 2 * 60_000), { type: 'user', uuid: 'u2', message: { role: 'user', content: 'go on' } }]);
+    assert.equal(runHook(reopened(answered)).status, 0);
+    assert.match(lastLog(), /went on after its last limit/);
+    assert.equal(runHook(reopened(session([prompt]))).status, 0);
+    assert.equal(runHook(reopened(session([prompt, limitRecord(Date.now() - 2 * 60_000)]), 'startup')).status, 0, 'only a reopened session');
+});
+
+test('hook: a session reopened long after its reset is left to you', () => {
+    assert.equal(runHook(reopened(session([prompt, limitRecord(Date.now() - 40 * 60_000)]))).status, 0);
+    assert.match(lastLog(), /over 30 minutes after the reset/);
+});
+
+test("hook: doesn't wake when the Claude Code process that started it has closed", () => {
+    const gone = spawnSync(process.execPath, ['-e', '']).pid;
+    const r = runHook(stop(session([prompt, limitRecord(Date.now() - 2 * 60_000)])), true, { HEADROOM_CLAUDE_PID: String(gone) });
+    assert.equal(r.status, 0);
+    assert.match(lastLog(), /closed while waiting/);
+});
+
+test('hook: two runs for the same limit wake the session once', () => {
+    const file = session([prompt, limitRecord(Date.now() - 2 * 60_000)]);
+    assert.equal(runHook(stop(file)).status, 2);
+    assert.equal(runHook(reopened(file)).status, 0);
+    assert.match(lastLog(), /already woke the session/);
 });

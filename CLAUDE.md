@@ -141,6 +141,15 @@ Facts it relies on, checked on 2026-12-07 against Claude Code 2.1.337:
   (its stderr reaches the model as a stop-hook message), and that such a hook may run past the 10-minute default when
   its `timeout` says so (one slept 660 s with timeout 900 and still woke the session). StopFailure's input has
   `error` and `transcript_path`, but no reset time, so the script reads `quotaLimits.resetsAt` from the session file.
+- **A hook wakes only through the process that started it** (found on 2026-12-08). A limit stopped a panel session; VS Code restarted while the hook waited, and the panel resumed the session in a new Claude process. The old hook went
+  on running as an orphan, logged "waking Claude" at the reset and exited 2, and nothing happened: no record
+  in the session. So the script also runs as a `SessionStart` hook (matcher `resume`; Claude Code fires it with
+  `source: "resume"` when the panel reopens a session, checked in the 2.1.337 program), takes the wait over when the
+  last limit is unanswered and reset under 30 minutes ago, and every run watches the Claude process that started it
+  (on Windows the parent of its PowerShell, found through `Get-CimInstance`; elsewhere its parent) and stops when
+  it closes. A marker in `headroom/woken` makes sure only one run wakes a limit. Not yet seen working live: whether
+  an `asyncRewake` SessionStart hook wakes the panel the way the StopFailure one does. The program describes
+  `asyncRewake` for any hook ("runs in background and wakes the model on exit code 2").
 - **What runs the hook script** (checked 2026-12-07):
   - Claude Code's program can't run scripts: `BUN_BE_BUN=1 claude.exe script.js` sent the path to the model as a
     prompt. Don't try that again.

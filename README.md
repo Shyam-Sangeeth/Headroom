@@ -280,23 +280,35 @@ On the Limits tab, between the waiting sessions and the limit history.
 
 Claude Code's own "continue automatically" works only in the terminal. In the VS Code panel, a session that a limit
 stopped stays idle after the reset, with the setting on. Claude Code does run hooks in the panel, though, and a hook
-started with `asyncRewake` can wake an idle session. So Headroom adds a `StopFailure` hook that runs its script,
-`hook/auto-continue.js`, copied to `~/.claude/headroom/auto-continue.js`. The script:
+started with `asyncRewake` can wake an idle session. So Headroom adds a hook that runs its script,
+`hook/auto-continue.js`, copied to `~/.claude/headroom/auto-continue.js`, at two moments:
 
-1. Gives up unless the stop was a usage limit and `autoContinueAtUsageLimit` is on.
+- **When a limit stops a session** (`StopFailure`, matcher `rate_limit`).
+- **When a session is opened again** (`SessionStart`, matcher `resume`). A hook can only wake the session through
+  the Claude Code process that started it. If VS Code restarts or reloads while the hook waits, or Claude Code
+  updates, that process is gone, so the session wouldn't continue. When the panel opens the session again, its new
+  process runs the hook, which takes the wait over.
+
+The script:
+
+1. Gives up unless `autoContinueAtUsageLimit` is on and the session's last limit stop is still unanswered. For a
+   reopened session, it also gives up if the reset was more than 30 minutes ago, since you're likely back by then.
 2. Reads the reset time from the limit record in the session's own file.
-3. Sleeps until 90 seconds after the reset. It gives up on waits over 8 hours, such as a weekly limit.
-4. Gives up if the session went on meanwhile, for example because you typed. A slash command such as `/usage`
-   doesn't count.
+3. Sleeps until 90 seconds after the reset. It gives up on waits over 8 hours, such as a weekly limit, and stops
+   early if the Claude Code process that started it closes.
+4. Gives up if the session went on meanwhile, for example because you typed (a slash command such as `/usage`
+   doesn't count), or if another run of the hook already woke it for this limit.
 5. Otherwise wakes Claude with "Your Claude usage limit has reset. Continue the task you were working on…".
 
 It logs each step to `~/.claude/headroom/auto-continue.log`. Each continue uses your plan like any other message.
+If VS Code was closed at the reset and the session isn't open, nothing can wake it: **Remind me at reset** asks you
+instead.
 
 **What runs the script.** Claude Code's own program can't run scripts, and Node.js may not be installed, so the hook
 runs the script on VS Code's own program: VS Code is built on Electron, which runs as plain Node.js when
 `ELECTRON_RUN_AS_NODE=1` is set. VS Code's `code` command works the same way. A hook can't set environment
 variables, so on Windows the hook starts PowerShell to set it, and on macOS and Linux `/usr/bin/env`. On Windows the
-entry looks like this:
+`StopFailure` entry looks like this, and the `SessionStart` one is the same with the matcher `resume`:
 
 ```json
 "StopFailure": [{
@@ -315,8 +327,9 @@ entry looks like this:
 If the editor doesn't allow `ELECTRON_RUN_AS_NODE`, Headroom uses Node.js instead, and says so if neither is there.
 
 **Keeping it working.** Each time VS Code starts, Headroom copies a newer script over the installed one. If the
-program the hook runs is gone, for example because VS Code moved, it points the hook at the current one. It changes
-only its own entry, and leaves your other hooks alone. When you uninstall Headroom, VS Code runs its cleanup script
+program the hook runs is gone, for example because VS Code moved, it points the hook at the current one, and it adds
+the `SessionStart` entry to a hook installed before it existed. It changes only its own entries, and leaves your
+other hooks alone. When you uninstall Headroom, VS Code runs its cleanup script
 after the next restart: it removes the hook and the `~/.claude/headroom` folder, and leaves
 `autoContinueAtUsageLimit` as it is, since the terminal still uses it.
 
