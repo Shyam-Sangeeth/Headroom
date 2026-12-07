@@ -35,6 +35,19 @@ function configPath(): string {
     return dir ? path.join(dir, '.claude.json') : path.join(os.homedir(), '.claude.json');
 }
 
+// The parsed file, read again only when it changes: it's about 200 KB, and every update of the view, the status bar
+// and the refresher's check reads it. Callers must not change the object.
+let cache: { file: string; stamp: string; cfg: any } | undefined;
+function readConfig(): any {
+    const file = configPath();
+    const st = fs.statSync(file);
+    const stamp = `${st.mtimeMs}:${st.ctimeMs}:${st.size}`;
+    if (cache?.file === file && cache.stamp === stamp) return cache.cfg;
+    const cfg = JSON.parse(fs.readFileSync(file, 'utf8'));
+    cache = { file, stamp, cfg };
+    return cfg;
+}
+
 // The plan's name: by its rate-limit tier where that tells the Max sizes apart, else by the organization's type. Both
 // are in ~/.claude.json's oauthAccount; Claude Code's own program maps these four types to its plans (checked in
 // 2.1.337 on 2026-12-07).
@@ -70,7 +83,7 @@ export interface Account {
 export function readAccount(): Account {
     let cfg: any;
     try {
-        cfg = JSON.parse(fs.readFileSync(configPath(), 'utf8'));
+        cfg = readConfig();
     } catch {
         return { billing: 'plan', plan: null };
     }
@@ -97,7 +110,7 @@ function money(m: any): number | null {
 export function readUsage(): UsageSnapshot | null {
     let cfg: any;
     try {
-        cfg = JSON.parse(fs.readFileSync(configPath(), 'utf8'));
+        cfg = readConfig();
     } catch {
         return null;
     }

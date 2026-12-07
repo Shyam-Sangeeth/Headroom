@@ -39,7 +39,7 @@ function billing(): Billing {
 }
 
 function historyDays(): number {
-    return Math.max(1, config().get<number>('historyDays', 7));
+    return Math.max(1, Number(config().get<number>('historyDays', 7)) || 7);
 }
 
 function inThisWindow(cwd: string | null): boolean {
@@ -413,7 +413,9 @@ export function activate(ctx: vscode.ExtensionContext): void {
             if (!first || hit > (readUsage()?.fetchedAt ?? 0)) refresher.runNow();
         }
     });
-    scanner.on('progress', () => dashboard.post());
+    // Through the same 300 ms wait as changes: every line Claude Code writes starts and ends a read, and building the
+    // view for each would rebuild it three times per line.
+    scanner.on('progress', () => dashboard.refresh());
     scanner.on('swept', () => {
         dashboard.post();
         checkUsage();

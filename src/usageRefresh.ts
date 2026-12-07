@@ -84,7 +84,9 @@ export class UsageRefresher {
         const figuresFresh = this.apiBilling() || (fetchedAt !== null && Date.now() - fetchedAt < maxAge);
         const reportFresh = report !== null && Date.now() - report.at < REPORT_MAX_AGE_MS;
         if (figuresFresh && reportFresh) return;
-        if (!this.claim(interval)) return;
+        // For the tips alone, at most once an hour: with API billing /usage may have no tips to give, and a failing
+        // run would otherwise start Claude Code again every few minutes.
+        if (!this.claim(figuresFresh ? REPORT_MAX_AGE_MS : interval)) return;
         this.run();
     }
 

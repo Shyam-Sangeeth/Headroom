@@ -14,7 +14,10 @@
   longer both start the background /usage run. Old alert and reminder markers are deleted after 30 days, and
   a running /usage stops when VS Code closes. The panel isn't rebuilt while it's hidden. A period menu no longer
   closes by itself while Claude Code is working: new figures wait until you've chosen. A session file that fails to
-  read partway is no longer counted twice.
+  read partway is no longer counted twice. While Claude Code writes, the panel is rebuilt once per burst of lines
+  instead of three times per line, and Claude Code's 200 KB config file is read again only when it changes. When
+  /usage runs only for its tips (as with API billing), a failing run is tried again after an hour, not every few
+  minutes.
 - **Less disk writing:** the scan cache (about 0.5 MB) moved from VS Code's shared extension state to a file of its
   own, saved at most every 2 minutes instead of seconds after every reply. A refresh setting under a minute counts
   as a minute.

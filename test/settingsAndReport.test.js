@@ -118,6 +118,16 @@ test('the account: each Claude plan, or API billing', () => {
     assert.deepEqual(readAccount(), { billing: 'api', plan: null });
     // Plan-limit figures are a plan's, even when the organization's type isn't one Headroom knows.
     assert.deepEqual(account({ organizationType: 'claude_new_plan' }, { cachedUsageUtilization: { fetchedAtMs: 1, utilization: {} } }), { billing: 'plan', plan: null });
+    // The parsed file is kept until it changes, even a change of the same size with the modified time put back.
+    const file = path.join(dir, '.claude.json');
+    const fixed = new Date(Date.now() - 60_000);
+    config({ oauthAccount: { organizationType: 'claude_max' } });
+    fs.utimesSync(file, fixed, fixed);
+    assert.equal(readAccount().plan, 'Max');
+    config({ oauthAccount: { organizationType: 'claude_pro' } });
+    assert.equal(fs.statSync(file).size, JSON.stringify({ oauthAccount: { organizationType: 'claude_max' } }).length);
+    fs.utimesSync(file, fixed, fixed);
+    assert.equal(readAccount().plan, 'Pro');
     // No config file at all: Claude Code isn't set up yet, so nothing is hidden.
     fs.rmSync(path.join(dir, '.claude.json'));
     assert.deepEqual(readAccount(), { billing: 'plan', plan: null });
