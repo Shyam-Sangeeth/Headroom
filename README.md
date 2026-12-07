@@ -177,7 +177,7 @@ background `/usage` run (see Settings), which runs at least once an hour for the
 
 ### Limit settings
 
-At the bottom of the Limits tab.
+On the Limits tab, between the waiting sessions and the limit history.
 
 - **Continue automatically at usage limit.** When a usage limit stops a session, Claude continues the task once the
   limit resets. Turning it on asks first, then changes Claude Code's settings file, `~/.claude/settings.json`:

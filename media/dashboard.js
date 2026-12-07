@@ -1489,8 +1489,8 @@ function render() {
                     ? h('p', { class: 'empty' }, scanning ? 'Reading your Claude Code sessions…' : 'No session is waiting for a usage limit to reset.')
                     : h('div', { class: 'cards' }, ...state.paused.map(pausedCard)),
             ),
-            historySection(),
             limitSettingsSection(),
+            historySection(),
         ];
     else if (tab === 'tips')
         body = [
