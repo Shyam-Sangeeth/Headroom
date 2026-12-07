@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- **Biggest requests:** a new Usage section with the 8 largest single requests of the last 7 days, each with its share
+  of the week, what kind of request it was and what made it big. A line says when most of them were reloads after a
+  break. Click one to open its session. Headroom reads every session file again once after the update.
+- **Cache tab:** each conversation's cache countdown moved from the Usage tab to a tab of its own. The status bar's
+  cache countdown opens it, and the reset countdown opens the Limits tab.
+
 ## 0.3.0
 
 The first public release.

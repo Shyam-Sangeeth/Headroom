@@ -8,7 +8,8 @@ const path = require('path');
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'headroom-test-'));
 process.env.CLAUDE_CONFIG_DIR = dir;
 const { pausedLimits, limitHistory, findLimit, pausedStatus, formatLeft, limitLabel, PAUSED_WINDOW_MS } = require('../out/limitList');
-const { limitAlerts, cacheWarning, latestReplyCost, lastSevenDays, usageView, CACHE_WARN_MS } = require('../out/usageView');
+const { limitAlerts, cacheWarning, latestReplyCost, lastSevenDays, usageView, biggestRequests, tokenBuckets, CACHE_WARN_MS } = require('../out/usageView');
+const { BUCKET_MS } = require('../out/scanner');
 const { OnceMarkers } = require('../out/onceMarkers');
 const { HOUR, DAY, limitWindowKey } = require('../out/usageMath');
 
@@ -122,6 +123,23 @@ test('the Usage tab covers 7 local days, today last', () => {
     assert.equal(v.days.length, 7);
     assert.equal(v.spend.days.length, 7);
     assert.equal(v.lastReplyAt, 0);
+});
+
+test('biggest requests: merged across files, with the session and the share of the period', () => {
+    const bucket = Math.floor((now - HOUR) / BUCKET_MS) * BUCKET_MS;
+    const big = (at, tokens, feed, gapMs = null) => ({ at, tokens, feed, gapMs });
+    const files = [
+        session({ kind: 'session', sessionId: 's1', aiTitle: 'Fix the build', cwds: { 'c:/w/app': [3, 'C:/w/app'] }, tokens: { [bucket]: [0, 1000, 9000, 0, 10] }, pending: null,
+            top: { a: [big(now - HOUR, [0, 100, 900, 0, 1], 'reload', 2 * HOUR)], b: [big(now - 9 * DAY, [0, 0, 5000, 0, 1], 'reload')] } }),
+        session({ kind: 'subagent', sessionId: 's1', aiTitle: null, cwds: {}, tokens: {}, pending: null, top: { a: [big(now - 2 * HOUR, [0, 0, 500, 0, 1], 'agent')] } }),
+    ];
+    const rows = biggestRequests(files, tokenBuckets(files), now - DAY, now + 1, os.homedir());
+    assert.deepEqual(rows.map((r) => [r.feed, r.used, r.subagent, r.title, r.project]), [
+        ['reload', 1000, false, 'Fix the build', 'app'],
+        ['agent', 500, true, 'Fix the build', 'app'],
+    ], 'the request from 9 days ago is outside the period');
+    assert.equal(rows[0].share, 0.1);
+    assert.equal(rows[0].gapMs, 2 * HOUR);
 });
 
 test('a once-only marker is claimed by the first caller only', () => {

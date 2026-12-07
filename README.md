@@ -4,13 +4,13 @@ A VS Code extension for your Claude Code use. It shows how much of your plan's 5
 and how many tokens you've used. It also tracks sessions that a usage limit stopped, counts down to each reset,
 and can have Claude continue the task by itself once the limit resets, in the VS Code panel as well as the terminal.
 
-Open it from the clock icon in the activity bar, or with **Headroom: Show**. It has four tabs.
+Open it from the clock icon in the activity bar, or with **Headroom: Show**. It has five tabs.
 
 Headroom is an independent extension. It isn't made or supported by Anthropic.
 
-| Usage | Tips | Limits | Settings |
-|---|---|---|---|
-| ![Usage tab](docs/screenshots/usage.png) | ![Tips tab](docs/screenshots/tips.png) | ![Limits tab](docs/screenshots/limits.png) | ![Settings tab](docs/screenshots/settings.png) |
+| Usage | Cache | Tips | Limits | Settings |
+|---|---|---|---|---|
+| ![Usage tab](docs/screenshots/usage.png) | ![Cache tab](docs/screenshots/cache.png) | ![Tips tab](docs/screenshots/tips.png) | ![Limits tab](docs/screenshots/limits.png) | ![Settings tab](docs/screenshots/settings.png) |
 
 ## Requirements
 
@@ -96,12 +96,13 @@ Headroom is an independent extension. It isn't made or supported by Anthropic.
   to the cache than it reads (over 20K tokens) counts as a reload. In one week of heavy use, reloads were about half of
   all tokens, so taking breaks of over an hour in a long conversation costs a lot.
 
-- **Conversation caches.** Each conversation used in the last day, with a countdown to when its cache expires and the
-  size of its context. Anthropic keeps a conversation's context cached for an hour after its last request. A message
-  after that writes the whole context again (a reload), which is often the biggest share of your tokens. Under 10
-  minutes left, the countdown turns amber and a **Cache 8m** item appears in the status bar. An expired cache says how
-  many tokens your next message there would reload, and that `/clear` costs far less. Times can be up to a minute late,
-  because they count from when each reply was saved.
+- **Biggest requests.** The 8 largest single requests of the last 7 days, each with its share of the week's tokens
+  (input, output and cache writes, as **Where tokens went** counts them). Each row says when it was, what kind of
+  request it was and what made it big, for example "Mon 05:32 · reload after 3h · 652K written". When most of them are
+  reloads, a line above the list says so: those are the ones a habit can avoid, by sending the next message before the
+  cache expires (see the **Cache** tab) or by starting fresh with `/clear`. Hover a row for its full token counts, or
+  click it to open the session in Claude Code.
+
 - **Sign-in warning.** When `/usage` warns that your Claude Code sign-in ends soon, a banner above the tabs
   says so and how to sign in again. It goes away after the next run that doesn't warn.
 
@@ -117,6 +118,15 @@ that file, so the figures are as fresh as Claude Code's last check, and the tab 
 resets, its bar shows 0% used until Claude Code checks again.
 
 The token counts come from your session files. Claude Code saves each reply's token usage there.
+
+## Cache
+
+Each conversation used in the last day, with a countdown to when its cache expires and the size of its context.
+Anthropic keeps a conversation's context cached for an hour after its last request. A message after that writes the
+whole context again (a reload), which is often the biggest share of your tokens. Under 10 minutes left, the countdown
+turns amber and a **Cache 8m** item appears in the status bar; clicking it opens this tab. An expired cache says how
+many tokens your next message there would reload, and that `/clear` costs far less. Times can be up to a minute late,
+because they count from when each reply was saved.
 
 ## Tips
 
@@ -144,7 +154,7 @@ background `/usage` run (see Settings), which runs at least once an hour for the
 
   If you tried again before the reset and hit the same limit again, those stops are one entry, shown as "×3".
 - **Status bar**: while a session is waiting, the status bar shows the time to the next reset, for example
-  `Claude 1h 23m`. After the reset it shows `Claude: ready to continue`.
+  `Claude 1h 23m`. After the reset it shows `Claude: ready to continue`. Clicking it opens this tab.
 
 ## Settings
 

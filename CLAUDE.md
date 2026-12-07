@@ -1,9 +1,11 @@
 # Headroom
 
 A VS Code extension (TypeScript, no runtime dependencies), MIT-licensed and prepared for the Marketplace, named Headroom since 2026-12-07
-(it was "Claude Dashboard", extension ID `shyam-sangeeth.claude-dashboard`). It has four tabs:
-- **Usage:** plan-limit meters with charts and estimates, usage credits, tokens per day, where tokens went (by kind
-  and by session), and each conversation's cache expiry.
+(it was "Claude Dashboard", extension ID `shyam-sangeeth.claude-dashboard`). It has five tabs:
+- **Usage:** plan-limit meters with charts and estimates, usage credits, tokens per day, and where tokens went (by
+  kind and by session).
+- **Cache:** each conversation's cache expiry (since 2026-12-07; it was the last Usage section). The status bar's
+  cache countdown opens it, and the reset countdown opens Limits (`headroom.show` takes the tab).
 - **Tips:** the tips from Claude Code's `/usage`.
 - **Limits:** sessions a limit stopped, with a countdown to the reset, and the limit history.
 - **Settings:** the auto-continue switch (Claude Code's `autoContinueAtUsageLimit` plus Headroom's hook), the usage
@@ -28,6 +30,10 @@ Layout:
   Kinds are kept in 15-minute blocks, so every timezone's midnight falls on a block edge and the day totals match
   the daily chart exactly (checked on 2026-12-07). It doesn't import vscode, so `tools/usage-test.js` can
   run it on the real files.
+- **Biggest requests:** the scanner keeps each file's 8 largest requests (by input + output + cache writes) per local
+  day (`top`, `topOf`), with what fed them and the break since the conversation's previous request. Per day, not per
+  file: a session file can run for weeks, and its all-time biggest crowded out this week's (found on 2026-12-07 on a long session file). `biggestRequests` in `usageView.ts` merges them for the Usage tab. Changing what the scanner keeps
+  means raising `CACHE_VERSION`, which re-reads every session file once (a few seconds for a gigabyte or two of session files).
 - `src/claudeSettings.ts` reads and edits `~/.claude/settings.json` (`updateSettings` keeps everything it doesn't
   change, and refuses a file that isn't plain JSON).
 - `src/autoContinueHook.ts` installs, refreshes and removes the hook entry, and copies `hook/auto-continue.js` to

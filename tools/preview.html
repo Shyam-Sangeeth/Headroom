@@ -51,6 +51,14 @@
     historyDays: 7,
     usage: {
       lastReplyAt: now - 3 * min,
+      biggest: [
+        { sessionId: 'a', title: 'Add dark mode to the settings window', project: 'WeatherApp', subagent: false, at: now - 9 * hr, feed: 'reload', gapMs: 6 * hr + 10 * min, tokens: [12, 700, 652000, 23000, 1], used: 652712, share: 0.065 },
+        { sessionId: 'b', title: 'Fix the installer upgrade path', project: 'PhotoSorter', subagent: false, at: now - 2 * 24 * hr - 3 * hr, feed: 'reload', gapMs: hr + 40 * min, tokens: [8, 400, 186000, 23000, 1], used: 186408, share: 0.019 },
+        { sessionId: 'c', title: 'Write the README and screenshots', project: 'PhotoSorter', subagent: false, at: now - 4 * 24 * hr - 6 * hr, feed: 'reload', gapMs: 3 * hr + 5 * min, tokens: [6, 300, 164000, 29000, 1], used: 164306, share: 0.016 },
+        { sessionId: 'b', title: 'Fix the installer upgrade path', project: 'PhotoSorter', subagent: false, at: now - 2 * 24 * hr - hr, feed: 'reload', gapMs: hr + 22 * min, tokens: [9, 500, 162000, 17000, 1], used: 162509, share: 0.016 },
+        { sessionId: 'd', title: 'Port the sync engine to the new API', project: 'NoteSync', subagent: false, at: now - 2 * 24 * hr - 9 * hr, feed: 'shell', gapMs: 2 * min, tokens: [41000, 1200, 98000, 140000, 1], used: 140200, share: 0.014 },
+        { sessionId: 'a', title: 'Add dark mode to the settings window', project: 'WeatherApp', subagent: true, at: now - 30 * hr, feed: 'agent', gapMs: null, tokens: [3, 900, 61000, 0, 1], used: 61903, share: 0.006 },
+      ],
       caches: [
         { id: 'a', title: 'Add dark mode to the settings window', project: 'WeatherApp', lastAt: now - 53 * min, context: 312000, ttlMs: hr, expiresAt: now + 7 * min },
         { id: 'b', title: 'Fix the installer upgrade path', project: 'PhotoSorter', lastAt: now - 12 * min, context: 148000, ttlMs: hr, expiresAt: now + 48 * min },

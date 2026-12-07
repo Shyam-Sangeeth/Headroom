@@ -33,6 +33,27 @@ export function costOf(t: Tokens): number {
 
 export const BUCKET_MS = 10 * 60_000;
 
+// One request among a file's largest, for "Biggest requests".
+export interface BigRequest {
+    at: number;
+    tokens: Tokens;
+    // What fed it: 'reload', 'prompt', the kind of the tool called before (see kindOfTool), or 'agent' in a
+    // subagent's file.
+    feed: string;
+    gapMs: number | null;       // the time since the conversation's previous request
+}
+
+// How many of each file's largest requests are kept per local day. Per day, not per file: a session file can run
+// for weeks, and its biggest requests of all time would crowd out this week's. Any run of whole local days (the Usage
+// tab's 7 days start at midnight) then has its true top 8.
+export const TOP_PER_DAY = 8;
+
+function localDay(t: number): number {
+    const d = new Date(t);
+    d.setHours(0, 0, 0, 0);
+    return d.getTime();
+}
+
 export interface SessionFile {
     file: string;
     // A session's own file, or one of its subagents' files (only their tokens are read).
@@ -48,7 +69,10 @@ export interface SessionFile {
     // Tokens per 10-minute bucket (key: the bucket's start in ms). A streamed reply is written as several records
     // carrying the same message id and usage, so a reply is held in `pending` until the next one starts.
     tokens: Record<string, Tokens>;
-    pending: { id: string; bucket: number; t: Tokens; at: number; feed: string; actions: string[] } | null;
+    pending: { id: string; bucket: number; t: Tokens; at: number; feed: string; actions: string[]; prevAt: number } | null;
+    // The file's largest requests by tokens used (input, output and cache writes), per local day (key: its midnight in
+    // ms), largest first.
+    top: Record<string, BigRequest[]>;
     // Tokens per 15-minute block (key: its start in ms) and per kind of work (see kindOfTool): what each request's input
     // and cache writes carried (`feed`: the user's message, or the result of the tool called before), and what its
     // output was (a reply, or the tool it called).
@@ -67,7 +91,7 @@ export interface SessionFile {
     cwds: Record<string, [number, string]>;
 }
 
-const CACHE_VERSION = 10;
+const CACHE_VERSION = 11;
 
 // How often every session file is checked, in case the file watcher missed a change.
 const SWEEP_MS = 60_000;
@@ -154,14 +178,35 @@ function addKind(s: SessionFile, hour: number, kind: string, t: Tokens): void {
     for (let i = 0; i < cur.length; i++) cur[i] += t[i];
 }
 
+// What fed a request. One that writes more to the cache than it reads from it is reloading the conversation: the
+// cache expired (an hour's break), the conversation was compacted, or a session started or resumed. Most of a
+// "message" is that, not what was typed.
+function feedOf(p: NonNullable<SessionFile['pending']>): string {
+    return p.t[2] > 20_000 && p.t[3] < p.t[2] ? 'reload' : p.feed;
+}
+
+function usedOf(t: Tokens): number {
+    return t[0] + t[1] + t[2];
+}
+
+function bigRequest(s: SessionFile, p: NonNullable<SessionFile['pending']>): BigRequest {
+    return { at: p.at, tokens: p.t, feed: s.kind === 'subagent' ? 'agent' : feedOf(p), gapMs: p.prevAt > 0 ? p.at - p.prevAt : null };
+}
+
+// Keeps a request if it is among its day's TOP_PER_DAY largest in the file.
+function addTop(top: Record<string, BigRequest[]>, r: BigRequest): Record<string, BigRequest[]> {
+    const day = localDay(r.at);
+    const list = top[day] ?? [];
+    if (list.length >= TOP_PER_DAY && usedOf(r.tokens) <= usedOf(list[list.length - 1].tokens)) return top;
+    const next = [...list, r].sort((a, b) => usedOf(b.tokens) - usedOf(a.tokens)).slice(0, TOP_PER_DAY);
+    return { ...top, [day]: next };
+}
+
 // Splits a finished reply by kind: input, cache writes and cache reads to what fed it, output to what it did.
 function kindsOfReply(p: NonNullable<SessionFile['pending']>, kindOf: string): [string, Tokens][] {
     const t = p.t;
     const did = p.actions.length ? p.actions : [kindOf];
-    // A request that writes more to the cache than it reads from it is reloading the conversation: the cache expired
-    // (an hour's break), the conversation was compacted, or a session started or resumed. Most of a "message" is
-    // that, not what was typed.
-    const feed = t[2] > 20_000 && t[3] < t[2] ? 'reload' : p.feed;
+    const feed = feedOf(p);
     const out: [string, Tokens][] = [[feed, [t[0], 0, t[2], t[3], 0]]];
     for (const a of did) out.push([a, [0, t[1] / did.length, 0, 0, 1 / did.length]]);
     return out;
@@ -173,6 +218,7 @@ function commitPending(s: SessionFile): void {
     addTokens(s, p.bucket, p.t);
     const hour = Math.floor(p.at / KIND_BUCKET_MS) * KIND_BUCKET_MS;
     for (const [k, t] of kindsOfReply(p, s.kind === 'subagent' ? 'agent' : 'reply')) addKind(s, hour, k, t);
+    s.top = addTop(s.top, bigRequest(s, p));
     // A reply that called tools feeds the next request with their results.
     if (p.actions.length) s.feed = p.actions[0];
     s.pending = null;
@@ -196,7 +242,10 @@ function countTokens(s: SessionFile, r: any): void {
         s.pending.actions.push(...tools);
     } else {
         commitPending(s);
-        s.pending = { id: m.id, bucket: Math.floor(at / BUCKET_MS) * BUCKET_MS, t, at, feed: s.kind === 'subagent' ? 'agent' : s.feed, actions: tools };
+        // The conversation's previous request, for how long a break came before this one: the main thread's, or in a
+        // subagent's file the subagent's own.
+        const prevAt = s.kind === 'session' && !r.isSidechain ? s.mainAt : s.lastAt;
+        s.pending = { id: m.id, bucket: Math.floor(at / BUCKET_MS) * BUCKET_MS, t, at, feed: s.kind === 'subagent' ? 'agent' : s.feed, actions: tools, prevAt };
     }
     tokenRecords++;
     if (at > s.lastAt) s.lastAt = at;
@@ -236,6 +285,14 @@ export function kindsOf(s: SessionFile): Record<string, Record<string, Tokens>> 
         h[k] = (h[k] ?? NO_TOKENS()).map((v, i) => v + t[i]) as Tokens;
     }
     return out;
+}
+
+// The file's largest requests of each day, with the reply still being written, largest first.
+export function topOf(s: SessionFile): BigRequest[] {
+    const top = s.pending ? addTop(s.top, bigRequest(s, s.pending)) : s.top;
+    return Object.values(top)
+        .flat()
+        .sort((a, b) => usedOf(b.tokens) - usedOf(a.tokens));
 }
 
 // The file's tokens per bucket, with the reply still being written.
@@ -536,6 +593,7 @@ export class Scanner extends EventEmitter {
                 limits: [],
                 tokens: {},
                 pending: null,
+                top: {},
                 lastModel: null,
                 recent: [],
                 kinds: {},

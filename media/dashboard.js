@@ -8,6 +8,9 @@ window.addEventListener('message', (e) => {
     if (e.data && e.data.type === 'state') {
         state = e.data.state;
         render();
+    } else if (e.data && e.data.type === 'showTab' && ['usage', 'cache', 'tips', 'limits', 'settings'].includes(e.data.tab)) {
+        // From a status bar item: the cache countdown opens the Cache tab, the reset countdown the Limits tab.
+        selectTab(e.data.tab);
     }
 });
 vscode.postMessage({ type: 'ready' });
@@ -967,6 +970,101 @@ function tokensSection(days) {
     );
 }
 
+// ---- Biggest requests ----
+
+const HOUR_BREAK_MS = 55 * 60_000;
+
+// What fed a request, as a row says it: "reload after 6h 10m", "your message", "after a shell command".
+/** @param {any} r */
+function requestKind(r) {
+    if (r.feed === 'reload') return r.gapMs !== null && r.gapMs > HOUR_BREAK_MS ? `reload after ${duration(r.gapMs)}` : 'reload';
+    if (r.feed === 'prompt') return 'your message';
+    if (r.feed === 'agent') return 'subagent';
+    /** @type {Record<string, string>} */
+    const after = { shell: 'a shell command', read: 'reading files', edit: 'an edit', web: 'a web page', mcp: 'an MCP tool', skill: 'a skill', tool: 'a tool' };
+    const what = after[r.feed.split(':')[0]];
+    return what ? `after ${what}` : r.feed;
+}
+
+// The part that made a request big: "652K written" (cache writes), "38K output" or "90K input".
+/** @param {number[]} t */
+function requestSize(t) {
+    if (t[2] >= t[1] && t[2] >= t[0]) return `${compact(t[2])} written`;
+    if (t[1] >= t[0]) return `${compact(t[1])} output`;
+    return `${compact(t[0])} input`;
+}
+
+// A line above the list when reloads are most of it, since they are the ones a habit can avoid.
+/** @param {any[]} rows */
+function biggestFinding(rows) {
+    const reloads = rows.filter((r) => r.feed === 'reload');
+    if (rows.length < 3 || reloads.length * 2 < rows.length) return null;
+    const count = reloads.length === rows.length ? `All ${rows.length} were reloads` : `${reloads.length} of ${rows.length} were reloads`;
+    const afterBreak = reloads.filter((r) => r.gapMs !== null && r.gapMs > HOUR_BREAK_MS).length;
+    if (afterBreak === reloads.length) {
+        return `${count} after a break of over an hour. The conversation's cache had expired, so its whole context was written to the cache again.`;
+    }
+    return `${count}: the whole conversation written to the cache again${afterBreak ? `, ${afterBreak} of them after a break of over an hour` : ''}.`;
+}
+
+// The largest single requests of the last 7 days, each with its share of the week's tokens.
+/** @param {any[] | undefined} rows */
+function biggestSection(rows) {
+    if (!rows) return null;
+    const top = rows.length ? rows[0].used : 1;
+    const finding = biggestFinding(rows);
+    return h(
+        'section',
+        {},
+        sectionHead('Biggest requests', lastReply(), REPLY_TIP),
+        h(
+            'div',
+            { class: 'group' },
+            rows.length === 0 ? h('p', { class: 'empty' }, 'No requests in the last 7 days.') : null,
+            finding && h('p', { class: 'finding' }, finding),
+            ...rows.map((r) => {
+                const key = r.feed.startsWith('skill:') ? 'skills' : r.feed.startsWith('mcp:') ? 'mcp' : r.feed.startsWith('tool:') ? 'tools' : r.feed;
+                const bar = h('div', { class: `spend-bar kind-${key}` });
+                bar.style.width = `${Math.max(1, (r.used / top) * 100)}%`;
+                const open = () => vscode.postMessage({ type: 'openSession', sessionId: r.sessionId });
+                const time = new Date(r.at).toLocaleString(undefined, { weekday: 'short', hour: 'numeric', minute: '2-digit' });
+                const row = h(
+                    'div',
+                    {
+                        class: 'spend-row session',
+                        tabindex: 0,
+                        role: 'button',
+                        onclick: open,
+                        onkeydown: (/** @type {KeyboardEvent} */ e) => (e.key === 'Enter' || e.key === ' ') && (e.preventDefault(), open()),
+                    },
+                    h('div', { class: 'meter-head' }, h('span', { class: 'session-title' }, r.title), h('span', { class: 'spend-figure' }, pct(r.share * 100))),
+                    h('div', { class: 'session-project' }, `${time} · ${r.subagent ? 'subagent' : requestKind(r)} · ${requestSize(r.tokens)}`),
+                    bar,
+                );
+                row.addEventListener('mousemove', (e) =>
+                    showTip(/** @type {MouseEvent} */ (e), [
+                        h('div', { class: 'tip-title' }, `${full(r.used)} tokens · ${pct(r.share * 100)} of the week`),
+                        h('div', {}, r.title),
+                        h('div', { class: 'tip-sub' }, `${r.project} · ${when(r.at)}${r.subagent ? ' · by a subagent' : ''}`),
+                        h('div', { class: 'tip-sub' }, `Input ${full(r.tokens[0])} · output ${full(r.tokens[1])} · cache writes ${full(r.tokens[2])}`),
+                        h('div', { class: 'tip-sub' }, `Cache reads ${full(r.tokens[3])}, not counted`),
+                        h('div', { class: 'tip-sub' }, 'Click to open the session in Claude Code.'),
+                    ]),
+                );
+                row.addEventListener('mouseleave', hideTip);
+                return row;
+            }),
+            rows.length > 0 &&
+                h(
+                    'p',
+                    { class: 'desc chart-note' },
+                    'Counts input, output and cache writes, as Where tokens went does. Click a request to open its session in Claude Code.' +
+                        (finding ? ' Starting fresh with /clear after a long break costs far less than a reload. The Cache tab shows when each conversation' + "'" + 's cache expires.' : ''),
+                ),
+        ),
+    );
+}
+
 // ---- Conversation caches ----
 
 // Each conversation used in the last day, with when its cache expires. A message after that reloads the whole
@@ -1092,16 +1190,17 @@ function usageTab() {
         snap && creditsSection(snap.credits),
         tokensSection(state.usage.days),
         spendSection(state.usage.spend, state.usage.days),
-        cacheSection(state.usage.caches || []),
+        biggestSection(state.usage.biggest),
     ];
 }
 
 // ---- Tabs ----
 
-/** @type {'usage'|'limits'|'tips'|'settings'} */
+/** @typedef {'usage'|'cache'|'tips'|'limits'|'settings'} Tab */
+/** @type {Tab} */
 let tab = (vscode.getState() || {}).tab || 'usage';
 
-/** @param {'usage'|'limits'|'tips'|'settings'} t */
+/** @param {Tab} t */
 function selectTab(t) {
     tab = t;
     vscode.setState({ ...(vscode.getState() || {}), tab });
@@ -1111,9 +1210,10 @@ function selectTab(t) {
 
 function tabBar() {
     const waiting = state.paused.length;
-    /** @type {[ 'usage'|'limits'|'tips'|'settings', string ][]} */
+    /** @type {[Tab, string][]} */
     const tabs = [
         ['usage', 'Usage'],
+        ['cache', 'Cache'],
         ['tips', 'Tips'],
         ['limits', waiting ? `Limits (${waiting})` : 'Limits'],
         ['settings', 'Settings'],
@@ -1137,6 +1237,7 @@ function render() {
     /** @type {(Node|null|false)[]} */
     let body;
     if (tab === 'usage') body = usageTab();
+    else if (tab === 'cache') body = [cacheSection(state.usage.caches || [])];
     else if (tab === 'limits')
         body = [
             h(

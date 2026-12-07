@@ -259,7 +259,7 @@ export function spendBySession(files: SessionFile[], from: number, now: number, 
 }
 
 // A session's project: the folder most of its replies (its subagents' included) ran in.
-function projectOf(group: SessionFile[], home: string): string {
+export function projectOf(group: SessionFile[], home: string): string {
     const counts = new Map<string, [number, string]>();
     for (const f of group) {
         for (const [key, [n, folder]] of Object.entries(f.cwds ?? {})) {

@@ -7,7 +7,7 @@ const path = require('path');
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'headroom-test-'));
 process.env.CLAUDE_CONFIG_DIR = dir;
-const { Scanner, kindOfTool, tokensOf } = require('../out/scanner');
+const { Scanner, kindOfTool, tokensOf, topOf } = require('../out/scanner');
 
 test.after(() => fs.rmSync(dir, { recursive: true, force: true }));
 
@@ -75,6 +75,33 @@ test('counts a streamed reply once', async () => {
     const f = all.find((x) => x.sessionId === 'streamed');
     const total = Object.values(tokensOf(f)).reduce((a, t) => a.map((v, i) => v + t[i]), [0, 0, 0, 0, 0]);
     assert.deepEqual(total, [100, 50, 1000, 20000, 1]);
+});
+
+test('keeps the largest requests, with what fed them and the break before', async () => {
+    const all = await scan({
+        bigs: [
+            typed(0, 'start'),
+            reply(1, 'm1', [{ type: 'text', text: 'a' }], usage(10, 50, 30000, 0)),
+            typed(200, 'back after a break'),
+            reply(201, 'm2', [{ type: 'tool_use', name: 'Bash', input: {} }], usage(5, 300, 200000, 10000)),
+            reply(202, 'm3', [{ type: 'text', text: 'b' }], usage(2000, 100, 500, 230000)),
+        ],
+        'bigs/subagents/agent-1': [reply(203, 's1', [{ type: 'text', text: 'x' }], usage(4, 10, 25000, 0))],
+    });
+    const main = all.find((f) => f.sessionId === 'bigs' && f.kind === 'session');
+    // m3 is still the open reply: topOf counts it too.
+    assert.deepEqual(topOf(main).map((r) => [r.feed, r.gapMs]), [['reload', 200 * 60_000], ['reload', null], ['shell', 60_000]]);
+    assert.deepEqual(topOf(main)[0].tokens, [5, 300, 200000, 10000, 1]);
+    const sub = all.find((f) => f.sessionId === 'bigs' && f.kind === 'subagent');
+    assert.deepEqual(topOf(sub).map((r) => r.feed), ['agent']);
+});
+
+test("a long session's old giants don't crowd out this week's big requests", async () => {
+    const old = Array.from({ length: 12 }, (_, i) => reply(-10 * 1440 + i, `old${i}`, [{ type: 'text', text: 'x' }], usage(0, 0, 500000 + i, 0)));
+    const all = await scan({ longrun: [typed(-10 * 1440 - 1, 'start'), ...old, typed(4, 'today'), reply(5, 'new', [{ type: 'text', text: 'y' }], usage(0, 0, 30000, 0))] });
+    const top = topOf(all.find((f) => f.sessionId === 'longrun'));
+    assert.equal(top.length, 9, '8 from the old day, 1 from today');
+    assert.ok(top.some((r) => r.tokens[2] === 30000), "today's request is kept");
 });
 
 test('sorts tools into kinds', () => {

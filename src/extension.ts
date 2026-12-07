@@ -3,6 +3,7 @@
 // tests can run it; keep it there.
 import * as fs from 'fs';
 import * as os from 'os';
+import * as path from 'path';
 import * as vscode from 'vscode';
 import { Scanner } from './scanner';
 import { readAutoContinue, settingsPath, watchSettings, writeAutoContinue } from './claudeSettings';
@@ -58,13 +59,17 @@ class Dashboard {
     private readonly cacheStatus = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Right, 99);
     private readonly timers = new Map<string, NodeJS.Timeout>();
     private refreshTimer: NodeJS.Timeout | undefined;
+    // The tab to open once the webview's script is running, and whether it is running now (a hidden view's page is
+    // unloaded, and loads again when shown).
+    private pendingTab: string | undefined;
+    private webviewReady = false;
     // Reminders and alerts already shown, by any window.
     private readonly shown: OnceMarkers;
 
     constructor(private readonly ctx: vscode.ExtensionContext, private readonly scanner: Scanner) {
         this.shown = new OnceMarkers(vscode.Uri.joinPath(ctx.globalStorageUri, 'reminded').fsPath);
-        this.status.command = 'headroom.show';
-        this.cacheStatus.command = 'headroom.show';
+        this.status.command = { command: 'headroom.show', title: 'Show Headroom', arguments: ['limits'] };
+        this.cacheStatus.command = { command: 'headroom.show', title: 'Show Headroom', arguments: ['cache'] };
         ctx.subscriptions.push(this.status, this.cacheStatus);
         const tick = setInterval(() => this.updateStatus(), 30_000);
         ctx.subscriptions.push({ dispose: () => clearInterval(tick) });
@@ -121,14 +126,19 @@ class Dashboard {
         view.webview.options = { enableScripts: true, localResourceRoots: [media] };
         view.webview.html = webviewHtml(view.webview, media);
         view.webview.onDidReceiveMessage((m) => this.onMessage(m));
-        view.onDidChangeVisibility(() => view.visible && this.post());
-        view.onDidDispose(() => (this.view = undefined));
+        view.onDidChangeVisibility(() => (view.visible ? this.post() : (this.webviewReady = false)));
+        view.onDidDispose(() => {
+            this.view = undefined;
+            this.webviewReady = false;
+        });
     }
 
     private async onMessage(m: any): Promise<void> {
         switch (m?.type) {
             case 'ready':
+                this.webviewReady = true;
                 this.post();
+                this.sendPendingTab();
                 break;
             case 'continue':
             case 'open': {
@@ -139,6 +149,23 @@ class Dashboard {
             case 'dismiss':
                 await this.dismiss(m.id);
                 break;
+            case 'openSession': {
+                // From "Biggest requests": opens the session without typing anything.
+                const s = this.scanner.all().find((f) => f.kind === 'session' && f.sessionId === m.sessionId);
+                if (s) {
+                    await this.openSession(
+                        {
+                            sessionId: s.sessionId,
+                            cwd: s.cwd,
+                            title: s.customTitle || s.aiTitle || s.lastPrompt || 'Untitled session',
+                            project: s.cwd ? path.basename(s.cwd) : 'its folder',
+                            inThisWindow: inThisWindow(s.cwd),
+                        },
+                        false,
+                    );
+                }
+                break;
+            }
             case 'setAutoContinue':
                 await this.setAutoContinue(m.value === true);
                 this.post();
@@ -162,6 +189,19 @@ class Dashboard {
                 await vscode.window.showTextDocument(vscode.Uri.file(settingsPath()));
                 break;
         }
+    }
+
+    // Opens a tab (usage, cache, tips, limits or settings) once the view is showing.
+    showTab(tab: string | undefined): void {
+        if (!tab) return;
+        this.pendingTab = tab;
+        this.sendPendingTab();
+    }
+
+    private sendPendingTab(): void {
+        if (!this.pendingTab || !this.view?.visible || !this.webviewReady) return;
+        void this.view.webview.postMessage({ type: 'showTab', tab: this.pendingTab });
+        this.pendingTab = undefined;
     }
 
     private async dismiss(id: string): Promise<void> {
@@ -205,7 +245,7 @@ class Dashboard {
 
     // Claude Code only types a prompt into the session's input; it never sends one for another extension. If the
     // session is already open in a panel, Claude Code brings that panel forward and leaves its input alone.
-    async openSession(l: ViewLimit, withMessage: boolean): Promise<void> {
+    async openSession(l: Pick<ViewLimit, 'sessionId' | 'cwd' | 'title' | 'project' | 'inThisWindow'>, withMessage: boolean): Promise<void> {
         if (!l.inThisWindow && l.cwd) {
             const pick = await vscode.window.showInformationMessage(
                 `"${l.title}" is a session in ${l.project}. Open that folder to ${withMessage ? 'continue' : 'open'} it there.`,
@@ -330,7 +370,11 @@ export function activate(ctx: vscode.ExtensionContext): void {
 
     ctx.subscriptions.push(
         vscode.window.registerWebviewViewProvider('headroom.view', { resolveWebviewView: (v) => dashboard.resolve(v) }),
-        vscode.commands.registerCommand('headroom.show', () => vscode.commands.executeCommand('headroom.view.focus')),
+        // A status bar item passes the tab to open; the command palette passes nothing.
+        vscode.commands.registerCommand('headroom.show', async (tab?: unknown) => {
+            await vscode.commands.executeCommand('headroom.view.focus');
+            dashboard.showTab(typeof tab === 'string' ? tab : undefined);
+        }),
         vscode.commands.registerCommand('headroom.rescan', () => scanner.rescan()),
         vscode.workspace.onDidChangeConfiguration((e) => e.affectsConfiguration('headroom') && dashboard.refresh()),
         vscode.workspace.onDidChangeWorkspaceFolders(() => dashboard.refresh()),

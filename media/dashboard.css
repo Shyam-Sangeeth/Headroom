@@ -544,6 +544,13 @@ table.data td:first-child {
     margin-bottom: 0;
 }
 
+/* ---- Biggest requests ---- */
+.finding {
+    margin: 0 0 10px;
+    padding: 2px 0 2px 8px;
+    border-left: 3px solid var(--viz-warning);
+}
+
 /* ---- Where tokens went ---- */
 .spend-list {
     margin-top: 8px;

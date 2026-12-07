@@ -1,9 +1,9 @@
 // What the Usage tab shows, the limit alerts and the cache warning, put together from the session files and the
 // saved figures. Doesn't import vscode, so the tests can run it.
-import { SessionFile, Tokens, tokensOf } from './scanner';
+import { SessionFile, Tokens, tokensOf, topOf } from './scanner';
 import { UsageSnapshot } from './claudeUsage';
 import { UsageReport } from './usageReport';
-import { activeStops, cacheStates, CacheState, DAY, HOUR, limitWindowKey, spendByKind, spendBySession, sumTokens, windowView, WindowView } from './usageMath';
+import { activeStops, cacheStates, CacheState, DAY, HOUR, limitWindowKey, projectOf, spendByKind, spendBySession, sumTokens, used, windowView, WindowView } from './usageMath';
 
 // A cache expiring this soon shows in the status bar.
 export const CACHE_WARN_MS = 10 * 60_000;
@@ -81,6 +81,45 @@ export function lastSevenDays(now: number): number[] {
     return out;
 }
 
+export interface BigRequestView {
+    sessionId: string;
+    title: string;
+    project: string;
+    subagent: boolean;          // made by one of the session's subagents
+    at: number;
+    feed: string;               // see BigRequest
+    gapMs: number | null;
+    tokens: Tokens;
+    used: number;               // input, output and cache writes, as "Where tokens went" counts
+    share: number;              // of all tokens used from `from` to `to`, 0-1
+}
+
+// The largest single requests from `from` to `to`, each with its share of all the tokens used then.
+export function biggestRequests(files: SessionFile[], buckets: Map<number, Tokens>, from: number, to: number, home: string, n = 8): BigRequestView[] {
+    const total = used(sumTokens(buckets, from, to));
+    const out: BigRequestView[] = [];
+    for (const f of files) {
+        for (const r of topOf(f)) {
+            if (r.at < from || r.at >= to) continue;
+            const group = files.filter((x) => x.sessionId === f.sessionId);
+            const main = group.find((x) => x.kind === 'session');
+            out.push({
+                sessionId: f.sessionId,
+                title: (main && (main.customTitle || main.aiTitle || main.lastPrompt)) || 'Untitled session',
+                project: projectOf(group, home),
+                subagent: f.kind === 'subagent',
+                at: r.at,
+                feed: r.feed,
+                gapMs: r.gapMs,
+                tokens: r.tokens,
+                used: used(r.tokens),
+                share: total > 0 ? used(r.tokens) / total : 0,
+            });
+        }
+    }
+    return out.sort((a, b) => b.used - a.used).slice(0, n);
+}
+
 // Everything the Usage tab shows.
 export function usageView(files: SessionFile[], snap: UsageSnapshot | null, report: UsageReport | null, home: string, now = Date.now()) {
     const buckets = tokenBuckets(files);
@@ -105,6 +144,8 @@ export function usageView(files: SessionFile[], snap: UsageSnapshot | null, repo
             // The sessions used in these 7 days, each with its own breakdown.
             sessions: spendBySession(files, starts[0], now, starts, DAY, home),
         },
+        // The largest single requests of the 7 days.
+        biggest: biggestRequests(files, buckets, starts[0], now + 1, home),
     };
 }
 
