@@ -4,12 +4,33 @@
   "description": "How much of your Claude Code usage limits is left, how long it lasts at your pace, and where your tokens go.",
   "version": "0.3.0",
   "publisher": "shyam-sangeeth",
-  "private": true,
-  "license": "UNLICENSED",
+  "license": "MIT",
+  "icon": "media/icon.png",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Shyam-Sangeeth/Headroom.git"
+  },
+  "bugs": {
+    "url": "https://github.com/Shyam-Sangeeth/Headroom/issues"
+  },
+  "homepage": "https://github.com/Shyam-Sangeeth/Headroom#readme",
+  "keywords": [
+    "claude",
+    "claude code",
+    "usage",
+    "rate limit",
+    "tokens"
+  ],
+  "galleryBanner": {
+    "color": "#1f6fd1",
+    "theme": "dark"
+  },
   "engines": {
     "vscode": "^1.95.0"
   },
   "categories": [
+    "AI",
+    "Visualization",
     "Other"
   ],
   "main": "./out/extension.js",
@@ -90,7 +111,7 @@
     "compile": "tsc -p .",
     "vscode:uninstall": "node ./out/uninstall.js",
     "watch": "tsc -watch -p .",
-    "package": "vsce package --no-dependencies --allow-missing-repository --skip-license --no-rewrite-relative-links"
+    "package": "vsce package --no-dependencies"
   },
   "devDependencies": {
     "@types/node": "^20.0.0",

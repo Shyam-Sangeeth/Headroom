@@ -20,6 +20,26 @@
 </style>
 </head>
 <body class="vscode-dark">
+<script>
+  // ?theme=light: VS Code's Light Modern colours instead.
+  if (new URLSearchParams(location.search).get('theme') === 'light') {
+    document.body.className = 'vscode-light';
+    document.documentElement.style.background = '#f8f8f8';
+    const light = {
+      'foreground': '#3b3b3b', 'descriptionForeground': '#616161', 'sideBar-background': '#f8f8f8',
+      'editorWidget-background': '#f8f8f8', 'editorWidget-border': '#c8c8c8', 'panel-border': '#e5e5e5', 'widget-border': '#e5e5e5',
+      'button-background': '#005fb8', 'button-foreground': '#ffffff', 'button-hoverBackground': '#0258a8',
+      'button-secondaryBackground': '#e5e5e5', 'button-secondaryForeground': '#3b3b3b', 'button-secondaryHoverBackground': '#cccccc',
+      'textLink-foreground': '#005fb8', 'input-background': '#ffffff', 'input-foreground': '#3b3b3b', 'input-border': '#cecece',
+      'dropdown-background': '#ffffff', 'dropdown-foreground': '#3b3b3b', 'dropdown-border': '#cecece',
+      'charts-green': '#388a34', 'charts-blue': '#1a85ff', 'charts-orange': '#d18616', 'editorWarning-foreground': '#bf8803',
+      'inputValidation-warningBackground': '#f6f5d2', 'inputValidation-warningBorder': '#b89500',
+      'editorHoverWidget-background': '#f8f8f8', 'editorHoverWidget-foreground': '#3b3b3b', 'editorHoverWidget-border': '#c8c8c8',
+      'list-hoverBackground': '#f2f2f2', 'focusBorder': '#005fb8', 'sideBarSectionHeader-foreground': '#3b3b3b',
+    };
+    for (const [k, v] of Object.entries(light)) document.documentElement.style.setProperty('--vscode-' + k, v);
+  }
+</script>
 <div id="app"></div>
 <script>
   const now = Date.now(), min = 60000, hr = 60 * min;

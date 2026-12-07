@@ -1,8 +1,10 @@
-src/**
-tools/**
-node_modules/**
-tsconfig.json
 **/*.map
+*.vsix
 .gitignore
 CLAUDE.md
+docs/**
 docs/screenshots/**
+node_modules/**
+src/**
+tools/**
+tsconfig.json

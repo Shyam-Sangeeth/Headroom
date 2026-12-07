@@ -6,9 +6,19 @@ and can have Claude continue the task by itself once the limit resets, in the VS
 
 Open it from the clock icon in the activity bar, or with **Headroom: Show**. It has four tabs.
 
+Headroom is an independent extension. It isn't made or supported by Anthropic.
+
 | Usage | Tips | Limits | Settings |
 |---|---|---|---|
 | ![Usage tab](docs/screenshots/usage.png) | ![Tips tab](docs/screenshots/tips.png) | ![Limits tab](docs/screenshots/limits.png) | ![Settings tab](docs/screenshots/settings.png) |
+
+## Requirements
+
+- VS Code 1.95 or later.
+- Claude Code, signed in with a Claude plan (Pro or Max). Headroom reads what Claude Code saves on your computer.
+- Windows. Headroom is written to work on macOS and Linux too, but hasn't been tested there yet.
+- Node.js isn't needed. If **Continue automatically at usage limit** says it can't run its hook, install Node.js
+  from [nodejs.org](https://nodejs.org) and turn the switch on again.
 
 ## Usage
 
@@ -83,8 +93,8 @@ Open it from the clock icon in the activity bar, or with **Headroom: Show**. It 
 
   Each request's output counts toward what Claude did: a reply, or the tool it called. Its input and cache writes
   count toward what it received: your message, or the result of the tool called before it. A request that writes more
-  to the cache than it reads (over 20K tokens) counts as a reload. On this PC, reloads were about half of all tokens
-  in the first week of December, so taking breaks of over an hour in a long conversation costs a lot.
+  to the cache than it reads (over 20K tokens) counts as a reload. In one week of heavy use, reloads were about half of
+  all tokens, so taking breaks of over an hour in a long conversation costs a lot.
 
 - **Conversation caches.** Each conversation used in the last day, with a countdown to when its cache expires and the
   size of its context. Anthropic keeps a conversation's context cached for an hour after its last request. A message
@@ -232,6 +242,13 @@ Claude Code writes every session to `~/.claude/projects/<project>/<session>.json
 - **Tokens.** Each reply's assistant record carries its token usage. A streamed reply is written as several records
   with the same message ID, so each reply is counted once.
 
+### Privacy
+
+Headroom sends nothing anywhere and has no telemetry. Everything it shows comes from files Claude Code keeps on
+your computer. It never reads your Claude login. The one thing that goes online is Claude Code's own `/usage`
+check, which Headroom asks Claude Code to run (see **Refresh usage figures**). Claude Code fetches your usage
+figures from Anthropic itself, as it does when you type `/usage`.
+
 What the extension touches:
 - It reads these files, `~/.claude.json` and `~/.claude/settings.json`.
 - In `~/.claude/settings.json` it writes only `autoContinueAtUsageLimit` and its own hook entry, and only when you
@@ -247,7 +264,7 @@ How it reads the session files:
 
 ## Building
 
-Requires Node.js.
+Building requires Node.js (using the extension doesn't).
 
 ```
 npm install

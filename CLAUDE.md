@@ -1,6 +1,6 @@
 # Headroom
 
-A VS Code extension (TypeScript, no runtime dependencies) for the user's own use, named Headroom since 2026-12-07
+A VS Code extension (TypeScript, no runtime dependencies), MIT-licensed and prepared for the Marketplace, named Headroom since 2026-12-07
 (it was "Claude Dashboard", extension ID `shyam-sangeeth.claude-dashboard`). It has four tabs:
 - **Usage:** plan-limit meters with charts and estimates, usage credits, tokens per day, where tokens went (by kind
   and by session), and each conversation's cache expiry.
@@ -41,6 +41,11 @@ Layout:
   `ELECTRON_RUN_AS_NODE=1` on `Code.exe`), `preview.html` with sample data, and `screenshot.ps1`.
 
 Build: `npm run compile`. Package: `npm run package`. Install: `code --install-extension headroom-<version>.vsix`.
+The package step rewrites the README's relative links (the screenshots) to the GitHub repository in package.json,
+so the Marketplace page shows them only once the repository is pushed. Release notes go in CHANGELOG.md. Only
+Windows has been tested; the README says so. The Marketplace icon is `media/icon.png` (128 px); the activity bar
+uses `media/icon.svg`. `tools/preview.html` takes `?theme=light` for VS Code's Light Modern colours: check both
+themes when colours change.
 
 Facts it relies on, checked on 2026-12-07 against Claude Code 2.1.337:
 - **Limit records.** A limit stop is an assistant record with `error: "rate_limit"`, `isApiErrorMessage: true`,

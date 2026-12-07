@@ -247,6 +247,8 @@ body {
 }
 
 body.vscode-light {
+    /* The dark theme's amber is 1.7:1 on a light panel; this one is 3.4:1, as a bar needs at least 3:1. */
+    --viz-warning: #b87a00;
     --viz-accent: #257de0;
     --viz-track: #cce3fd;
     --viz-grid: #e7e7e7;
