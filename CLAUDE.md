@@ -34,13 +34,18 @@ Layout:
   `<Claude folder>/headroom`. Our entry is the one whose JSON mentions `headroom/auto-continue.js` (or the old
   hand-installed `headroom-auto-continue.js`). `src/uninstall.ts` is the `vscode:uninstall` script. Neither imports
   vscode.
-- `src/extension.ts` holds the webview view, status bar item and reminders.
+- `src/limitList.ts` builds the Limits tab's lists (paused sessions, history) and the status bar countdown;
+  `src/usageView.ts` builds the Usage tab's data, the limit alerts and the cache warning; `src/onceMarkers.ts` holds
+  the marker files that show each reminder and alert once, in one window. None imports vscode.
+- `src/extension.ts` holds only the VS Code side: the webview view, status bar items, dialogs, reminder timers and
+  the wiring. What they show comes from the modules above.
 - `media/` holds the webview's script, styles and the activity bar icon.
 - `hook/auto-continue.js` is the hook script. It must stay plain Node.js with no dependencies.
 - `test/*.test.js`: `npm test` (node:test, no dependencies) on the compiled `out/`. Each file sets
   `CLAUDE_CONFIG_DIR` to a temporary folder before requiring anything, so tests never touch the real files. Only
   modules that don't import vscode can be tested; keep logic out of `extension.ts` and `usageRefresh.ts` for that
-  reason (`limitWindowKey` moved to `usageMath.ts` so its jitter test could run). Run `npm test` before packaging.
+  reason (`limitWindowKey` moved to `usageMath.ts` so its jitter test could run, and the lists, alerts and status
+  texts moved out of `extension.ts` on 2026-12-07). Run `npm test` before packaging.
 - `tools/` holds `scan-test.js` (the scanner on the real files, read-only), `preview.html` with sample data, and
   `screenshot.ps1`.
 

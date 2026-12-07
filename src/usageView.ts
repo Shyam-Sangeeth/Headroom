@@ -1,0 +1,150 @@
+// What the Usage tab shows, the limit alerts and the cache warning, put together from the session files and the
+// saved figures. Doesn't import vscode, so the tests can run it.
+import { SessionFile, Tokens, tokensOf } from './scanner';
+import { UsageSnapshot } from './claudeUsage';
+import { UsageReport } from './usageReport';
+import { activeStops, cacheStates, CacheState, DAY, HOUR, limitWindowKey, spendByKind, spendBySession, sumTokens, windowView, WindowView } from './usageMath';
+
+// A cache expiring this soon shows in the status bar.
+export const CACHE_WARN_MS = 10 * 60_000;
+
+// Tokens per 10-minute bucket, over every session.
+export function tokenBuckets(files: SessionFile[]): Map<number, Tokens> {
+    const buckets = new Map<number, Tokens>();
+    for (const f of files) {
+        for (const [k, t] of Object.entries(tokensOf(f))) {
+            const b = Number(k);
+            const cur = buckets.get(b);
+            if (cur) for (let i = 0; i < cur.length; i++) cur[i] += t[i];
+            else buckets.set(b, [...t] as Tokens);
+        }
+    }
+    return buckets;
+}
+
+// What a reply costs in the conversation used most recently: the average of its last few replies.
+export function latestReplyCost(files: SessionFile[]): number | null {
+    let latest: SessionFile | undefined;
+    for (const f of files) {
+        const at = f.recent[f.recent.length - 1]?.at ?? 0;
+        if (at > (latest?.recent[latest.recent.length - 1]?.at ?? 0)) latest = f;
+    }
+    return latest && latest.recent.length > 0 ? latest.recent.reduce((a, r) => a + r.cost, 0) / latest.recent.length : null;
+}
+
+// The latest Claude Code reply on this PC: when the session-file figures last changed.
+export function lastReplyAt(files: SessionFile[]): number {
+    return Math.max(0, ...files.map((f) => f.lastAt || 0));
+}
+
+export interface LimitsView {
+    fetchedAt: number;
+    plan: string | null;
+    fiveHour: WindowView | null;
+    weekly: WindowView | null;
+    modelWeekly: (WindowView | null)[];
+    weeklyBreakdown: UsageSnapshot['weeklyBreakdown'];
+    credits: UsageSnapshot['credits'];
+}
+
+// The plan limits as the meters show them: the saved figures, with any limit stop in the session files winning.
+export function limitsView(
+    snap: UsageSnapshot | null,
+    files: SessionFile[],
+    now: number,
+    buckets = tokenBuckets(files),
+    replyCost = latestReplyCost(files),
+): LimitsView | null {
+    if (!snap) return null;
+    const stops = activeStops(files, now);
+    return {
+        fetchedAt: snap.fetchedAt,
+        plan: snap.plan,
+        fiveHour: windowView(snap.fiveHour, 5 * HOUR, HOUR, snap.fetchedAt, buckets, replyCost, stops.fiveHour),
+        weekly: windowView(snap.weekly, 7 * DAY, DAY, snap.fetchedAt, buckets, replyCost, stops.weekly),
+        modelWeekly: snap.modelWeekly.map((w) => windowView(w, 7 * DAY, DAY, snap.fetchedAt, buckets, replyCost)),
+        weeklyBreakdown: snap.weeklyBreakdown,
+        credits: snap.credits,
+    };
+}
+
+// The starts of the last 7 local days, today last.
+export function lastSevenDays(now: number): number[] {
+    const midnight = new Date(now);
+    midnight.setHours(0, 0, 0, 0);
+    const out: number[] = [];
+    for (let i = 6; i >= 0; i--) {
+        const d = new Date(midnight);
+        d.setDate(midnight.getDate() - i);
+        out.push(d.getTime());
+    }
+    return out;
+}
+
+// Everything the Usage tab shows.
+export function usageView(files: SessionFile[], snap: UsageSnapshot | null, report: UsageReport | null, home: string, now = Date.now()) {
+    const buckets = tokenBuckets(files);
+    const starts = lastSevenDays(now);
+    const days = starts.map((start) => {
+        const end = new Date(start);
+        end.setDate(end.getDate() + 1);
+        return { start, tokens: sumTokens(buckets, start, end.getTime()) };
+    });
+    return {
+        snapshot: limitsView(snap, files, now, buckets),
+        days,
+        lastReplyAt: lastReplyAt(files),
+        // The conversations used in the last day, with when their cache expires.
+        caches: cacheStates(files, now, DAY, home),
+        // /usage's tips and sign-in warning, from the dashboard's last background run.
+        report,
+        // Where the tokens went: the 7 days together, and each day.
+        spend: {
+            week: spendByKind(files, starts[0], now),
+            days: starts.map((start) => spendByKind(files, start, start + DAY)),
+            // The sessions used in these 7 days, each with its own breakdown.
+            sessions: spendBySession(files, starts[0], now, starts, DAY, home),
+        },
+    };
+}
+
+export interface LimitAlert {
+    key: string;     // shown once per key: the limit, its window and the kind of alert
+    message: string;
+}
+
+// Limit alerts: at 75% and 90% of a limit (the percentage Anthropic reports, not the estimate), and when the
+// projection runs it out within 30 minutes. A limit already reached needs none: Claude Code has said so in the
+// session.
+export function limitAlerts(limits: LimitsView | null, now: number): LimitAlert[] {
+    if (!limits) return [];
+    const out: LimitAlert[] = [];
+    for (const w of [limits.fiveHour, limits.weekly, ...limits.modelWeekly]) {
+        if (!w || w.hasReset || w.resetsAt === null || w.reachedAt !== null) continue;
+        const name = w.label.charAt(0).toLowerCase() + w.label.slice(1);
+        const resets = `resets ${new Date(w.resetsAt).toLocaleString(undefined, { weekday: w.label.startsWith('5-hour') ? undefined : 'short', hour: 'numeric', minute: '2-digit' })}`;
+        const windowKey = `${w.label}:${limitWindowKey(w.resetsAt)}`;
+        if (w.percent >= 90) out.push({ key: `${windowKey}:90`, message: `Your Claude ${name} is ${w.percent}% used: almost at the limit. It ${resets}.` });
+        else if (w.percent >= 75) out.push({ key: `${windowKey}:75`, message: `Your Claude ${name} is ${w.percent}% used. It ${resets}.` });
+        if (w.runsOutAt !== null && w.runsOutAt - now <= 30 * 60_000 && w.runsOutAt > now) {
+            const at = new Date(w.runsOutAt).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
+            out.push({ key: `${windowKey}:runout`, message: `At your current pace, your Claude ${name} runs out at about ${at}, before it ${resets}.` });
+        }
+    }
+    return out;
+}
+
+// The status bar warning for the conversation whose cache expires next, within CACHE_WARN_MS. Null when none does.
+export function cacheWarning(caches: CacheState[], now: number): { text: string; tooltip: string } | null {
+    const soon = caches
+        .filter((c) => c.expiresAt > now && c.expiresAt - now <= CACHE_WARN_MS)
+        .sort((a, b) => a.expiresAt - b.expiresAt)[0];
+    if (!soon) return null;
+    const left = Math.max(1, Math.round((soon.expiresAt - now) / 60_000));
+    return {
+        text: `$(history) Cache ${left}m`,
+        tooltip:
+            `"${soon.title}" (${soon.project}): its cache expires at about ${new Date(soon.expiresAt).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })}.\n` +
+            `A message after that writes its whole context again, about ${Math.round(soon.context / 1000)}K tokens. Click to open Headroom.`,
+    };
+}
