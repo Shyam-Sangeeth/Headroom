@@ -670,9 +670,35 @@ select.period {
 /* ---- Section headings: the title, and on the right when its figures last changed ---- */
 .section-head {
     display: flex;
+    flex-wrap: wrap;
     justify-content: space-between;
     align-items: baseline;
-    gap: 8px;
+    gap: 0 8px;
+}
+
+/* In a narrow sidebar, "Updated at …" and its countdown move under the title together, still on the right. */
+.section-head .updated {
+    margin-left: auto;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+}
+
+/* The countdown to the next background update: a small pill, "↻ 4:08". Even-width digits keep it from jiggling. */
+.next-update {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    padding: 0 6px;
+    border: 1px solid var(--vscode-panel-border, rgba(128, 128, 128, 0.35));
+    border-radius: 9px;
+    line-height: 16px;
+    font-variant-numeric: tabular-nums;
+}
+
+.next-icon {
+    font-size: 12px;
+    opacity: 0.8;
 }
 
 .section-head .updated {

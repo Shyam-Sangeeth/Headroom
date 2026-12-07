@@ -78,3 +78,46 @@ export const SIGN_IN_RECHECK_MS = 5 * 60_000;
 export function signInRecheck(report: UsageReport | null, configChangedAt: number): boolean {
     return !!report?.signInWarning && configChangedAt > report.at + 1000;
 }
+
+// /usage's tips and sign-in warning come only from the background runs, so one runs when the last report is this old.
+export const REPORT_MAX_AGE_MS = 60 * 60_000;
+// How old the plan-limit figures may get when Claude Code hasn't replied since they were saved.
+export const IDLE_MAX_AGE_MS = 30 * 60_000;
+
+// What the background /usage run's schedule depends on. Times in ms.
+export interface UsageRunInput {
+    intervalMs: number;         // headroom.refreshUsageMinutes (the caller handles 0, off)
+    fetchedAt: number | null;   // when Claude Code saved the figures
+    lastReplyAt: number;        // the latest Claude Code reply on this PC
+    reportAt: number | null;    // when the last background run saved its report
+    recheck: boolean;           // signInRecheck: the sign-in warning may be gone
+    apiBilling: boolean;        // no plan-limit figures to keep fresh
+}
+
+// When a run is due: for the figures (null with API billing), and for the report (tips and the sign-in warning). 0
+// means now. The figures are due after the set minutes when Claude Code has replied since they were saved, else
+// after IDLE_MAX_AGE_MS: with no use since, only claude.ai or another device can change them.
+export function usageRunDue(i: UsageRunInput): { figuresAt: number | null; reportAt: number } {
+    const maxAge = i.fetchedAt !== null && i.lastReplyAt <= i.fetchedAt ? Math.max(i.intervalMs, IDLE_MAX_AGE_MS) : i.intervalMs;
+    return {
+        figuresAt: i.apiBilling ? null : i.fetchedAt === null ? 0 : i.fetchedAt + maxAge,
+        reportAt: i.reportAt === null || i.recheck ? 0 : i.reportAt + REPORT_MAX_AGE_MS,
+    };
+}
+
+// The gap the lock keeps between runs: the set minutes for the figures; for the report alone, SIGN_IN_RECHECK_MS
+// while a sign-in warning may be gone, else an hour (a failing run then can't start Claude Code every few minutes).
+export function usageRunGap(i: UsageRunInput, figuresDue: boolean): number {
+    return figuresDue ? i.intervalMs : i.recheck ? SIGN_IN_RECHECK_MS : REPORT_MAX_AGE_MS;
+}
+
+// When the next runs will start, for the countdowns beside "Updated at": the due time, held back by the lock when a
+// run (in any window) started less than its gap ago. The figures' run also brings a new report. The background check
+// runs once a minute, so a run starts up to a minute after these times.
+export function nextUsageRuns(i: UsageRunInput, lockAt: number | null): { figures: number | null; report: number } {
+    const due = usageRunDue(i);
+    const held = (at: number, gap: number) => (lockAt === null ? at : Math.max(at, lockAt + gap));
+    const figures = due.figuresAt === null ? null : held(due.figuresAt, usageRunGap(i, true));
+    const report = held(due.reportAt, usageRunGap(i, false));
+    return { figures, report: figures === null ? report : Math.min(figures, report) };
+}

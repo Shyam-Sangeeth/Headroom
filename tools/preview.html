@@ -21,6 +21,8 @@
 </head>
 <body class="vscode-dark">
 <script>
+  // ?width=220: a narrower sidebar than the screenshots' 316 px, to check how the view wraps.
+  if (new URLSearchParams(location.search).get('width')) document.body.style.width = `${Number(new URLSearchParams(location.search).get('width'))}px`;
   // ?theme=light: VS Code's Light Modern colours instead.
   if (new URLSearchParams(location.search).get('theme') === 'light') {
     document.body.className = 'vscode-light';
@@ -152,6 +154,8 @@
     // ?billing=api: an Anthropic Console account, charged per token.
     billing: new URLSearchParams(location.search).get('billing') === 'api' ? 'api' : 'plan',
     billingSetting: 'auto',
+    // The next background /usage runs: the figures in 4 minutes, the tips' report with them.
+    refresh: { running: false, lastRunAt: now - min, error: null, next: { figures: now + 4 * min + 10000, report: now + 4 * min + 10000 } },
     settings: { autoContinue: true, settingsPath: '', hook: { installed: true, logExists: true }, remindAtReset: true, refreshUsageMinutes: 5, limitAlerts: true, planPrice: 0, reminderDelaySeconds: 120, continueMessage: 'Continue' },
     paused: [
       lim({ id: 'a', sessionId: 'a', title: 'Add dark mode to the settings window', project: 'WeatherApp', hitAt: now - 2 * hr, resetsAt: now + 1 * hr + 23 * min + 41000, limitLabel: '5-hour limit', outcome: 'waiting', continuedAt: null }),

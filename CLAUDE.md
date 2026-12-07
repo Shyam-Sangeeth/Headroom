@@ -140,6 +140,10 @@ Facts it relies on, checked on 2026-12-07 against Claude Code 2.1.337:
   a sign-in warning, when `~/.claude.json` changed since it (`signInRecheck`; at most every 5 minutes): on 2026-12-08
   the banner stayed after `/login` because the last report was from before it. Signing in again does clear the
   warning (checked that night: `/usage` printed none).
+  The schedule is one function, `usageRunDue` (with `usageRunGap` and `nextUsageRuns`) in `usageReport.ts`:
+  `UsageRefresher.maybeRun` decides from it, and `nextRuns` gives the panel the times for the "↻ 4:08" timer beside
+  "Updated at" on Plan limits, Usage credits and Tips (since 2026-12-08). Change the schedule there, never in one place
+  alone, or the timer and the real runs drift apart.
 - **A limit is reached before the figures say so.** The cached percentage can lag a limit stop by minutes
   (on 2026-12-07 the bars still showed the old figure after a stop). So `activeStops` in `usageMath.ts` takes the
   latest `five_hour` and `seven_day*` stop whose reset is ahead and whose session hasn't gone on, and `windowView`

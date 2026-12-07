@@ -202,6 +202,12 @@ Each section's heading shows when its figures last changed, for example "Updated
 Usage credits that is when Claude Code last checked your usage with Anthropic. For the token sections and the Limits
 tab it is your latest Claude Code reply on this PC.
 
+Plan limits, Usage credits and the Tips tab also show a small timer beside it, for example **↻ 4:08**: the time until
+Headroom's next background `/usage` run updates them (see **Refresh usage figures** in Settings). It reads
+**↻ soon** once the run is due, since the check runs once a minute, and **↻ updating…** while the run is going. Claude
+Code also updates the figures itself while it's running, so they can change before the timer runs out. The token
+sections have no timer: they update within a second of each reply.
+
 The limit percentages are the ones `/usage` shows. Claude Code saves them in `~/.claude.json`
 (`cachedUsageUtilization`) each time it checks your usage, about every half hour while it runs. The dashboard reads
 that file, so the figures are as fresh as Claude Code's last check, and the tab shows when that was. After a limit

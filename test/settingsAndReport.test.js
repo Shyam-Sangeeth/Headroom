@@ -9,7 +9,7 @@ const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'headroom-test-'));
 process.env.CLAUDE_CONFIG_DIR = dir;
 const settings = require('../out/claudeSettings');
 const { readUsage, readAccount } = require('../out/claudeUsage');
-const { parseUsageReport, signInRecheck } = require('../out/usageReport');
+const { parseUsageReport, signInRecheck, usageRunDue, nextUsageRuns, REPORT_MAX_AGE_MS, IDLE_MAX_AGE_MS, SIGN_IN_RECHECK_MS } = require('../out/usageReport');
 const FILE = path.join(dir, 'settings.json');
 
 test.after(() => fs.rmSync(dir, { recursive: true, force: true }));
@@ -140,4 +140,23 @@ test('a sign-in warning is checked again once ~/.claude.json has changed since t
     assert.equal(signInRecheck(warned, 900_000), false, 'nothing changed since');
     assert.equal(signInRecheck({ ...warned, signInWarning: null }, 2_000_000), false, 'no warning, no hurry');
     assert.equal(signInRecheck(null, 2_000_000), false);
+});
+
+test("the background /usage run's schedule, which the countdowns show", () => {
+    const MIN = 60_000;
+    const base = { intervalMs: 5 * MIN, fetchedAt: 1_000_000_000, lastReplyAt: 0, reportAt: 1_000_000_000, recheck: false, apiBilling: false };
+    // No reply since the figures were saved: they're due after 30 minutes; after a reply, after the set 5.
+    assert.equal(usageRunDue(base).figuresAt, base.fetchedAt + IDLE_MAX_AGE_MS);
+    assert.equal(usageRunDue({ ...base, lastReplyAt: base.fetchedAt + MIN }).figuresAt, base.fetchedAt + 5 * MIN);
+    assert.equal(usageRunDue({ ...base, fetchedAt: null }).figuresAt, 0, 'no figures yet: due now');
+    assert.equal(usageRunDue(base).reportAt, base.reportAt + REPORT_MAX_AGE_MS);
+    assert.equal(usageRunDue({ ...base, recheck: true }).reportAt, 0, 'a sign-in warning to check: due now');
+    assert.equal(usageRunDue({ ...base, apiBilling: true }).figuresAt, null);
+
+    // The next runs: the figures' run brings a new report too, and the lock holds a run back after another.
+    assert.deepEqual(nextUsageRuns(base, null), { figures: base.fetchedAt + IDLE_MAX_AGE_MS, report: base.fetchedAt + IDLE_MAX_AGE_MS });
+    const justRan = base.fetchedAt + 29 * MIN;
+    assert.equal(nextUsageRuns(base, justRan).figures, justRan + 5 * MIN, 'a run a minute ago holds the next back 5 minutes');
+    assert.deepEqual(nextUsageRuns({ ...base, apiBilling: true }, null), { figures: null, report: base.reportAt + REPORT_MAX_AGE_MS });
+    assert.equal(nextUsageRuns({ ...base, apiBilling: true, recheck: true }, justRan).report, justRan + SIGN_IN_RECHECK_MS);
 });

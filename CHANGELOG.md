@@ -23,6 +23,8 @@
   the cost section **Cost** (about what Anthropic bills), shows each big request's cost, and runs /usage only hourly
   for the tips. Team and Enterprise are named. A new **Billing** setting overrides the detection.
 - **Check again** in the sign-in banner checks at once whether the warning is gone.
+- **Next-update timer:** Plan limits, Usage credits and the Tips tab show a timer beside "Updated at" (**↻ 4:08**)
+  counting down to the next background `/usage` run.
 - **New icon:** a usage line rising toward a limit line, with room left under it, in place of the stopwatch.
 
 ### Changed

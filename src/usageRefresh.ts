@@ -3,13 +3,8 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import * as vscode from 'vscode';
-import { parseUsageReport, readUsageReport, signInRecheck, SIGN_IN_RECHECK_MS, writeUsageReport } from './usageReport';
+import { nextUsageRuns, parseUsageReport, readUsageReport, signInRecheck, UsageRunInput, usageRunDue, usageRunGap, writeUsageReport } from './usageReport';
 import { configChangedAt } from './claudeUsage';
-
-// /usage's tips and sign-in warning come only from these runs, so it also runs when its last report is this old.
-const REPORT_MAX_AGE_MS = 60 * 60_000;
-// How old the figures may get when Claude Code hasn't replied since they were saved.
-const IDLE_MINUTES = 30;
 
 // Keeps the plan-limit figures fresh. Claude Code saves them in ~/.claude.json only when it checks your usage, and
 // that can be long ago when you haven't used it for a while. When they're older than the set number of minutes, this
@@ -72,25 +67,45 @@ export class UsageRefresher {
         }
     }
 
-    // Runs /usage when the figures saved at `fetchedAt` are too old. Called every minute. They're too old after the
-    // set minutes (5) when Claude Code has replied since they were saved (`lastReplyAt`), so they lag your use by at
-    // most that. With no use since, they can only change through claude.ai or another device, so then every
-    // IDLE_MINUTES (30) is enough, and spares Anthropic needless requests.
+    // Runs /usage when it's due (usageRunDue in usageReport.ts, which the countdowns beside "Updated at" use too).
+    // Called every minute.
     maybeRun(fetchedAt: number | null, lastReplyAt: number): void {
-        const minutes = this.minutes();
-        if (minutes === 0 || this.running) return;
-        const interval = minutes * 60_000;
-        const report = readUsageReport(this.storageDir);
-        const maxAge = fetchedAt !== null && lastReplyAt <= fetchedAt ? Math.max(interval, IDLE_MINUTES * 60_000) : interval;
-        const figuresFresh = this.apiBilling() || (fetchedAt !== null && Date.now() - fetchedAt < maxAge);
-        const reportFresh = report !== null && Date.now() - report.at < REPORT_MAX_AGE_MS;
-        // A sign-in warning is checked again soon after ~/.claude.json changes, so the banner goes once you sign in.
-        const recheck = signInRecheck(report, configChangedAt());
-        if (figuresFresh && reportFresh && !recheck) return;
-        // For the tips alone, at most once an hour: with API billing /usage may have no tips to give, and a failing
-        // run would otherwise start Claude Code again every few minutes.
-        if (!this.claim(!figuresFresh ? interval : recheck ? SIGN_IN_RECHECK_MS : REPORT_MAX_AGE_MS)) return;
+        const input = this.input(fetchedAt, lastReplyAt);
+        if (!input || this.running) return;
+        const due = usageRunDue(input);
+        const now = Date.now();
+        const figuresDue = due.figuresAt !== null && now >= due.figuresAt;
+        if (!figuresDue && now < due.reportAt) return;
+        if (!this.claim(usageRunGap(input, figuresDue))) return;
         this.run();
+    }
+
+    // When the next runs start, for the countdowns: null when the refresh is off.
+    nextRuns(fetchedAt: number | null, lastReplyAt: number): { figures: number | null; report: number } | null {
+        const input = this.input(fetchedAt, lastReplyAt);
+        if (!input) return null;
+        let lockAt: number | null = null;
+        try {
+            lockAt = fs.statSync(this.lockFile).mtimeMs;
+        } catch {
+            // No run yet.
+        }
+        return nextUsageRuns(input, lockAt);
+    }
+
+    private input(fetchedAt: number | null, lastReplyAt: number): UsageRunInput | null {
+        const minutes = this.minutes();
+        if (minutes === 0) return null;
+        const report = readUsageReport(this.storageDir);
+        return {
+            intervalMs: minutes * 60_000,
+            fetchedAt,
+            lastReplyAt,
+            reportAt: report?.at ?? null,
+            // A sign-in warning is checked again soon after ~/.claude.json changes, so the banner goes once you sign in.
+            recheck: signInRecheck(report, configChangedAt()),
+            apiBilling: this.apiBilling(),
+        };
     }
 
     // For a new limit stop: runs at once, but not more than once a minute across all windows.

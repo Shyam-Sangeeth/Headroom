@@ -129,6 +129,10 @@ function tick() {
         const left = Math.ceil((Number(el.getAttribute('data-next')) - now) / 1000);
         el.textContent = left > 0 ? `in ${left}s` : 'now';
     });
+    // The countdowns beside "Updated at" to the next background /usage run.
+    document.querySelectorAll('[data-due]').forEach((el) => {
+        el.textContent = nextIn(Number(el.getAttribute('data-due')) - now);
+    });
     if (crossed) redraw();
 }
 
@@ -384,14 +388,48 @@ function historySection() {
     );
 }
 
-// A section heading with, on the right, when its figures last changed.
+// A section heading with, on the right, when its figures last changed, and for figures the background /usage run
+// updates, a countdown to its next run ("next in 4m 10s"; tick() keeps it current).
 /**
  * @param {string} title
  * @param {number | null | undefined} t
  * @param {string} tip
+ * @param {number | null} [next] when the next background run starts (ms)
  */
-function sectionHead(title, t, tip) {
-    return h('h2', { class: 'section-head' }, h('span', {}, title), t ? h('span', { class: 'updated', title: tip }, `Updated ${at(t)}`) : null);
+function sectionHead(title, t, tip, next = null) {
+    const running = state.refresh && state.refresh.running;
+    // A small pill beside the time: "↻ 4:08" counting down, "↻ updating…" while the run is going.
+    const countdown =
+        next === null
+            ? null
+            : h(
+                  'span',
+                  { class: 'next-update', title: running ? 'Headroom is running /usage now to update these.' : NEXT_TIP, 'aria-label': running ? 'Updating now' : `Next update ${nextIn(next - Date.now())}` },
+                  h('span', { class: 'next-icon', 'aria-hidden': 'true' }, '↻'),
+                  running ? h('span', {}, 'updating…') : h('span', { class: 'next-time', 'data-due': next }, nextIn(next - Date.now())),
+              );
+    return h('h2', { class: 'section-head' }, h('span', {}, title), t ? h('span', { class: 'updated' }, h('span', { title: tip }, `Updated ${at(t)}`), countdown) : null);
+}
+
+// When the next background run for the figures or the report (tips) starts: null when the refresh is off.
+/** @param {'figures' | 'report'} which @returns {number | null} */
+function nextRun(which) {
+    const next = state.refresh && state.refresh.next;
+    return next && typeof next[which] === 'number' ? next[which] : null;
+}
+
+const NEXT_TIP =
+    "When Headroom next runs Claude Code's /usage in the background to update these (see Settings). It checks once a minute, so it can start up to a minute later. Claude Code also updates the figures itself while it's running, so they can change sooner.";
+
+// The countdown in the pill beside "Updated at", like a timer: "4:08", "1:05:10", or "soon" once it's due.
+/** @param {number} ms */
+function nextIn(ms) {
+    if (ms <= 0) return 'soon';
+    const s = Math.ceil(ms / 1000);
+    const two = (/** @type {number} */ n) => String(n).padStart(2, '0');
+    const hh = Math.floor(s / 3600);
+    const mm = Math.floor((s % 3600) / 60);
+    return hh > 0 ? `${hh}:${two(mm)}:${two(s % 60)}` : `${mm}:${two(s % 60)}`;
 }
 
 /** @returns {number | null} */
@@ -753,7 +791,7 @@ function limitsSection(snap) {
     return h(
         'section',
         {},
-        sectionHead('Plan limits', snap.fetchedAt, FETCH_TIP),
+        sectionHead('Plan limits', snap.fetchedAt, FETCH_TIP, nextRun('figures')),
         h(
             'p',
             { class: 'desc as-of', title: 'Claude Code saves these figures each time it checks your usage, roughly every half hour while it\'s running.' },
@@ -806,7 +844,7 @@ function creditsSection(c) {
     return h(
         'section',
         {},
-        sectionHead('Usage credits', state.usage.snapshot && state.usage.snapshot.fetchedAt, FETCH_TIP),
+        sectionHead('Usage credits', state.usage.snapshot && state.usage.snapshot.fetchedAt, FETCH_TIP, nextRun('figures')),
         h(
             'div',
             { class: 'meter-row group' },
@@ -1488,7 +1526,7 @@ function tipsSection(report) {
     return h(
         'section',
         {},
-        sectionHead('Claude Code' + "'" + 's tips', report.at, 'From Claude Code' + "'" + 's /usage, which the dashboard runs in the background.'),
+        sectionHead('Claude Code' + "'" + 's tips', report.at, 'From Claude Code' + "'" + 's /usage, which the dashboard runs in the background.', nextRun('report')),
         h(
             'div',
             { class: 'group' },

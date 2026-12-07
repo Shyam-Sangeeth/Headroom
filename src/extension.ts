@@ -102,16 +102,23 @@ class Dashboard {
     state() {
         const c = config();
         const files = this.scanner.all();
+        const snap = readUsage();
         return {
             billing: billing(),
             billingSetting: c.get<string>('billing', 'auto'),
-            usage: usageView(files, readUsage(), readUsageReport(this.ctx.globalStorageUri.fsPath), os.homedir(), Date.now(), planPrice()),
+            usage: usageView(files, snap, readUsageReport(this.ctx.globalStorageUri.fsPath), os.homedir(), Date.now(), planPrice()),
             paused: this.paused(),
             history: limitHistory(files, Date.now() - historyDays() * DAY, inThisWindow),
             historyDays: historyDays(),
             scanning: { ...this.scanner.progress, nextSweepAt: this.scanner.nextSweepAt },
             refresh: this.refresher
-                ? { running: this.refresher.running, lastRunAt: this.refresher.lastRunAt, error: this.refresher.lastError }
+                ? {
+                      running: this.refresher.running,
+                      lastRunAt: this.refresher.lastRunAt,
+                      error: this.refresher.lastError,
+                      // When the next background /usage runs start, for the countdowns beside "Updated at".
+                      next: this.refresher.nextRuns(snap?.fetchedAt ?? null, lastReplyAt(files)),
+                  }
                 : null,
             settings: {
                 autoContinue: readAutoContinue(),
