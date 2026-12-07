@@ -99,10 +99,13 @@ export class UsageRefresher {
         if (this.claim(60_000)) this.run();
     }
 
-    // The banner's "Check again": runs at once, but not more than once a minute across all windows.
-    checkNow(): void {
-        if (this.running) return;
-        if (this.claim(60_000)) this.run();
+    // The banner's "Check again": runs at once, but not more than once a minute across all windows. False when a check
+    // ran (or is running) in the last minute, so its result is already the latest.
+    checkNow(): boolean {
+        if (this.running) return true;
+        if (!this.claim(60_000)) return false;
+        this.run();
+        return true;
     }
 
     // VS Code is closing the window: stop a run still going.

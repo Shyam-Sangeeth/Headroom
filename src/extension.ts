@@ -211,7 +211,9 @@ class Dashboard {
                 break;
             case 'checkUsage':
                 // The sign-in banner's "Check again".
-                this.refresher?.checkNow();
+                if (this.refresher && !this.refresher.checkNow()) {
+                    vscode.window.setStatusBarMessage('Headroom checked /usage less than a minute ago: the banner shows that check.', 5000);
+                }
                 break;
             case 'openSettingsFile':
                 await vscode.window.showTextDocument(vscode.Uri.file(settingsPath()));
