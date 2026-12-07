@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **Models and API cost:** a new Usage section with which models did the work today, in the last 7 days or in the
+  last 30, and what the same requests would cost at Claude API list prices, split by kind of token. A line compares
+  it with your plan's price (the new **Plan price per month** setting, or the plan's US price).
+- **Estimates use each model's real prices:** each reply is weighted by its own model's API price, so cache reads on
+  Opus 5.5 count at 0.05× an input token, not 0.1×. Headroom reads every session file again once after the update.
 - **Weekly forecast:** with 2 weeks or more of session files, the weekly limit's estimate uses your usual week (the
   same days and hours of your last 2 to 4 weeks) instead of the last day's pace. The chart shows a band from your
   quietest past week to your busiest, and bars show your usual day. The weekly run-out alert uses it too.

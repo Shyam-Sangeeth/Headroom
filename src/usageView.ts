@@ -3,7 +3,8 @@
 import { SessionFile, Tokens, tokensOf, topOf } from './scanner';
 import { UsageSnapshot } from './claudeUsage';
 import { UsageReport } from './usageReport';
-import { activeStops, cacheStates, CacheState, DAY, HOUR, limitWindowKey, projectOf, spendByKind, spendBySession, sumTokens, used, windowView, WindowView } from './usageMath';
+import { activeStops, cacheStates, CacheState, DAY, HOUR, limitWindowKey, ModelSpend, projectOf, spendByKind, spendByModel, spendBySession, sumTokens, used, windowView, WindowView } from './usageMath';
+import { PLAN_PRICES, PRICES_AS_OF } from './prices';
 
 // A cache expiring this soon shows in the status bar.
 export const CACHE_WARN_MS = 10 * 60_000;
@@ -120,8 +121,58 @@ export function biggestRequests(files: SessionFile[], buckets: Map<number, Token
     return out.sort((a, b) => b.used - a.used).slice(0, n);
 }
 
-// Everything the Usage tab shows.
-export function usageView(files: SessionFile[], snap: UsageSnapshot | null, report: UsageReport | null, home: string, now = Date.now()) {
+export interface ModelPeriod {
+    key: 'today' | 'week' | 'month';
+    from: number;
+    coveredMs: number;          // how much of the period the session files cover, to scale it to a month
+    rows: ModelSpend[];
+    cost: number;               // the priced models' total, in dollars
+    requests: number;
+    parts: { input: number; output: number; writes: number; reads: number };
+}
+
+// "Models and API cost": which models did the work today, in the last 7 days and in the last 30, and what it would
+// cost on the Claude API; and what the plan costs, to compare.
+export function modelsView(files: SessionFile[], buckets: Map<number, Tokens>, snap: UsageSnapshot | null, planPriceSetting: number, now: number) {
+    let dataFrom = now;
+    for (const b of buckets.keys()) if (b < dataFrom) dataFrom = b;
+    const midnight = (daysBack: number) => {
+        const d = new Date(now);
+        d.setHours(0, 0, 0, 0);
+        d.setDate(d.getDate() - daysBack);
+        return d.getTime();
+    };
+    const periods: ModelPeriod[] = (
+        [
+            ['today', midnight(0)],
+            ['week', midnight(6)],
+            ['month', midnight(29)],
+        ] as const
+    ).map(([key, from]) => {
+        const rows = spendByModel(files, from, now + 1);
+        const parts = { input: 0, output: 0, writes: 0, reads: 0 };
+        for (const r of rows) if (r.parts) for (const k of Object.keys(parts) as (keyof typeof parts)[]) parts[k] += r.parts[k];
+        return {
+            key,
+            from,
+            coveredMs: Math.max(0, now - Math.max(from, dataFrom)),
+            rows,
+            cost: rows.reduce((a, r) => a + (r.cost ?? 0), 0),
+            requests: rows.reduce((a, r) => a + r.requests, 0),
+            parts,
+        };
+    });
+    const planName = snap?.plan ?? null;
+    const price = planPriceSetting > 0 ? planPriceSetting : planName ? PLAN_PRICES[planName] ?? null : null;
+    return {
+        periods,
+        plan: price ? { name: planName, price, fromSetting: planPriceSetting > 0 } : null,
+        pricesAsOf: PRICES_AS_OF,
+    };
+}
+
+// Everything the Usage tab shows. `planPrice` is the headroom.planPrice setting: 0 for the plan's own price.
+export function usageView(files: SessionFile[], snap: UsageSnapshot | null, report: UsageReport | null, home: string, now = Date.now(), planPrice = 0) {
     const buckets = tokenBuckets(files);
     const starts = lastSevenDays(now);
     const days = starts.map((start) => {
@@ -144,6 +195,7 @@ export function usageView(files: SessionFile[], snap: UsageSnapshot | null, repo
             // The sessions used in these 7 days, each with its own breakdown.
             sessions: spendBySession(files, starts[0], now, starts, DAY, home),
         },
+        models: modelsView(files, buckets, snap, planPrice, now),
         // The largest single requests of the 7 days.
         biggest: biggestRequests(files, buckets, starts[0], now + 1, home),
     };

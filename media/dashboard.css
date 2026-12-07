@@ -586,6 +586,35 @@ table.data td:first-child {
     margin-bottom: 0;
 }
 
+/* ---- Models and API cost ---- */
+.compare {
+    margin: 4px 0 2px;
+}
+
+.cost-stack {
+    display: flex;
+    height: 8px;
+    border-radius: 3px;
+    overflow: hidden;
+    margin: 8px 0 4px;
+}
+
+.part-reads { background: var(--kind-read); }
+.part-writes { background: var(--kind-edit); }
+.part-output { background: var(--kind-reply); }
+.part-input { background: var(--kind-prompt); }
+
+.key-part {
+    width: 9px;
+    height: 9px;
+    border: none;
+    border-radius: 2px;
+}
+
+.quiet {
+    color: var(--vscode-descriptionForeground);
+}
+
 /* ---- Biggest requests ---- */
 .finding {
     margin: 0 0 10px;

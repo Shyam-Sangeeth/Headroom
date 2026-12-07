@@ -51,6 +51,21 @@
     historyDays: 7,
     usage: {
       lastReplyAt: now - 3 * min,
+      models: (() => {
+        const row = (model, name, requests, sub, cost, parts) => ({ model, name, requests, subagentRequests: sub, tokens: [9000, Math.round(cost * 9000), 0, Math.round(cost * 60000), Math.round(cost * 900000), requests, cost], used: 0, cost, parts });
+        const split = (c) => ({ input: c * 0.002, output: c * 0.17, writes: c * 0.33, reads: c * 0.498 });
+        const period = (key, days, rows) => ({ key, from: now - days * 24 * hr, coveredMs: days * 24 * hr, rows, cost: rows.reduce((a, r) => a + (r.cost ?? 0), 0), requests: rows.reduce((a, r) => a + r.requests, 0),
+          parts: rows.reduce((a, r) => (r.parts ? { input: a.input + r.parts.input, output: a.output + r.parts.output, writes: a.writes + r.parts.writes, reads: a.reads + r.parts.reads } : a), { input: 0, output: 0, writes: 0, reads: 0 }) });
+        return {
+          periods: [
+            period('today', 0.6, [row('claude-opus-5-5', 'Opus 5.5', 212, 0, 18.4, split(18.4))]),
+            period('week', 7, [row('claude-opus-5-5', 'Opus 5.5', 1406, 31, 118.9, split(118.9)), row('claude-fable-5-2', 'Fable 5.2', 94, 0, 21.3, split(21.3)), row('claude-haiku-5-5', 'Haiku 5.5', 41, 41, 0.08, split(0.08))]),
+            period('month', 30, [row('claude-opus-5-5', 'Opus 5.5', 5202, 208, 525.4, split(525.4)), row('claude-fable-5-2', 'Fable 5.2', 714, 0, 122.4, split(122.4)), row('claude-haiku-5-5', 'Haiku 5.5', 57, 57, 0.2, split(0.2))]),
+          ],
+          plan: { name: 'Pro', price: 20, fromSetting: false },
+          pricesAsOf: '3 Nov 2026',
+        };
+      })(),
       biggest: [
         { sessionId: 'a', title: 'Add dark mode to the settings window', project: 'WeatherApp', subagent: false, at: now - 9 * hr, feed: 'reload', gapMs: 6 * hr + 10 * min, tokens: [12, 700, 652000, 23000, 1], used: 652712, share: 0.065 },
         { sessionId: 'b', title: 'Fix the installer upgrade path', project: 'PhotoSorter', subagent: false, at: now - 2 * 24 * hr - 3 * hr, feed: 'reload', gapMs: hr + 40 * min, tokens: [8, 400, 186000, 23000, 1], used: 186408, share: 0.019 },
@@ -128,7 +143,7 @@
       })(),
       days: [1.2e6, 0.4e6, 2.1e6, 1.6e6, 0.9e6, 2.6e6, 1.9e6].map((v, i) => ({ start: now - (6 - i) * 24 * hr, tokens: [200, v * 0.2, v * 0.8, v * 25] })),
     },
-    settings: { autoContinue: true, settingsPath: '', hook: { installed: true, logExists: true }, remindAtReset: true, refreshUsageMinutes: 5, limitAlerts: true, reminderDelaySeconds: 120, continueMessage: 'Continue' },
+    settings: { autoContinue: true, settingsPath: '', hook: { installed: true, logExists: true }, remindAtReset: true, refreshUsageMinutes: 5, limitAlerts: true, planPrice: 0, reminderDelaySeconds: 120, continueMessage: 'Continue' },
     paused: [
       lim({ id: 'a', sessionId: 'a', title: 'Add dark mode to the settings window', project: 'WeatherApp', hitAt: now - 2 * hr, resetsAt: now + 1 * hr + 23 * min + 41000, limitLabel: '5-hour limit', outcome: 'waiting', continuedAt: null }),
     ],

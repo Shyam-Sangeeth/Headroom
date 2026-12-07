@@ -2,6 +2,7 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { EventEmitter } from 'events';
+import { dollars, FALLBACK_PRICE, priceOf } from './prices';
 
 // One usage limit that stopped a session: the record Claude Code writes when a request is refused with a
 // rate_limit error (a synthetic assistant message with quotaLimits.resetsAt in Unix seconds).
@@ -19,17 +20,21 @@ export interface LimitEvent {
     continuedVia: string | null; // the next prompt's origin kind, when it wasn't typed by the user
 }
 
-// Token counts: input, output, cache writes, cache reads, and the number of replies they came from.
-export type Tokens = [number, number, number, number, number];
+// Token counts: input, output, cache writes, cache reads, the number of replies they came from, and what they would
+// cost on the Claude API in dollars (each reply at its own model's list price; see prices.ts).
+export type Tokens = [number, number, number, number, number, number];
 
-export const NO_TOKENS = (): Tokens => [0, 0, 0, 0, 0];
+export const NO_TOKENS = (): Tokens => [0, 0, 0, 0, 0, 0];
 
-// What a reply costs relative to its input tokens, at Anthropic's prices: output 5x, cache writes 2x (Claude Code
-// caches for an hour), cache reads 0.1x. Cache reads grow with the conversation, since every reply re-reads the whole
-// context, so this is what makes a long conversation cost more per reply.
-export function costOf(t: Tokens): number {
-    return t[0] + 5 * t[1] + 2 * t[2] + 0.1 * t[3];
+// What tokens cost: their API price, which the estimates use to weigh replies against each other. Cache reads grow
+// with the conversation, since every reply re-reads the whole context, so they make a long conversation cost more per
+// reply. Counts without a price (made by hand, in tests) are priced as Opus 5.5 with the 1-hour cache.
+export function costOf(t: Tokens | number[]): number {
+    return t.length > 5 ? t[5] : dollars(FALLBACK_PRICE, t[0], t[1], 0, t[2], t[3]);
 }
+
+// A model's use: input, output, 5-minute cache writes, 1-hour cache writes, cache reads, replies, and dollars.
+export type ModelTokens = [number, number, number, number, number, number, number];
 
 export const BUCKET_MS = 10 * 60_000;
 
@@ -69,7 +74,19 @@ export interface SessionFile {
     // Tokens per 10-minute bucket (key: the bucket's start in ms). A streamed reply is written as several records
     // carrying the same message id and usage, so a reply is held in `pending` until the next one starts.
     tokens: Record<string, Tokens>;
-    pending: { id: string; bucket: number; t: Tokens; at: number; feed: string; actions: string[]; prevAt: number } | null;
+    pending: {
+        id: string;
+        bucket: number;
+        t: Tokens;
+        at: number;
+        feed: string;
+        actions: string[];
+        prevAt: number;
+        model: string;
+        write5m: number;        // the cache writes split by cache lifetime, for the price
+        write1h: number;
+        outCost: number;        // the output's share of t[5], which goes to what the reply did
+    } | null;
     // The file's largest requests by tokens used (input, output and cache writes), per local day (key: its midnight in
     // ms), largest first.
     top: Record<string, BigRequest[]>;
@@ -77,6 +94,8 @@ export interface SessionFile {
     // and cache writes carried (`feed`: the user's message, or the result of the tool called before), and what its
     // output was (a reply, or the tool it called).
     kinds: Record<string, Record<string, Tokens>>;
+    // Per 15-minute block and model id, for "Models and API cost".
+    models: Record<string, Record<string, ModelTokens>>;
     feed: string;
     lastAt: number;             // the latest reply's time (ms)
     mainAt: number;             // the latest main-conversation request's time (ms)
@@ -91,7 +110,7 @@ export interface SessionFile {
     cwds: Record<string, [number, string]>;
 }
 
-const CACHE_VERSION = 11;
+const CACHE_VERSION = 12;
 
 // How often every session file is checked, in case the file watcher missed a change.
 const SWEEP_MS = 60_000;
@@ -207,8 +226,8 @@ function kindsOfReply(p: NonNullable<SessionFile['pending']>, kindOf: string): [
     const t = p.t;
     const did = p.actions.length ? p.actions : [kindOf];
     const feed = feedOf(p);
-    const out: [string, Tokens][] = [[feed, [t[0], 0, t[2], t[3], 0]]];
-    for (const a of did) out.push([a, [0, t[1] / did.length, 0, 0, 1 / did.length]]);
+    const out: [string, Tokens][] = [[feed, [t[0], 0, t[2], t[3], 0, t[5] - p.outCost]]];
+    for (const a of did) out.push([a, [0, t[1] / did.length, 0, 0, 1 / did.length, p.outCost / did.length]]);
     return out;
 }
 
@@ -219,6 +238,10 @@ function commitPending(s: SessionFile): void {
     const hour = Math.floor(p.at / KIND_BUCKET_MS) * KIND_BUCKET_MS;
     for (const [k, t] of kindsOfReply(p, s.kind === 'subagent' ? 'agent' : 'reply')) addKind(s, hour, k, t);
     s.top = addTop(s.top, bigRequest(s, p));
+    const m = (s.models[hour] ??= {});
+    const cur = (m[p.model] ??= [0, 0, 0, 0, 0, 0, 0]);
+    const add: ModelTokens = [p.t[0], p.t[1], p.write5m, p.write1h, p.t[3], 1, p.t[5]];
+    for (let i = 0; i < cur.length; i++) cur[i] += add[i];
     // A reply that called tools feeds the next request with their results.
     if (p.actions.length) s.feed = p.actions[0];
     s.pending = null;
@@ -232,20 +255,30 @@ function countTokens(s: SessionFile, r: any): void {
     if (!u || typeof m.id !== 'string' || m.model === '<synthetic>') return;
     const at = Date.parse(r.timestamp);
     if (!at) return;
-    const t: Tokens = [u.input_tokens || 0, u.output_tokens || 0, u.cache_creation_input_tokens || 0, u.cache_read_input_tokens || 0, 1];
+    const model = typeof m.model === 'string' ? m.model : 'unknown';
+    const input = u.input_tokens || 0;
+    const output = u.output_tokens || 0;
+    const writes = u.cache_creation_input_tokens || 0;
+    const reads = u.cache_read_input_tokens || 0;
+    // Cache writes by lifetime; a record without the split counts as the 5-minute cache, the API's default.
+    const write1h = Math.min(writes, u.cache_creation?.ephemeral_1h_input_tokens || 0);
+    const write5m = writes - write1h;
+    const price = priceOf(model, input + writes + reads) ?? FALLBACK_PRICE;
+    const t: Tokens = [input, output, writes, reads, 1, dollars(price, input, output, write5m, write1h, reads)];
+    const outCost = dollars(price, 0, output, 0, 0, 0);
     // A streamed reply comes as several records with the same id: one per content block, each with the usage.
     const tools: string[] = (Array.isArray(m.content) ? m.content : [])
         .filter((c: any) => c && c.type === 'tool_use' && typeof c.name === 'string')
         .map((c: any) => (s.kind === 'subagent' ? 'agent' : kindOfTool(c.name, c.input)));
     if (s.pending && s.pending.id === m.id) {
-        s.pending.t = t;
+        Object.assign(s.pending, { t, model, write5m, write1h, outCost });
         s.pending.actions.push(...tools);
     } else {
         commitPending(s);
         // The conversation's previous request, for how long a break came before this one: the main thread's, or in a
         // subagent's file the subagent's own.
         const prevAt = s.kind === 'session' && !r.isSidechain ? s.mainAt : s.lastAt;
-        s.pending = { id: m.id, bucket: Math.floor(at / BUCKET_MS) * BUCKET_MS, t, at, feed: s.kind === 'subagent' ? 'agent' : s.feed, actions: tools, prevAt };
+        s.pending = { id: m.id, bucket: Math.floor(at / BUCKET_MS) * BUCKET_MS, t, at, feed: s.kind === 'subagent' ? 'agent' : s.feed, actions: tools, prevAt, model, write5m, write1h, outCost };
     }
     tokenRecords++;
     if (at > s.lastAt) s.lastAt = at;
@@ -284,6 +317,19 @@ export function kindsOf(s: SessionFile): Record<string, Record<string, Tokens>> 
     for (const [k, t] of kindsOfReply(s.pending, s.kind === 'subagent' ? 'agent' : 'reply')) {
         h[k] = (h[k] ?? NO_TOKENS()).map((v, i) => v + t[i]) as Tokens;
     }
+    return out;
+}
+
+// The file's use per 15-minute block and model, with the reply still being written.
+export function modelsOf(s: SessionFile): Record<string, Record<string, ModelTokens>> {
+    const p = s.pending;
+    if (!p) return s.models;
+    const out: Record<string, Record<string, ModelTokens>> = {};
+    for (const [h, ms] of Object.entries(s.models)) out[h] = { ...ms };
+    const hour = Math.floor(p.at / KIND_BUCKET_MS) * KIND_BUCKET_MS;
+    const m = (out[hour] ??= {});
+    const add: ModelTokens = [p.t[0], p.t[1], p.write5m, p.write1h, p.t[3], 1, p.t[5]];
+    m[p.model] = (m[p.model] ?? [0, 0, 0, 0, 0, 0, 0]).map((v, i) => v + add[i]) as ModelTokens;
     return out;
 }
 
@@ -597,6 +643,7 @@ export class Scanner extends EventEmitter {
                 lastModel: null,
                 recent: [],
                 kinds: {},
+                models: {},
                 feed: 'prompt',
                 lastAt: 0,
                 mainAt: 0,

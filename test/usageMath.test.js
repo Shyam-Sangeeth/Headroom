@@ -2,14 +2,15 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { windowView, activeStops, limitWindowKey, weeklyForecast, HOUR, DAY, WEEK } = require('../out/usageMath');
-const { BUCKET_MS } = require('../out/scanner');
+const { BUCKET_MS, costOf } = require('../out/scanner');
 
 const MIN = 60_000;
 
 // Steady use from `from` to `to` (ms before now), one reply per 10-minute bucket.
 function steadyBuckets(now, from, to) {
     const b = new Map();
-    for (let t = now - from; t < now - to; t += BUCKET_MS) b.set(Math.floor(t / BUCKET_MS) * BUCKET_MS, [1000, 2000, 5000, 100000, 1]);
+    for (let t = now - from; t < now - to; t += BUCKET_MS) // The sixth figure is the API cost; costOf prices a bare count as Opus 5.5.
+        b.set(Math.floor(t / BUCKET_MS) * BUCKET_MS, [1000, 2000, 5000, 100000, 1, costOf([1000, 2000, 5000, 100000, 1])]);
     return b;
 }
 
@@ -111,14 +112,14 @@ test('limitWindowKey gives one key for the jittered reset times /usage returns',
     assert.notEqual(limitWindowKey(1796601000000), limitWindowKey(1796601000000 + 5 * HOUR), 'the next window gets a new key');
 });
 
-// Past weeks with a known cost in the stretch that matches "now to the reset", k weeks earlier. Input tokens cost 1
-// each, so with 1,000 per 1% a cost of 20,000 is 20%.
+// Past weeks with a known cost in the stretch that matches "now to the reset", k weeks earlier. The cost is given
+// directly, so with 1,000 per 1% a cost of 20,000 is 20%.
 function pastWeeks(now, costs) {
     const b = new Map();
     costs.forEach((c, i) => {
         const k = i + 1;
         const key = Math.floor((now - k * WEEK + HOUR) / BUCKET_MS) * BUCKET_MS;
-        b.set(key, [c, 0, 0, 0, 1]);
+        b.set(key, [c, 0, 0, 0, 1, c]);
     });
     return b;
 }

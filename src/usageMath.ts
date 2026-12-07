@@ -1,5 +1,6 @@
 import * as path from 'path';
-import { BUCKET_MS, costOf, KIND_BUCKET_MS, kindsOf, LimitEvent, NO_TOKENS, SessionFile, Tokens } from './scanner';
+import { BUCKET_MS, costOf, KIND_BUCKET_MS, kindsOf, LimitEvent, ModelTokens, modelsOf, NO_TOKENS, SessionFile, Tokens } from './scanner';
+import { dollars, modelKey, modelName, priceOf } from './prices';
 import { LimitWindow } from './claudeUsage';
 
 // The arithmetic behind the Usage tab's estimates, apart from VS Code so tools/usage-test.js can run it.
@@ -17,7 +18,7 @@ export function sumTokens(buckets: Map<number, Tokens>, from: number, to: number
     const out = NO_TOKENS();
     for (const [b, t] of buckets) {
         // A 10-minute bucket counts when it overlaps the range.
-        if (b + BUCKET_MS > from && b < to) for (let i = 0; i < out.length; i++) out[i] += t[i];
+        if (b + BUCKET_MS > from && b < to) for (let i = 0; i < out.length; i++) out[i] += t[i] ?? 0;
     }
     return out;
 }
@@ -300,6 +301,60 @@ export function activeStops(files: SessionFile[], now: number): { fiveHour: Limi
     const inForce = (l: LimitEvent | null): LimitStop | null =>
         l && l.resetsAt !== null && l.resetsAt > now && l.outcome === 'waiting' ? { hitAt: l.hitAt, resetsAt: l.resetsAt } : null;
     return { fiveHour: inForce(fiveHour), weekly: inForce(weekly) };
+}
+
+export interface ModelSpend {
+    model: string;              // the model id, without a date suffix
+    name: string;               // "Opus 5.5"
+    requests: number;
+    subagentRequests: number;   // of those, made by subagents
+    tokens: ModelTokens;        // see ModelTokens
+    used: number;               // input, output and cache writes
+    cost: number | null;        // dollars at API list prices; null for a model without a price in prices.ts
+    // The cost split by kind of token, in dollars (null without a price).
+    parts: { input: number; output: number; writes: number; reads: number } | null;
+}
+
+// Use per model between `from` and `to`, the costliest first, with models that have no price last.
+export function spendByModel(files: SessionFile[], from: number, to: number): ModelSpend[] {
+    const byModel = new Map<string, { t: ModelTokens; sub: number }>();
+    for (const f of files) {
+        for (const [h, ms] of Object.entries(modelsOf(f))) {
+            const block = Number(h);
+            if (block + KIND_BUCKET_MS <= from || block >= to) continue;
+            for (const [model, t] of Object.entries(ms)) {
+                const key = modelKey(model);
+                let g = byModel.get(key);
+                if (!g) byModel.set(key, (g = { t: [0, 0, 0, 0, 0, 0, 0], sub: 0 }));
+                for (let i = 0; i < g.t.length; i++) g.t[i] += t[i];
+                if (f.kind === 'subagent') g.sub += t[5];
+            }
+        }
+    }
+    const out: ModelSpend[] = [];
+    for (const [model, { t, sub }] of byModel) {
+        if (t[5] === 0) continue;
+        const p = priceOf(model);
+        let parts: ModelSpend['parts'] = null;
+        if (p) {
+            // At the base price; the stored total also has Haiku 5.5's long-prompt price, so scale the parts to it.
+            const raw = { input: dollars(p, t[0], 0, 0, 0, 0), output: dollars(p, 0, t[1], 0, 0, 0), writes: dollars(p, 0, 0, t[2], t[3], 0), reads: dollars(p, 0, 0, 0, 0, t[4]) };
+            const sum = raw.input + raw.output + raw.writes + raw.reads;
+            const k = sum > 0 ? t[6] / sum : 1;
+            parts = { input: raw.input * k, output: raw.output * k, writes: raw.writes * k, reads: raw.reads * k };
+        }
+        out.push({
+            model,
+            name: modelName(model),
+            requests: t[5],
+            subagentRequests: sub,
+            tokens: t,
+            used: t[0] + t[1] + t[2] + t[3],
+            cost: p ? t[6] : null,
+            parts,
+        });
+    }
+    return out.sort((a, b) => (a.cost === null) !== (b.cost === null) ? (a.cost === null ? 1 : -1) : (b.cost ?? b.used) - (a.cost ?? a.used));
 }
 
 export interface KindSpend {

@@ -98,6 +98,12 @@
           "minimum": 0,
           "description": "While you're using Claude Code, run its /usage in the background when the plan-limit figures are older than this many minutes, to update them. When you haven't used it since the last check, it waits 30 minutes. It uses no tokens and saves no session. 0 turns it off."
         },
+        "headroom.planPrice": {
+          "type": "number",
+          "default": 0,
+          "minimum": 0,
+          "description": "What your Claude plan costs a month, in US dollars, for the comparison in Models and API cost. 0 uses the plan's US monthly price: Pro $20, Max 5x $100, Max 20x $200. Set it if you pay a different price, for example in another currency's equivalent or with yearly billing."
+        },
         "headroom.historyDays": {
           "type": "number",
           "default": 7,

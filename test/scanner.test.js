@@ -7,7 +7,7 @@ const path = require('path');
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'headroom-test-'));
 process.env.CLAUDE_CONFIG_DIR = dir;
-const { Scanner, kindOfTool, tokensOf, topOf } = require('../out/scanner');
+const { Scanner, kindOfTool, tokensOf, topOf, modelsOf } = require('../out/scanner');
 
 test.after(() => fs.rmSync(dir, { recursive: true, force: true }));
 
@@ -75,6 +75,11 @@ test('counts a streamed reply once', async () => {
     const f = all.find((x) => x.sessionId === 'streamed');
     const total = Object.values(tokensOf(f)).reduce((a, t) => a.map((v, i) => v + t[i]), [0, 0, 0, 0, 0]);
     assert.deepEqual(total, [100, 50, 1000, 20000, 1]);
+    // Priced once, as Opus 5.5 with the 1-hour cache: 100 x $4 + 50 x $20 + 1,000 x $8 + 20,000 x $0.20 per million.
+    const cost = Object.values(tokensOf(f)).reduce((a, t) => a + t[5], 0);
+    assert.ok(Math.abs(cost - 0.0134) < 1e-9, `cost ${cost}`);
+    const models = Object.values(modelsOf(f)).flatMap((m) => Object.entries(m));
+    assert.deepEqual(models.map(([k, t]) => [k, t.slice(0, 6)]), [['claude-opus-5-5', [100, 50, 0, 1000, 20000, 1]]]);
 });
 
 test('keeps the largest requests, with what fed them and the break before', async () => {
@@ -91,7 +96,7 @@ test('keeps the largest requests, with what fed them and the break before', asyn
     const main = all.find((f) => f.sessionId === 'bigs' && f.kind === 'session');
     // m3 is still the open reply: topOf counts it too.
     assert.deepEqual(topOf(main).map((r) => [r.feed, r.gapMs]), [['reload', 200 * 60_000], ['reload', null], ['shell', 60_000]]);
-    assert.deepEqual(topOf(main)[0].tokens, [5, 300, 200000, 10000, 1]);
+    assert.deepEqual(topOf(main)[0].tokens.slice(0, 5), [5, 300, 200000, 10000, 1]);
     const sub = all.find((f) => f.sessionId === 'bigs' && f.kind === 'subagent');
     assert.deepEqual(topOf(sub).map((r) => r.feed), ['agent']);
 });

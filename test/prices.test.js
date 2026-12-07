@@ -1,0 +1,82 @@
+// API list prices, each reply's cost, use per model, and the plan comparison in "Models and API cost".
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+
+const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'headroom-test-'));
+process.env.CLAUDE_CONFIG_DIR = dir;
+const { priceOf, dollars, modelName, PLAN_PRICES } = require('../out/prices');
+const { costOf } = require('../out/scanner');
+const { spendByModel, DAY, HOUR } = require('../out/usageMath');
+const { modelsView } = require('../out/usageView');
+
+test.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+
+const close = (a, b) => assert.ok(Math.abs(a - b) < 1e-9, `${a} is not ${b}`);
+
+test('prices: by model id, with or without a date, and none for an unknown model', () => {
+    assert.deepEqual(priceOf('claude-opus-5-5'), { input: 4, output: 20, write5m: 5, write1h: 8, read: 0.2 });
+    assert.deepEqual(priceOf('claude-haiku-4-5-20251001'), priceOf('claude-haiku-4-5'));
+    assert.equal(priceOf('claude-opus-5-6'), null, "a newer model isn't priced as an older one");
+    assert.equal(priceOf(null), null);
+    // Fable 5.2's cache reads are 0.025x input.
+    assert.equal(priceOf('claude-fable-5-2').read, 0.2);
+});
+
+test("prices: Haiku 5.5 costs 5x for a prompt over 100K tokens", () => {
+    assert.equal(priceOf('claude-haiku-5-5', 100_000).input, 0.1);
+    assert.equal(priceOf('claude-haiku-5-5', 100_001).input, 0.5);
+    assert.equal(priceOf('claude-opus-5-5', 900_000).input, 4, 'other models have no long-prompt price');
+});
+
+test('a request in dollars, and the cost figure the estimates use', () => {
+    // 100 input, 50 output, 1,000 written to the 1-hour cache, 20,000 read, on Opus 5.5.
+    close(dollars(priceOf('claude-opus-5-5'), 100, 50, 0, 1000, 20000), (400 + 1000 + 8000 + 4000) / 1e6);
+    assert.equal(costOf([1, 2, 3, 4, 1, 0.5]), 0.5, 'a count with its cost');
+    close(costOf([100, 50, 1000, 20000, 1]), (400 + 1000 + 8000 + 4000) / 1e6);
+});
+
+test('model names', () => {
+    assert.equal(modelName('claude-opus-5-5'), 'Opus 5.5');
+    assert.equal(modelName('claude-sonnet-5'), 'Sonnet 5');
+    assert.equal(modelName('claude-haiku-4-5-20251001'), 'Haiku 4.5');
+    assert.equal(modelName('some-other-model'), 'some-other-model');
+});
+
+const now = Date.now();
+const block = Math.floor((now - HOUR) / (15 * 60_000)) * 15 * 60_000;
+const file = (kind, models) => ({ kind, sessionId: 's', pending: null, models: { [block]: models } });
+
+test('use per model: summed across files, subagents counted, costliest first, unknown models last', () => {
+    const files = [
+        file('session', { 'claude-opus-5-5': [10, 20, 0, 300, 4000, 3, 1.5], 'claude-new-model': [1, 1, 0, 0, 0, 1, 0.01] }),
+        file('subagent', { 'claude-haiku-5-5-20261001': [5, 5, 100, 0, 50, 2, 0.002], 'claude-opus-5-5': [0, 10, 0, 0, 0, 1, 0.5] }),
+    ];
+    const rows = spendByModel(files, now - DAY, now + 1);
+    assert.deepEqual(rows.map((r) => [r.name, r.requests, r.subagentRequests, r.cost]), [
+        ['Opus 5.5', 4, 1, 2],
+        ['Haiku 5.5', 2, 2, 0.002],
+        ['claude-new-model', 1, 0, null],
+    ]);
+    const parts = rows[0].parts;
+    close(parts.input + parts.output + parts.writes + parts.reads, 2);
+    assert.equal(rows[2].parts, null);
+    assert.deepEqual(spendByModel(files, now - 30 * 60_000 + 15 * 60_000, now + 1), [], 'outside the period');
+});
+
+test("the plan's price: its US price, or the setting", () => {
+    const files = [file('session', { 'claude-opus-5-5': [0, 0, 0, 0, 0, 1, 1] })];
+    const buckets = new Map([[now - 10 * DAY, [0, 0, 0, 0, 1, 0]]]);
+    const snap = { plan: 'Pro' };
+    const v = modelsView(files, buckets, snap, 0, now);
+    assert.deepEqual(v.plan, { name: 'Pro', price: PLAN_PRICES.Pro, fromSetting: false });
+    assert.equal(PLAN_PRICES.Pro, 20);
+    assert.deepEqual(modelsView(files, buckets, snap, 17, now).plan, { name: 'Pro', price: 17, fromSetting: true });
+    assert.equal(modelsView(files, buckets, { plan: 'Team' }, 0, now).plan, null, 'no price known');
+    assert.deepEqual(v.periods.map((p) => p.key), ['today', 'week', 'month']);
+    assert.equal(v.periods[1].cost, 1);
+    // The files go back 10 days: the 30-day period covers only those.
+    assert.ok(Math.abs(v.periods[2].coveredMs - 10 * DAY) < 60_000);
+});

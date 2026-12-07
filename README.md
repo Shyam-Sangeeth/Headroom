@@ -50,6 +50,11 @@ Headroom is an independent extension. It isn't made or supported by Anthropic.
   A chart above this text shows the same. A solid line shows the limit used so far in this window, and a dashed line
   shows where your current pace takes it: up to 100%, marked "Limit reached at about 3:05", or on to the reset. Hover the chart
   for the % used at any time.
+
+  Both estimates weigh each reply by what it would cost on the Claude API, at its own model's list price (see
+  **Models and API cost**). On Opus 5.5, for example, output costs 5× an input token, a write to the 1-hour cache 2×
+  and a cache read 0.05×. The cost of your use so far in the window, against the percentage used, gives the cost of 1%
+  of the limit. Hover the line for how it was worked out. Switching model changes both estimates.
 - **Weekly forecast.** One day's pace swings a lot: a busy evening projects running out, and a quiet night projects
   plenty left. So once your session files go back at least 2 weeks, the weekly limit uses your usual week instead. It
   adds what you used in the same days and hours of your last 2 to 4 weeks to what you've used so far, for example
@@ -58,10 +63,6 @@ Headroom is an independent extension. It isn't made or supported by Anthropic.
   with the typical one dashed through it, and small bars below show your usual Monday to Sunday. The limit alert
   "runs out at your current pace" then uses the typical week too, so it fires less often on a single busy evening.
   Claude Code deletes session files after 30 days by default, so 4 weeks is as far back as it can look.
-
-  Both estimates weigh each reply by Anthropic's relative prices: output at 5×, cache writes at 2× and cache reads at 0.1× an
-  input token. The cost of your use so far in the window, against the percentage used, gives the cost of 1% of the
-  limit. Hover the line for how it was worked out. Switching model changes both estimates.
 - **Usage credits.** Whether credits are on, and what you spent this month. Credits pay for use past your plan
   limits. When credits are on and have a monthly cap, a bar shows how much of the cap is used.
 - **Tokens used, last 7 days.** Today's total on the left and the week's total on the right, above a column per day
@@ -103,6 +104,16 @@ Headroom is an independent extension. It isn't made or supported by Anthropic.
   count toward what it received: your message, or the result of the tool called before it. A request that writes more
   to the cache than it reads (over 20K tokens) counts as a reload. In one week of heavy use, reloads were about half of
   all tokens, so taking breaks of over an hour in a long conversation costs a lot.
+
+- **Models and API cost.** Which models did the work, and what the same requests would cost on the Claude API at
+  Anthropic's list prices, for today, the last 7 days or the last 30 days. A bar splits the cost into cache reads,
+  cache writes, output and input; cache reads are usually the biggest part, because every reply re-reads the whole
+  conversation. Each model has a row with its requests and cost, and says when subagents made most of them. Your plan
+  doesn't charge per token, so this is the value of your use, not a bill. To give it a scale, a line compares it with
+  your plan's price, for example "About $120 a month at this rate: 6.0× what your Pro plan costs ($20)". The plan
+  price is its US monthly price (Pro $20, Max 5x $100, Max 20x $200) unless you set your own (see Settings). The
+  prices are Anthropic's list prices of 3 November 2026, and the section says so; a model Headroom has no price for
+  shows "price unknown" and isn't in the total.
 
 - **Biggest requests.** The 8 largest single requests of the last 7 days, each with its share of the week's tokens
   (input, output and cache writes, as **Where tokens went** counts them). Each row says when it was, what kind of
@@ -193,6 +204,8 @@ background `/usage` run (see Settings), which runs at least once an hour for the
   the session's folder open gets it first.
 - **Continue message** (`headroom.continueMessage`). The text that **Continue** types into the session. The
   default is `Continue`.
+- **Plan price per month** (`headroom.planPrice`). What your plan costs a month in US dollars, for the comparison
+  in **Models and API cost**. Empty (0) uses your plan's US monthly price.
 - `headroom.historyDays`: how many days of limits the history shows. The default is 7.
 
 ### The auto-continue hook

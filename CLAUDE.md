@@ -22,6 +22,7 @@ Layout:
 - `src/scanner.ts` reads `~/.claude/projects/*/*.jsonl` and `*/<session>/subagents/*.jsonl`: limit records, titles,
   how each limit was followed, and tokens per 10-minute bucket.
 - `src/claudeUsage.ts` reads the plan-limit figures Claude Code saves in `~/.claude.json`.
+- `src/prices.ts` holds the Claude API list prices per model and the plans' US prices (no vscode import).
 - `src/usageMath.ts` holds the Usage tab's sums and estimates, and `spendByKind` for "Where tokens went".
 - **Where tokens went:** the scanner sorts every request into kinds (`kindOfTool`, `kindsOfReply` in `scanner.ts`).
   Output tokens go to what the reply did: a tool's kind, or `reply`. Input, cache writes and cache reads go to what
@@ -34,6 +35,11 @@ Layout:
   day (`top`, `topOf`), with what fed them and the break since the conversation's previous request. Per day, not per
   file: a session file can run for weeks, and its all-time biggest crowded out this week's (found on 2026-12-07 on a long session file). `biggestRequests` in `usageView.ts` merges them for the Usage tab. Changing what the scanner keeps
   means raising `CACHE_VERSION`, which re-reads every session file once (a few seconds for a gigabyte or two of session files).
+- **Models and API cost:** the scanner keeps each file's use per 15-minute block and model id (`models`, `modelsOf`):
+  input, output, 5-minute writes, 1-hour writes, reads, replies and dollars. `spendByModel` sums it; `modelsView` in
+  `usageView.ts` adds today, 7 days and 30 days, and the plan price: `headroom.planPrice`, or `PLAN_PRICES` in
+  `prices.ts` by the plan name in `~/.claude.json` (Pro $20, Max 5x $100, Max 20x $200, from Anthropic's help center
+  on 2026-12-07). When Anthropic changes prices, update `prices.ts` and `PRICES_AS_OF`.
 - `src/claudeSettings.ts` reads and edits `~/.claude/settings.json` (`updateSettings` keeps everything it doesn't
   change, and refuses a file that isn't plain JSON).
 - `src/autoContinueHook.ts` installs, refreshes and removes the hook entry, and copies `hook/auto-continue.js` to
@@ -79,8 +85,10 @@ Facts it relies on, checked on 2026-12-07 against Claude Code 2.1.337:
 - **Tokens.** An assistant record's `message.usage` holds the counts, and `message.id` identifies the reply. A
   streamed reply repeats the same id and usage over several records, so a reply counts once.
 - **No token totals for limits.** Anthropic gives limits only as percentages. Converting tokens into a percentage with a fixed table was tried on 2026-12-07 against real usage and didn't match the reported percentage. So the dashboard estimates only from the window's own pace, and labels every estimate as one.
-  - Reply cost is `costOf` in `scanner.ts`: input + 5 × output + 2 × cache writes (1-hour cache) + 0.1 × cache
-    reads, Anthropic's relative prices.
+  - Reply cost is `costOf` in `scanner.ts`: the sixth figure of `Tokens`, the reply's API price in dollars at its
+    own model's list price (`src/prices.ts`, prices of 3 Nov 2026 from the claude-api skill), with 5-minute and
+    1-hour cache writes priced apart. A model missing from the table is priced as Opus 5.5 for the estimates and
+    shown as "price unknown". Until 2026-12-07 it was input + 5 × output + 2 × writes + 0.1 × reads for every model.
   - The window's cost when the percentage was saved, divided by that percentage, gives the cost of 1%.
   - Time left comes from the cost per hour over the last hour (5-hour limit) or the last day (weekly).
   - **Weekly forecast** (`weeklyForecast`, since 2026-12-07): with 2 to 4 past weeks on disk (from the earliest

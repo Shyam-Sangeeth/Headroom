@@ -84,7 +84,7 @@ class Dashboard {
         const c = config();
         const files = this.scanner.all();
         return {
-            usage: usageView(files, readUsage(), readUsageReport(this.ctx.globalStorageUri.fsPath), os.homedir()),
+            usage: usageView(files, readUsage(), readUsageReport(this.ctx.globalStorageUri.fsPath), os.homedir(), Date.now(), c.get<number>('planPrice', 0)),
             paused: this.paused(),
             history: limitHistory(files, Date.now() - historyDays() * DAY, inThisWindow),
             historyDays: historyDays(),
@@ -99,6 +99,7 @@ class Dashboard {
                 remindAtReset: c.get<boolean>('remindAtReset', true),
                 refreshUsageMinutes: c.get<number>('refreshUsageMinutes', 5),
                 limitAlerts: c.get<boolean>('limitAlerts', true),
+                planPrice: c.get<number>('planPrice', 0),
                 reminderDelaySeconds: c.get<number>('reminderDelaySeconds', 120),
                 continueMessage: c.get<string>('continueMessage', 'Continue'),
             },
@@ -178,7 +179,7 @@ class Dashboard {
                 await vscode.window.showTextDocument(vscode.Uri.file(hookLogPath()));
                 break;
             case 'setOption':
-                if (['remindAtReset', 'reminderDelaySeconds', 'continueMessage', 'refreshUsageMinutes', 'limitAlerts'].includes(m.key)) {
+                if (['remindAtReset', 'reminderDelaySeconds', 'continueMessage', 'refreshUsageMinutes', 'limitAlerts', 'planPrice'].includes(m.key)) {
                     await config().update(m.key, m.value, vscode.ConfigurationTarget.Global);
                 }
                 break;

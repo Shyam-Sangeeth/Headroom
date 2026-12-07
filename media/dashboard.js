@@ -225,8 +225,35 @@ function settingsSection() {
             }),
             h('span', { class: 'desc' }, 'The text the Continue button types into the session. Claude Code doesn\'t let other extensions send messages, so you press Enter yourself.'),
         ),
+        h(
+            'label',
+            { class: 'setting text' },
+            h('span', { class: 'setting-label' }, 'Plan price per month (US$)'),
+            h('input', {
+                type: 'text',
+                inputmode: 'decimal',
+                value: s.planPrice > 0 ? String(s.planPrice) : '',
+                placeholder: planPlaceholder(),
+                onchange: (/** @type {any} */ e) => {
+                    const v = parseFloat(String(e.target.value).replace(/[^0-9.]/g, ''));
+                    vscode.postMessage({ type: 'setOption', key: 'planPrice', value: v > 0 ? v : undefined });
+                },
+            }),
+            h(
+                'span',
+                { class: 'desc' },
+                "For the comparison in Models and API cost. Leave it empty to use your plan's US monthly price: Pro $20, Max 5x $100, Max 20x $200. Set it if you pay another price, for example billed yearly.",
+            ),
+        ),
         ),
     );
+}
+
+// The plan price field's hint: the price Headroom uses when the field is empty.
+function planPlaceholder() {
+    const plan = state.usage.models && state.usage.models.plan;
+    if (!plan || plan.fromSetting) return state.usage.snapshot && state.usage.snapshot.plan ? `No US price known for ${state.usage.snapshot.plan}` : '';
+    return `${plan.price} (${plan.name} plan)`;
 }
 
 /** @param {any} l */
@@ -1040,6 +1067,134 @@ function tokensSection(days) {
     );
 }
 
+// ---- Models and API cost ----
+
+/** @type {'today' | 'week' | 'month'} */
+let modelPeriod = 'week';
+
+// Dollars as the section shows them: cents under $100, whole dollars above.
+/** @param {number} x */
+function usd(x) {
+    if (Number.isInteger(x) || x >= 100) return `$${Math.round(x).toLocaleString()}`;
+    return money(x, 'USD');
+}
+
+/** @type {[string, string, string][]} each part of the cost: its key, name and colour class */
+const COST_PARTS = [
+    ['reads', 'Cache reads', 'part-reads'],
+    ['writes', 'Cache writes', 'part-writes'],
+    ['output', 'Output', 'part-output'],
+    ['input', 'Input', 'part-input'],
+];
+
+// Which models did the work, and what the same requests would cost on the Claude API, against what the plan costs.
+/** @param {any} m */
+function modelsSection(m) {
+    if (!m) return null;
+    const p = m.periods.find((/** @type {any} */ x) => x.key === modelPeriod) ?? m.periods[1];
+    const picker = h(
+        'select',
+        {
+            class: 'period',
+            'aria-label': 'Period',
+            onchange: (/** @type {any} */ e) => {
+                modelPeriod = e.target.value;
+                render();
+            },
+        },
+        ...[
+            ['today', 'Today'],
+            ['week', 'Last 7 days'],
+            ['month', 'Last 30 days'],
+        ].map(([v, label]) => h('option', { value: v, selected: p.key === v }, label)),
+    );
+    // A month at this period's rate, against the plan's price. Not for today alone: one day says little about a month.
+    let compare = null;
+    if (m.plan && p.key !== 'today' && p.coveredMs >= 2 * 24 * 3600_000 && p.cost > 0) {
+        const month = (p.cost * 30 * 24 * 3600_000) / p.coveredMs;
+        const times = month / m.plan.price;
+        const planName = m.plan.name ? `${m.plan.name} plan` : 'plan';
+        compare = h(
+            'div',
+            { class: 'compare', title: m.plan.fromSetting ? 'The plan price is the one you set in Settings.' : `${usd(m.plan.price)} is the ${planName}'s US price, billed monthly. Set your own in Settings.` },
+            `About ${usd(month)} a month at this rate: `,
+            h('strong', {}, `${times >= 10 ? Math.round(times) : times.toFixed(1)}×`),
+            ` what your ${planName} costs (${usd(m.plan.price)}).`,
+        );
+    }
+    const partsTotal = COST_PARTS.reduce((a, [k]) => a + p.parts[k], 0);
+    const stack = h('div', { class: 'cost-stack', role: 'img', 'aria-label': COST_PARTS.map(([k, name]) => `${name} ${usd(p.parts[k])}`).join(', ') });
+    for (const [k, , cls] of COST_PARTS) {
+        if (partsTotal <= 0 || p.parts[k] / partsTotal < 0.005) continue;
+        const seg = h('div', { class: cls });
+        seg.style.width = `${(p.parts[k] / partsTotal) * 100}%`;
+        stack.append(seg);
+    }
+    const top = Math.max(...p.rows.map((/** @type {any} */ r) => r.cost ?? 0), 0.0001);
+    const unpriced = p.rows.filter((/** @type {any} */ r) => r.cost === null);
+    return h(
+        'section',
+        {},
+        sectionHead('Models and API cost', lastReply(), REPLY_TIP),
+        h(
+            'div',
+            { class: 'group' },
+            h('div', { class: 'meter-head' }, picker, h('span', { class: 'meter-figure' }, usd(p.cost))),
+            ...(p.rows.length === 0
+                ? [h('p', { class: 'empty' }, 'No requests in this period.')]
+                : [
+                      h('div', { class: 'meter-detail' }, `at Claude API list prices · ${full(p.requests)} requests`),
+                      compare,
+                      partsTotal > 0 && stack,
+                      partsTotal > 0 &&
+                          h(
+                              'div',
+                              { class: 'legend' },
+                              ...COST_PARTS.filter(([k]) => p.parts[k] / partsTotal >= 0.005).map(([k, name, cls]) =>
+                                  h('span', { class: 'legend-item' }, h('span', { class: `key key-part ${cls}` }), `${name} ${usd(p.parts[k])}`),
+                              ),
+                          ),
+                      h(
+                          'div',
+                          { class: 'spend-list' },
+                          ...p.rows.map((/** @type {any} */ r) => {
+                              const bar = h('div', { class: 'spend-bar' });
+                              bar.style.width = `${r.cost === null ? 1 : Math.max(1, (r.cost / top) * 100)}%`;
+                              const sub = r.subagentRequests / r.requests;
+                              const row = h(
+                                  'div',
+                                  { class: 'spend-row' },
+                                  h(
+                                      'div',
+                                      { class: 'meter-head' },
+                                      h('span', { class: 'session-title' }, r.name, sub > 0 ? h('span', { class: 'quiet' }, sub >= 0.5 ? ' · mostly subagents' : ` · ${pct(Math.round(sub * 100))} subagents`) : null),
+                                      h('span', { class: 'spend-figure' }, `${full(r.requests)} req · ${r.cost === null ? 'price unknown' : usd(r.cost)}`),
+                                  ),
+                                  bar,
+                              );
+                              row.addEventListener('mousemove', (e) =>
+                                  showTip(/** @type {MouseEvent} */ (e), [
+                                      h('div', { class: 'tip-title' }, `${r.name}: ${r.cost === null ? 'price unknown' : usd(r.cost)}`),
+                                      h('div', { class: 'tip-sub' }, `${full(r.requests)} requests${r.subagentRequests ? `, ${full(r.subagentRequests)} by subagents` : ''}`),
+                                      h('div', { class: 'tip-sub' }, `Input ${full(r.tokens[0])} · output ${full(r.tokens[1])}`),
+                                      h('div', { class: 'tip-sub' }, `Cache writes ${full(r.tokens[2] + r.tokens[3])} · cache reads ${full(r.tokens[4])}`),
+                                  ]),
+                              );
+                              row.addEventListener('mouseleave', hideTip);
+                              return row;
+                          }),
+                      ),
+                  ]),
+            h(
+                'p',
+                { class: 'desc chart-note' },
+                `What the same requests would cost on the Claude API, at Anthropic's list prices of ${m.pricesAsOf}. Your plan doesn't charge per token, so this is the value of your use, not a bill, and the comparison holds only if you'd use as much on the API.` +
+                    (unpriced.length ? ` ${unpriced.map((/** @type {any} */ r) => r.name).join(', ')} ${unpriced.length === 1 ? 'has' : 'have'} no price here, so ${unpriced.length === 1 ? "it isn't" : "they aren't"} in the total.` : ''),
+            ),
+        ),
+    );
+}
+
 // ---- Biggest requests ----
 
 const HOUR_BREAK_MS = 55 * 60_000;
@@ -1260,6 +1415,7 @@ function usageTab() {
         snap && creditsSection(snap.credits),
         tokensSection(state.usage.days),
         spendSection(state.usage.spend, state.usage.days),
+        modelsSection(state.usage.models),
         biggestSection(state.usage.biggest),
     ];
 }
