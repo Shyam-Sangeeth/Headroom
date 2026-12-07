@@ -188,6 +188,14 @@ test('old markers are pruned, recent ones kept', () => {
     assert.equal(m.has('new'), true);
 });
 
+test("a marker folder that has gone is made again, so reminders and alerts don't stop for good", () => {
+    const where = path.join(dir, 'gone-later');
+    const m = new OnceMarkers(where);
+    fs.rmSync(where, { recursive: true, force: true });
+    assert.equal(m.claim('alert:x'), true, 'claimed after making the folder again');
+    assert.equal(m.claim('alert:x'), false, 'and only once');
+});
+
 test('a once-only marker is claimed by the first caller only', () => {
     const a = new OnceMarkers(path.join(dir, 'reminded'));
     const b = new OnceMarkers(path.join(dir, 'reminded'));

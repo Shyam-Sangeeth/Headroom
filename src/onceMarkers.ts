@@ -39,13 +39,25 @@ export class OnceMarkers {
         return removed;
     }
 
-    // True for the first caller only, in any window.
+    // True for the first caller only, in any window. Only an existing marker means another caller was first: a folder
+    // that has gone is made again, and a marker that can't be written lets the reminder or alert show rather than
+    // silencing every one from then on.
     claim(id: string): boolean {
-        try {
-            fs.closeSync(fs.openSync(this.file(id), 'wx'));
-            return true;
-        } catch {
-            return false;
+        for (let attempt = 0; attempt < 2; attempt++) {
+            try {
+                fs.closeSync(fs.openSync(this.file(id), 'wx'));
+                return true;
+            } catch (e) {
+                const code = (e as NodeJS.ErrnoException).code;
+                if (code === 'EEXIST') return false;
+                if (code !== 'ENOENT' || attempt > 0) return true;
+                try {
+                    fs.mkdirSync(this.dir, { recursive: true });
+                } catch {
+                    return true;
+                }
+            }
         }
+        return true;
     }
 }

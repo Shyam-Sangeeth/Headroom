@@ -169,7 +169,9 @@ async function waitWhileAlive(until, pid) {
 // Claims the wake for this limit in this session: true for the first copy of the hook only. Old markers go.
 function claimWake(file, uuid) {
     try {
-        fs.mkdirSync(WOKEN, { recursive: true });
+        // Not recursive: when Headroom was uninstalled while this run waited, its folder is gone and stays gone (the
+        // error lets the wake go ahead).
+        if (!fs.existsSync(WOKEN)) fs.mkdirSync(WOKEN);
         for (const name of fs.readdirSync(WOKEN)) {
             const m = path.join(WOKEN, name);
             if (Date.now() - fs.statSync(m).mtimeMs > 8 * 24 * 3600_000) fs.rmSync(m, { force: true });

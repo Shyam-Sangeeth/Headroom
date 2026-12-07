@@ -66,7 +66,9 @@
   every few minutes. A refresh setting under a minute counts as a minute.
 - A period menu no longer closes by itself while Claude Code is working: new figures wait until you've chosen.
 - A session file that fails to read partway is no longer counted twice.
-- Old alert and reminder markers are deleted after 30 days.
+- Old alert and reminder markers are deleted after 30 days. If their folder goes missing, it's made again: before, a
+  missing folder silenced every alert and reminder from then on. A hook still waiting when Headroom is uninstalled
+  no longer makes its folder again.
 - With no tokens yet (a fresh install), the tokens chart shows only its 0 line instead of an axis labelled 0, 1, 1,
   and a small scale's halfway label is exact. With API billing, the empty Tips tab names its setting as it's called
   there (**Refresh usage tips**).
