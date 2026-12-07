@@ -18,7 +18,7 @@ The auto-continue hook (below) continues a session in the VS Code panel after a 
 it, keeps it current and removes it. The user plans to publish Headroom, so nothing may assume this PC: no fixed
 paths, no Node.js, and macOS and Linux must work too.
 
-The README describes it for the user. Keep it current, and redraw its four screenshots with `tools/screenshot.ps1`
+The README describes it for the user. Keep it current, and redraw its five screenshots with `tools/screenshot.ps1`
 when the view changes.
 
 Layout:
@@ -37,7 +37,9 @@ Layout:
 - **Biggest requests:** the scanner keeps each file's 8 largest requests (by input + output + cache writes) per local
   day (`top`, `topOf`), with what fed them and the break since the conversation's previous request. Per day, not per
   file: a session file can run for weeks, and its all-time biggest crowded out this week's (found on 2026-12-07 on a long session file). `biggestRequests` in `usageView.ts` merges them for the Usage tab. Changing what the scanner keeps
-  means raising `CACHE_VERSION`, which re-reads every session file once (a few seconds for a gigabyte or two of session files).
+  means raising `CACHE_VERSION`, which re-reads every session file once (a few seconds for a gigabyte or two of session files). The cache is
+  `scan-cache.json` in the extension's global storage (in globalState until 2026-12-07, which VS Code loads into
+  every window), saved at most every 2 minutes and on dispose.
 - **Models and API cost:** the scanner keeps each file's use per 15-minute block and model id (`models`, `modelsOf`):
   input, output, 5-minute writes, 1-hour writes, reads, replies and dollars. `spendByModel` sums it; `modelsView` in
   `usageView.ts` adds today, 7 days and 30 days, and the plan price: `headroom.planPrice`, or `PLAN_PRICES` in
@@ -77,6 +79,11 @@ Facts it relies on, checked on 2026-12-07 against Claude Code 2.1.337:
   `seven_day` and `seven_day_overage_included`.
 - **Who continued.** On a user record, `origin.kind` is `human` when the user typed the prompt. The kind used when
   Claude Code continues by itself hasn't been seen yet, so anything other than `human` counts as automatic.
+- **Plans and API billing.** `~/.claude.json`'s `oauthAccount` has `organizationType` (`claude_pro`, `claude_max`,
+  `claude_team`, `claude_enterprise`: the four types Claude Code's program maps to its plans, checked in 2.1.337) and
+  `organizationRateLimitTier` (`default_claude_ai`, `default_claude_max_5x`, `default_claude_max_20x`). `readAccount`
+  in `claudeUsage.ts` calls it a plan when the type is one of those or plan-limit figures exist, else API billing;
+  `headroom.billing` overrides it. API billing hasn't been tried on a real account yet, only plans.
 - **Opening a session.** `claude-vscode.editor.open(sessionId, prompt)` opens a session with the prompt typed in. It
   never sends the prompt, and if the session is already open it only brings that panel forward. The
   `vscode://anthropic.claude-code/open?session=&prompt=` link does the same.

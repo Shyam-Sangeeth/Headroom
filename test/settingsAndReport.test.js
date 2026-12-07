@@ -8,7 +8,7 @@ const path = require('path');
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'headroom-test-'));
 process.env.CLAUDE_CONFIG_DIR = dir;
 const settings = require('../out/claudeSettings');
-const { readUsage } = require('../out/claudeUsage');
+const { readUsage, readAccount } = require('../out/claudeUsage');
 const { parseUsageReport } = require('../out/usageReport');
 const FILE = path.join(dir, 'settings.json');
 
@@ -99,4 +99,26 @@ test('parseUsageReport reads the tips and the sign-in warning', () => {
 
 test('parseUsageReport copes with no tips and no warning', () => {
     assert.deepEqual(parseUsageReport('Current session: 8% used\n', '', 1), { at: 1, signInWarning: null, periods: [] });
+});
+
+test('the account: each Claude plan, or API billing', () => {
+    const config = (data) => fs.writeFileSync(path.join(dir, '.claude.json'), JSON.stringify(data));
+    const account = (o, extra = {}) => {
+        config({ oauthAccount: o, ...extra });
+        return readAccount();
+    };
+    assert.deepEqual(account({ organizationType: 'claude_pro', organizationRateLimitTier: 'default_claude_ai' }), { billing: 'plan', plan: 'Pro' });
+    assert.deepEqual(account({ organizationType: 'claude_max', organizationRateLimitTier: 'default_claude_max_20x' }), { billing: 'plan', plan: 'Max 20x' });
+    assert.deepEqual(account({ organizationType: 'claude_max' }), { billing: 'plan', plan: 'Max' });
+    assert.deepEqual(account({ organizationType: 'claude_team' }), { billing: 'plan', plan: 'Team' });
+    assert.deepEqual(account({ organizationType: 'claude_enterprise' }), { billing: 'plan', plan: 'Enterprise' });
+    // An Anthropic Console organization, or no Claude sign-in at all (an API key): charged per token.
+    assert.deepEqual(account({ organizationType: 'console_org' }), { billing: 'api', plan: null });
+    config({ numStartups: 3 });
+    assert.deepEqual(readAccount(), { billing: 'api', plan: null });
+    // Plan-limit figures are a plan's, even when the organization's type isn't one Headroom knows.
+    assert.deepEqual(account({ organizationType: 'claude_new_plan' }, { cachedUsageUtilization: { fetchedAtMs: 1, utilization: {} } }), { billing: 'plan', plan: null });
+    // No config file at all: Claude Code isn't set up yet, so nothing is hidden.
+    fs.rmSync(path.join(dir, '.claude.json'));
+    assert.deepEqual(readAccount(), { billing: 'plan', plan: null });
 });

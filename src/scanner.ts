@@ -112,6 +112,9 @@ export interface SessionFile {
 
 const CACHE_VERSION = 12;
 
+// How often the scan cache is saved at most.
+const SAVE_EVERY_MS = 2 * 60_000;
+
 // How often every session file is checked, in case the file watcher missed a change.
 const SWEEP_MS = 60_000;
 
@@ -439,8 +442,10 @@ function handleLine(s: SessionFile, line: Buffer): void {
     }
 }
 
-// Reads complete lines from `start` and returns the offset after the last complete line.
-function readLines(file: string, start: number, onLine: (line: Buffer) => void): Promise<number> {
+// Reads complete lines from `start` and returns the offset after the last complete line handled, and whether the
+// read reached the end. A read that fails partway (the file locked for a moment) still returns how far it got: its
+// lines are already counted, and reading them again would count them twice.
+export function readLines(file: string, start: number, onLine: (line: Buffer) => void): Promise<{ offset: number; complete: boolean }> {
     return new Promise((resolve, reject) => {
         let committed = start;
         const parts: Buffer[] = [];
@@ -462,8 +467,8 @@ function readLines(file: string, start: number, onLine: (line: Buffer) => void):
             }
             if (from < buf.length) parts.push(Buffer.from(buf.subarray(from)));
         });
-        stream.on('error', reject);
-        stream.on('end', () => resolve(committed));
+        stream.on('error', () => resolve({ offset: committed, complete: false }));
+        stream.on('end', () => resolve({ offset: committed, complete: true }));
     });
 }
 
@@ -657,15 +662,22 @@ export class Scanner extends EventEmitter {
         const before = JSON.stringify([s.limits, s.aiTitle, s.customTitle]);
         const tokensBefore = tokenRecords;
         const session = s;
-        s.offset = await readLines(file, s.offset, (line) => handleLine(session, line));
-        s.size = st.size;
-        s.mtimeMs = st.mtimeMs;
+        const read = await readLines(file, s.offset, (line) => handleLine(session, line));
+        s.offset = read.offset;
+        // Only a complete read marks the file as read up to this size, so the next sweep finishes a failed one.
+        if (read.complete) {
+            s.size = st.size;
+            s.mtimeMs = st.mtimeMs;
+        }
         return tokenRecords !== tokensBefore || JSON.stringify([s.limits, s.aiTitle, s.customTitle]) !== before;
     }
 
+    // At most every 2 minutes, and when the scanner stops. The cache only spares a full read at the next start, so a
+    // crash costs re-reading at most 2 minutes of new lines, while saving after every reply would rewrite it (about
+    // 0.5 MB here) every few seconds.
     private scheduleSave(): void {
-        if (this.saveTimer) clearTimeout(this.saveTimer);
-        this.saveTimer = setTimeout(() => this.flushSave(), 5_000);
+        if (this.saveTimer) return;
+        this.saveTimer = setTimeout(() => this.flushSave(), SAVE_EVERY_MS);
     }
 
     private flushSave(): void {

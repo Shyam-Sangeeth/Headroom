@@ -3,7 +3,6 @@
 .gitignore
 CLAUDE.md
 docs/**
-docs/screenshots/**
 node_modules/**
 src/**
 test/**

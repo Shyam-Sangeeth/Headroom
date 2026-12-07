@@ -8,7 +8,7 @@ import * as vscode from 'vscode';
 import { Scanner } from './scanner';
 import { readAutoContinue, settingsPath, watchSettings, writeAutoContinue } from './claudeSettings';
 import { hookLogPath, hookScriptPath, hookStatus, installHook, refreshHook, removeHook } from './autoContinueHook';
-import { readUsage, watchUsage } from './claudeUsage';
+import { Billing, readAccount, readUsage, watchUsage } from './claudeUsage';
 import { UsageRefresher } from './usageRefresh';
 import { readUsageReport, reportPath } from './usageReport';
 import { activeStops, cacheStates, DAY } from './usageMath';
@@ -18,10 +18,24 @@ import { OnceMarkers } from './onceMarkers';
 
 // A reminder for a session from another folder waits this long, so the window that has that folder open gets it.
 const OTHER_WINDOW_DELAY_MS = 15_000;
+// Alert and reminder markers older than this are deleted at startup: their limit windows are long over.
+const MARKER_MAX_AGE_MS = 30 * DAY;
 const CLAUDE_OPEN = 'claude-vscode.editor.open';
 
 function config() {
     return vscode.workspace.getConfiguration('headroom');
+}
+
+// The plan price setting as a number: a hand-edited settings.json can hold "17" as text.
+function planPrice(): number {
+    const v = Number(config().get<number>('planPrice', 0));
+    return Number.isFinite(v) && v > 0 ? v : 0;
+}
+
+// A Claude plan or API billing: the headroom.billing setting, or what ~/.claude.json says.
+function billing(): Billing {
+    const s = config().get<string>('billing', 'auto');
+    return s === 'plan' || s === 'api' ? s : readAccount().billing;
 }
 
 function historyDays(): number {
@@ -68,11 +82,18 @@ class Dashboard {
 
     constructor(private readonly ctx: vscode.ExtensionContext, private readonly scanner: Scanner) {
         this.shown = new OnceMarkers(vscode.Uri.joinPath(ctx.globalStorageUri, 'reminded').fsPath);
+        this.shown.prune(MARKER_MAX_AGE_MS);
         this.status.command = { command: 'headroom.show', title: 'Show Headroom', arguments: ['limits'] };
         this.cacheStatus.command = { command: 'headroom.show', title: 'Show Headroom', arguments: ['cache'] };
         ctx.subscriptions.push(this.status, this.cacheStatus);
         const tick = setInterval(() => this.updateStatus(), 30_000);
-        ctx.subscriptions.push({ dispose: () => clearInterval(tick) });
+        ctx.subscriptions.push({ dispose: () => clearInterval(tick) }, { dispose: () => this.dispose() });
+    }
+
+    private dispose(): void {
+        for (const t of this.timers.values()) clearTimeout(t);
+        this.timers.clear();
+        if (this.refreshTimer) clearTimeout(this.refreshTimer);
     }
 
     private paused(): ViewLimit[] {
@@ -84,7 +105,9 @@ class Dashboard {
         const c = config();
         const files = this.scanner.all();
         return {
-            usage: usageView(files, readUsage(), readUsageReport(this.ctx.globalStorageUri.fsPath), os.homedir(), Date.now(), c.get<number>('planPrice', 0)),
+            billing: billing(),
+            billingSetting: c.get<string>('billing', 'auto'),
+            usage: usageView(files, readUsage(), readUsageReport(this.ctx.globalStorageUri.fsPath), os.homedir(), Date.now(), planPrice()),
             paused: this.paused(),
             history: limitHistory(files, Date.now() - historyDays() * DAY, inThisWindow),
             historyDays: historyDays(),
@@ -99,7 +122,7 @@ class Dashboard {
                 remindAtReset: c.get<boolean>('remindAtReset', true),
                 refreshUsageMinutes: c.get<number>('refreshUsageMinutes', 5),
                 limitAlerts: c.get<boolean>('limitAlerts', true),
-                planPrice: c.get<number>('planPrice', 0),
+                planPrice: planPrice(),
                 reminderDelaySeconds: c.get<number>('reminderDelaySeconds', 120),
                 continueMessage: c.get<string>('continueMessage', 'Continue'),
             },
@@ -117,8 +140,10 @@ class Dashboard {
         }, 300);
     }
 
+    // Only to a view that's showing: a hidden view's page is unloaded, and it gets the state when it's shown again.
     post(): void {
-        void this.view?.webview.postMessage({ type: 'state', state: this.state() });
+        if (!this.view?.visible) return;
+        void this.view.webview.postMessage({ type: 'state', state: this.state() });
     }
 
     resolve(view: vscode.WebviewView): void {
@@ -179,7 +204,7 @@ class Dashboard {
                 await vscode.window.showTextDocument(vscode.Uri.file(hookLogPath()));
                 break;
             case 'setOption':
-                if (['remindAtReset', 'reminderDelaySeconds', 'continueMessage', 'refreshUsageMinutes', 'limitAlerts', 'planPrice'].includes(m.key)) {
+                if (['remindAtReset', 'reminderDelaySeconds', 'continueMessage', 'refreshUsageMinutes', 'limitAlerts', 'planPrice', 'billing'].includes(m.key)) {
                     await config().update(m.key, m.value, vscode.ConfigurationTarget.Global);
                 }
                 break;
@@ -269,10 +294,12 @@ class Dashboard {
         const now = Date.now();
         const files = this.scanner.all();
         show(this.cacheStatus, cacheWarning(cacheStates(files, now, DAY, os.homedir()), now));
-        if (config().get<boolean>('limitAlerts', true)) {
+        // Usage limits, their alerts and the paused-session countdown are a plan's: API billing has none.
+        const plan = billing() === 'plan';
+        if (plan && config().get<boolean>('limitAlerts', true)) {
             for (const a of limitAlerts(limitsView(readUsage(), files, now), now)) this.alertOnce(a.key, a.message);
         }
-        show(this.status, pausedStatus(this.paused(), now));
+        show(this.status, plan ? pausedStatus(this.paused(), now) : null);
     }
 
     // Each alert shows once per limit window and kind, in one window only.
@@ -292,7 +319,7 @@ class Dashboard {
                 this.timers.delete(id);
             }
         }
-        if (!config().get<boolean>('remindAtReset', true)) {
+        if (!config().get<boolean>('remindAtReset', true) || billing() === 'api') {
             for (const t of this.timers.values()) clearTimeout(t);
             this.timers.clear();
             return;
@@ -341,14 +368,37 @@ function show(item: vscode.StatusBarItem, s: { text: string; tooltip: string } |
 }
 
 export function activate(ctx: vscode.ExtensionContext): void {
+    // The scan cache lives in a file of its own: in globalState, VS Code would load its 0.5 MB into every window.
+    const cacheFile = vscode.Uri.joinPath(ctx.globalStorageUri, 'scan-cache.json').fsPath;
+    if (ctx.globalState.get('scanCache') !== undefined) void ctx.globalState.update('scanCache', undefined); // before 0.4
     const scanner = new Scanner(
-        () => ctx.globalState.get('scanCache'),
-        (data) => void ctx.globalState.update('scanCache', data),
+        () => {
+            try {
+                return JSON.parse(fs.readFileSync(cacheFile, 'utf8'));
+            } catch {
+                return undefined;
+            }
+        },
+        (data) => {
+            try {
+                if (data === undefined) {
+                    fs.rmSync(cacheFile, { force: true });
+                    return;
+                }
+                fs.mkdirSync(path.dirname(cacheFile), { recursive: true });
+                const tmp = `${cacheFile}.${process.pid}.tmp`;
+                fs.writeFileSync(tmp, JSON.stringify(data));
+                fs.renameSync(tmp, cacheFile);
+            } catch {
+                // The cache only speeds up the next start.
+            }
+        },
     );
     const dashboard = new Dashboard(ctx, scanner);
     // Every minute: if the plan-limit figures are too old, have Claude Code fetch them again.
-    const refresher = new UsageRefresher(ctx.globalStorageUri.fsPath, () => dashboard.post());
+    const refresher = new UsageRefresher(ctx.globalStorageUri.fsPath, () => dashboard.post(), () => billing() === 'api');
     dashboard.refresher = refresher;
+    ctx.subscriptions.push(refresher);
     const checkUsage = () => refresher.maybeRun(readUsage()?.fetchedAt ?? null, lastReplyAt(scanner.all()));
 
     // A new limit stop: fetch the figures now rather than at the next scheduled check.
@@ -396,7 +446,7 @@ export function activate(ctx: vscode.ExtensionContext): void {
         try {
             refreshHook(ctx.asAbsolutePath('hook/auto-continue.js'));
         } catch {
-            // The settings file isn't plain JSON, or the folder can't be written: the Settings tab shows the state.
+            // The settings file isn't plain JSON, or the folder can't be written: the Limits tab shows the state.
         }
         dashboard.post();
     }, 3000);

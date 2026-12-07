@@ -4,10 +4,27 @@ const vscode = acquireVsCodeApi();
 let state = null;
 let historyOpen = true;
 
+// New figures come every few seconds while Claude Code works. Redrawing then would close a menu you're choosing from
+// or move the cursor in a text box, so the redraw waits until you leave it (or the panel loses focus).
+let redrawPending = false;
+function editing() {
+    const a = document.activeElement;
+    return document.hasFocus() && !!a && (a.tagName === 'SELECT' || (a.tagName === 'INPUT' && /** @type {HTMLInputElement} */ (a).type === 'text'));
+}
+function redraw() {
+    if (editing()) redrawPending = true;
+    else render();
+}
+document.addEventListener('focusout', () => {
+    if (!redrawPending) return;
+    redrawPending = false;
+    setTimeout(redraw, 0);
+});
+
 window.addEventListener('message', (e) => {
     if (e.data && e.data.type === 'state') {
         state = e.data.state;
-        render();
+        redraw();
     } else if (e.data && e.data.type === 'showTab' && ['usage', 'cache', 'tips', 'limits', 'settings'].includes(e.data.tab)) {
         // From a status bar item: the cache countdown opens the Cache tab, the reset countdown the Limits tab.
         selectTab(e.data.tab);
@@ -85,6 +102,16 @@ function countdown(ms) {
     return `${mm}m ${p(ss)}s`;
 }
 
+// API billing (charged per token, no usage limits): the plan-limit sections, the Limits tab and the plan settings are
+// hidden, and the cost section speaks of a bill.
+function apiBilling() {
+    return state && state.billing === 'api';
+}
+
+// Reset and expiry times that have already redrawn the view when they passed: each redraws it once, not every second
+// until the extension sends new figures.
+const passed = new Set();
+
 function tick() {
     if (!state) return;
     const now = Date.now();
@@ -92,14 +119,17 @@ function tick() {
     document.querySelectorAll('[data-resets]').forEach((el) => {
         const r = Number(el.getAttribute('data-resets'));
         if (r > now) el.textContent = countdown(r - now);
-        else if (el.getAttribute('data-done') !== '1') crossed = true;
+        else if (el.getAttribute('data-done') !== '1' && !passed.has(r)) {
+            passed.add(r);
+            crossed = true;
+        }
     });
     // The footer's countdown to the next full check of the session files.
     document.querySelectorAll('[data-next]').forEach((el) => {
         const left = Math.ceil((Number(el.getAttribute('data-next')) - now) / 1000);
         el.textContent = left > 0 ? `in ${left}s` : 'now';
     });
-    if (crossed) render();
+    if (crossed) redraw();
 }
 
 /** @param {any} p */
@@ -201,7 +231,7 @@ function limitSettingsSection() {
         ),
         hookLine(s),
         toggle('Limit alerts', s.limitAlerts, (v) => vscode.postMessage({ type: 'setOption', key: 'limitAlerts', value: v }), [
-            'Show a notification when the 5-hour or weekly limit reaches 75% and 90%, and when it will run out within 30 minutes at your current pace. Each alert shows once per limit window.',
+            'Show a notification when the 5-hour or weekly limit reaches 75% and 90%, and when it will run out within 30 minutes at your pace. Each alert shows once per limit window.',
         ]),
         toggle('Remind me at reset', s.remindAtReset, (v) => vscode.postMessage({ type: 'setOption', key: 'remindAtReset', value: v }), [
             `If a session hasn't continued ${delayText} after its limit resets, show a notification with a Continue button.`,
@@ -230,15 +260,38 @@ function settingsSection() {
         h(
             'div',
             { class: 'group settings-group' },
+        h(
+            'label',
+            { class: 'setting text' },
+            h('span', { class: 'setting-label' }, 'Billing'),
+            h(
+                'select',
+                {
+                    class: 'period',
+                    onchange: (/** @type {any} */ e) => vscode.postMessage({ type: 'setOption', key: 'billing', value: e.target.value === 'auto' ? undefined : e.target.value }),
+                },
+                h('option', { value: 'auto', selected: state.billingSetting !== 'plan' && state.billingSetting !== 'api' }, `Automatic: ${state.billing === 'api' ? 'API billing' : 'a Claude plan'}`),
+                h('option', { value: 'plan', selected: state.billingSetting === 'plan' }, 'A Claude plan'),
+                h('option', { value: 'api', selected: state.billingSetting === 'api' }, 'API billing'),
+            ),
+            h(
+                'span',
+                { class: 'desc' },
+                "How your Claude Code use is paid for. Automatic reads it from Claude Code's sign-in. A Claude plan (Pro, Max, Team, Enterprise) has usage limits and no charge per token; API billing charges per token and has no usage limits, so Headroom then hides the plan limits and the Limits tab, and shows what you're billed.",
+            ),
+        ),
         toggle(
-            'Refresh usage figures',
+            apiBilling() ? 'Refresh usage tips' : 'Refresh usage figures',
             s.refreshUsageMinutes > 0,
             // On goes back to the default (5 minutes).
             (v) => vscode.postMessage({ type: 'setOption', key: 'refreshUsageMinutes', value: v ? undefined : 0 }),
             [
-                `While you're using Claude Code, run its /usage in the background every ${s.refreshUsageMinutes > 0 ? s.refreshUsageMinutes : 5} minutes to update the plan-limit figures, and right after a limit stops a session. When you aren't using it, every 30 minutes. It uses no tokens and saves no session.`,
+                apiBilling()
+                    ? "Run Claude Code's /usage in the background once an hour for the Tips tab. It uses no tokens and saves no session."
+                    : `While you're using Claude Code, run its /usage in the background every ${s.refreshUsageMinutes > 0 ? s.refreshUsageMinutes : 5} minutes to update the plan-limit figures, and right after a limit stops a session. When you aren't using it, every 30 minutes. It uses no tokens and saves no session.`,
             ],
         ),
+        !apiBilling() &&
         h(
             'label',
             { class: 'setting text' },
@@ -260,15 +313,16 @@ function settingsSection() {
             ),
         ),
         ),
-        h('p', { class: 'desc' }, 'The settings for usage limits (continuing automatically, alerts and reminders) are on the Limits tab.'),
+        !apiBilling() && h('p', { class: 'desc' }, 'The settings for usage limits (continuing automatically, alerts and reminders) are on the Limits tab.'),
     );
 }
 
 // The plan price field's hint: the price Headroom uses when the field is empty.
 function planPlaceholder() {
     const plan = state.usage.models && state.usage.models.plan;
-    if (!plan || plan.fromSetting) return state.usage.snapshot && state.usage.snapshot.plan ? `No US price known for ${state.usage.snapshot.plan}` : '';
-    return `${plan.price} (${plan.name} plan)`;
+    const name = state.usage.snapshot && state.usage.snapshot.plan;
+    if (plan && plan.defaultPrice) return `${plan.defaultPrice} (${name} plan)`;
+    return name ? `No US price known for the ${name} plan` : '';
 }
 
 /** @param {any} l */
@@ -404,6 +458,8 @@ function money(amount, currency) {
  * @param {...(Node|null|false)} extra lines shown at the end of the group
  */
 function meterRow(w, ...extra) {
+    // The reset passed since the extension sent these figures: show it as reset until new ones come.
+    if (!w.hasReset && w.resetsAt !== null && w.resetsAt <= Date.now()) w = { ...w, hasReset: true, percent: 0, reachedAt: null };
     const sev = w.percent >= 90 ? 'critical' : w.percent >= 75 ? 'warning' : 'normal';
     const fill = h('div', { class: `meter-fill ${sev}` });
     fill.style.width = `${w.percent}%`;
@@ -1090,8 +1146,13 @@ let modelPeriod = 'week';
 // Dollars as the section shows them: cents under $100, whole dollars above.
 /** @param {number} x */
 function usd(x) {
-    if (Number.isInteger(x) || x >= 100) return `$${Math.round(x).toLocaleString()}`;
-    return money(x, 'USD');
+    return x >= 100 ? `$${Math.round(x).toLocaleString()}` : money(x, 'USD');
+}
+
+// A plan's price: whole dollars without cents ("$20"), as plans are priced.
+/** @param {number} x */
+function planUsd(x) {
+    return Number.isInteger(x) ? `$${x.toLocaleString()}` : money(x, 'USD');
 }
 
 /** @type {[string, string, string][]} each part of the cost: its key, name and colour class */
@@ -1125,16 +1186,16 @@ function modelsSection(m) {
     );
     // A month at this period's rate, against the plan's price. Not for today alone: one day says little about a month.
     let compare = null;
-    if (m.plan && p.key !== 'today' && p.coveredMs >= 2 * 24 * 3600_000 && p.cost > 0) {
+    if (!apiBilling() && m.plan && p.key !== 'today' && p.coveredMs >= 2 * 24 * 3600_000 && p.cost > 0) {
         const month = (p.cost * 30 * 24 * 3600_000) / p.coveredMs;
         const times = month / m.plan.price;
         const planName = m.plan.name ? `${m.plan.name} plan` : 'plan';
         compare = h(
             'div',
-            { class: 'compare', title: m.plan.fromSetting ? 'The plan price is the one you set in Settings.' : `${usd(m.plan.price)} is the ${planName}'s US price, billed monthly. Set your own in Settings.` },
+            { class: 'compare', title: m.plan.fromSetting ? 'The plan price is the one you set in Settings.' : `${planUsd(m.plan.price)} is the ${planName}'s US price, billed monthly. Set your own in Settings.` },
             `About ${usd(month)} a month at this rate: `,
             h('strong', {}, `${times >= 10 ? Math.round(times) : times.toFixed(1)}×`),
-            ` what your ${planName} costs (${usd(m.plan.price)}).`,
+            ` what your ${planName} costs (${planUsd(m.plan.price)}).`,
         );
     }
     const partsTotal = COST_PARTS.reduce((a, [k]) => a + p.parts[k], 0);
@@ -1150,7 +1211,7 @@ function modelsSection(m) {
     return h(
         'section',
         {},
-        sectionHead('Models and API cost', lastReply(), REPLY_TIP),
+        sectionHead(apiBilling() ? 'Cost' : 'Models and API cost', lastReply(), REPLY_TIP),
         h(
             'div',
             { class: 'group' },
@@ -1203,7 +1264,9 @@ function modelsSection(m) {
             h(
                 'p',
                 { class: 'desc chart-note' },
-                `What the same requests would cost on the Claude API, at Anthropic's list prices of ${m.pricesAsOf}. Your plan doesn't charge per token, so this is the value of your use, not a bill, and the comparison holds only if you'd use as much on the API.` +
+                (apiBilling()
+                    ? `About what Anthropic bills for these requests, at its list prices of ${m.pricesAsOf}. Your invoice can differ: discounts, the Batch API, fast mode, data residency and cloud providers' own prices aren't counted.`
+                    : `What the same requests would cost on the Claude API, at Anthropic's list prices of ${m.pricesAsOf}. Your plan doesn't charge per token, so this is the value of your use, not a bill, and the comparison holds only if you'd use as much on the API.`) +
                     (unpriced.length ? ` ${unpriced.map((/** @type {any} */ r) => r.name).join(', ')} ${unpriced.length === 1 ? 'has' : 'have'} no price here, so ${unpriced.length === 1 ? "it isn't" : "they aren't"} in the total.` : ''),
             ),
         ),
@@ -1277,7 +1340,12 @@ function biggestSection(rows) {
                         onclick: open,
                         onkeydown: (/** @type {KeyboardEvent} */ e) => (e.key === 'Enter' || e.key === ' ') && (e.preventDefault(), open()),
                     },
-                    h('div', { class: 'meter-head' }, h('span', { class: 'session-title' }, r.title), h('span', { class: 'spend-figure' }, pct(r.share * 100))),
+                    h(
+                        'div',
+                        { class: 'meter-head' },
+                        h('span', { class: 'session-title' }, r.title),
+                        h('span', { class: 'spend-figure' }, apiBilling() && typeof r.tokens[5] === 'number' ? `${usd(r.tokens[5])} · ${pct(r.share * 100)}` : pct(r.share * 100)),
+                    ),
                     h('div', { class: 'session-project' }, `${time} · ${r.subagent ? 'subagent' : requestKind(r)} · ${requestSize(r.tokens)}`),
                     bar,
                 );
@@ -1466,6 +1534,9 @@ function signInBanner() {
 
 function usageTab() {
     const snap = state.usage.snapshot;
+    if (apiBilling()) {
+        return [tokensSection(state.usage.days), spendSection(state.usage.spend, state.usage.days), modelsSection(state.usage.models), biggestSection(state.usage.biggest)];
+    }
     return [
         snap
             ? limitsSection(snap)
@@ -1507,6 +1578,7 @@ function tabBar() {
         ['limits', waiting ? `Limits (${waiting})` : 'Limits'],
         ['settings', 'Settings'],
     ];
+    if (apiBilling()) tabs.splice(3, 1);
     return h(
         'nav',
         { class: 'tabs', role: 'tablist' },
@@ -1519,12 +1591,11 @@ function tabBar() {
 function render() {
     if (!state) return;
     const app = /** @type {HTMLElement} */ (document.getElementById('app'));
-    const active = document.activeElement;
-    // Don't redraw under the user's typing in the text box.
-    if (active && active.tagName === 'INPUT' && /** @type {HTMLInputElement} */ (active).type === 'text') return;
     const scanning = state.scanning.total > 0;
     /** @type {(Node|null|false)[]} */
     let body;
+    // The Limits tab doesn't exist with API billing.
+    if (tab === 'limits' && apiBilling()) tab = 'usage';
     if (tab === 'usage') body = usageTab();
     else if (tab === 'cache') body = [cacheSection(state.usage.caches || []), contextSection(state.usage.contexts || [])];
     else if (tab === 'limits')
@@ -1554,7 +1625,7 @@ function render() {
     app.replaceChildren(
         ...[signInBanner()].filter((x) => x),
         tabBar(),
-        ...body.filter((x) => x),
+        ...body.filter(/** @returns {x is Node} */ (x) => !!x),
         h(
             'footer',
             {},

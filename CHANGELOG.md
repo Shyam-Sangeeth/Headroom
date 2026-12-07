@@ -2,6 +2,23 @@
 
 ## Unreleased
 
+- **Plans and API billing:** Headroom works out from Claude Code's sign-in whether you're on a Claude plan (Pro, Max,
+  Team, Enterprise) or API billing. With API billing it hides the plan limits, usage credits and the Limits tab, calls
+  the cost section **Cost** (about what Anthropic bills), shows each big request's cost, and runs /usage only hourly
+  for the tips. Team and Enterprise are named. A new **Billing** setting overrides the detection.
+
+- **Fixes:** the auto-continue hook now reads a Claude Code settings file saved with a byte-order mark (before, it
+  took auto-continue as off), and a slash command such as `/usage` typed while waiting no longer stops it from
+  continuing the session. When a limit resets, the panel redraws once instead of every second until new figures
+  come. The weekly run-out alert says "at your usual pace" when it uses the forecast. Two VS Code windows can no
+  longer both start the background /usage run. Old alert and reminder markers are deleted after 30 days, and
+  a running /usage stops when VS Code closes. The panel isn't rebuilt while it's hidden. A period menu no longer
+  closes by itself while Claude Code is working: new figures wait until you've chosen. A session file that fails to
+  read partway is no longer counted twice.
+- **Less disk writing:** the scan cache (about 0.5 MB) moved from VS Code's shared extension state to a file of its
+  own, saved at most every 2 minutes instead of seconds after every reply. A refresh setting under a minute counts
+  as a minute.
+
 - **Context windows:** the Cache tab lists each conversation used in the last 7 days with how full its context
   window is, its model and when it was last used.
 - **Limit settings moved to the Limits tab:** continuing automatically at usage limit, limit alerts, the reset

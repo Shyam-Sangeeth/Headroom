@@ -7,7 +7,8 @@ const path = require('path');
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'headroom-test-'));
 process.env.CLAUDE_CONFIG_DIR = dir;
-const { Scanner, kindOfTool, tokensOf, topOf, modelsOf } = require('../out/scanner');
+const { Scanner, kindOfTool, tokensOf, topOf, modelsOf, readLines } = require('../out/scanner');
+const { Readable } = require('stream');
 
 test.after(() => fs.rmSync(dir, { recursive: true, force: true }));
 
@@ -116,4 +117,45 @@ test('sorts tools into kinds', () => {
     assert.equal(kindOfTool('Bash', {}), 'shell');
     assert.equal(kindOfTool('mcp__rea__open_binary', {}), 'mcp:rea');
     assert.equal(kindOfTool('Skill', { skill: 'dataviz' }), 'skill:dataviz');
+});
+
+test('readLines: complete lines only, and how far a failed read got', async () => {
+    const file = path.join(dir, 'lines.txt');
+    fs.writeFileSync(file, ['one', 'two', 'three'].join(String.fromCharCode(10)));
+    const seen = [];
+    assert.deepEqual(await readLines(file, 0, (l) => seen.push(l.toString())), { offset: 8, complete: true });
+    assert.deepEqual(seen, ['one', 'two'], 'the unfinished last line waits');
+    assert.deepEqual(await readLines(path.join(dir, 'missing.txt'), 5, () => {}), { offset: 5, complete: false });
+
+    // A read that fails after two lines: their offset is kept, so they aren't read (and counted) again.
+    const real = fs.createReadStream;
+    fs.createReadStream = () => {
+        const r = new Readable({ read() {} });
+        r.push(Buffer.from(['a', 'bb', 'ccc'].join(String.fromCharCode(10))));
+        setImmediate(() => r.destroy(new Error('EBUSY')));
+        return r;
+    };
+    try {
+        const got = [];
+        assert.deepEqual(await readLines(file, 0, (l) => got.push(l.toString())), { offset: 5, complete: false });
+        assert.deepEqual(got, ['a', 'bb']);
+    } finally {
+        fs.createReadStream = real;
+    }
+});
+
+test('the scan cache is saved when the scanner stops, not after every read', async () => {
+    const file = path.join(dir, 'projects', 'C--proj', 'saves.jsonl');
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, JSON.stringify(typed(0, 'hi')) + String.fromCharCode(10));
+    const saves = [];
+    const s = new Scanner(() => undefined, (data) => saves.push(data));
+    await new Promise((resolve) => {
+        s.on('progress', () => s.progress.total === 0 && s.all().some((f) => f.sessionId === 'saves') && resolve());
+        s.start();
+    });
+    assert.equal(saves.length, 0, 'not saved straight after the read');
+    s.dispose();
+    assert.equal(saves.length, 1, 'saved once when it stops');
+    assert.ok(saves[0].sessions.some((f) => f.sessionId === 'saves'));
 });

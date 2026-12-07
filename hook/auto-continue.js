@@ -4,13 +4,13 @@
 // Claude Code runs hooks in every session, the panel's included, and an asyncRewake hook that exits with code 2
 // wakes Claude even when the session is idle. So this script:
 //   1. gives up unless the error is rate_limit and autoContinueAtUsageLimit is on in ~/.claude/settings.json
-//      (the switch in Headroom's Settings tab);
+//      (the switch in Headroom's Limits tab);
 //   2. reads the reset time from the limit record in the session's own file (quotaLimits.resetsAt);
 //   3. sleeps until 90 seconds after the reset (it gives up on waits over 8 hours, such as a weekly limit);
 //   4. gives up if the session went on meanwhile (you typed, or something else continued it);
 //   5. otherwise exits with code 2: its message reaches Claude, which continues the task.
 // Each step is logged to auto-continue.log beside this script.
-// Headroom's Settings switch copies this file to ~/.claude/headroom and adds the hook to ~/.claude/settings.json
+// Headroom's switch copies this file to ~/.claude/headroom and adds the hook to ~/.claude/settings.json
 // (src/autoContinueHook.ts). It runs on VS Code's own program with ELECTRON_RUN_AS_NODE=1, or on Node.js, so it
 // must stay plain Node.js with no dependencies.
 
@@ -44,7 +44,9 @@ function readStdin() {
 function autoContinueOn() {
     const dir = process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude');
     try {
-        return JSON.parse(fs.readFileSync(path.join(dir, 'settings.json'), 'utf8')).autoContinueAtUsageLimit === true;
+        // A file saved with a byte-order mark (some Windows editors add one) is still JSON.
+        const text = fs.readFileSync(path.join(dir, 'settings.json'), 'utf8').replace(/^\uFEFF/, '');
+        return JSON.parse(text).autoContinueAtUsageLimit === true;
     } catch {
         return false;
     }
@@ -83,7 +85,20 @@ function lastLimit(file) {
     return null;
 }
 
-// Whether the session went on after the limit record: a message of the user's or a reply from Claude.
+function textOf(content) {
+    if (typeof content === 'string') return content;
+    if (Array.isArray(content)) return content.map((c) => (c && typeof c.text === 'string' ? c.text : '')).join(' ');
+    return '';
+}
+
+// A slash command and its output (such as /usage while waiting) are saved as user records, but don't take the task on.
+function isCommand(r) {
+    const text = textOf(r.message && r.message.content).trimStart();
+    return text.startsWith('<command-') || text.startsWith('<local-command');
+}
+
+// Whether the session went on after the limit record: a message of the user's or a reply from Claude. The same rule
+// as Headroom's Limits tab (src/scanner.ts).
 function continuedSince(file, uuid) {
     const recs = tailRecords(file);
     const at = recs.findIndex((r) => r && r.uuid === uuid);
@@ -92,7 +107,7 @@ function continuedSince(file, uuid) {
         (r) =>
             r &&
             !r.isSidechain &&
-            ((r.type === 'user' && !r.isMeta) || (r.type === 'assistant' && r.message && r.message.model !== '<synthetic>')),
+            ((r.type === 'user' && !r.isMeta && !isCommand(r)) || (r.type === 'assistant' && r.message && r.message.model !== '<synthetic>')),
     );
 }
 

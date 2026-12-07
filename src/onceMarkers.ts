@@ -16,6 +16,29 @@ export class OnceMarkers {
         return fs.existsSync(this.file(id));
     }
 
+    // Deletes markers older than `maxAgeMs`: their alerts and reminders can't come again.
+    prune(maxAgeMs: number, now = Date.now()): number {
+        let removed = 0;
+        let names: string[] = [];
+        try {
+            names = fs.readdirSync(this.dir);
+        } catch {
+            return 0;
+        }
+        for (const n of names) {
+            const f = path.join(this.dir, n);
+            try {
+                if (now - fs.statSync(f).mtimeMs > maxAgeMs) {
+                    fs.unlinkSync(f);
+                    removed++;
+                }
+            } catch {
+                // Gone already, or in use: the next start tries again.
+            }
+        }
+        return removed;
+    }
+
     // True for the first caller only, in any window.
     claim(id: string): boolean {
         try {

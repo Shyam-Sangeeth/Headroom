@@ -1,4 +1,4 @@
-import { spawn } from 'child_process';
+import { ChildProcess, spawn } from 'child_process';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
@@ -20,13 +20,17 @@ export class UsageRefresher {
     lastRunAt = 0;
     lastError: string | null = null;
     private readonly lockFile: string;
+    private child: ChildProcess | undefined;
 
-    constructor(private readonly storageDir: string, private readonly onChange: () => void) {
+    // `apiBilling`: with API billing there are no plan-limit figures, so it runs only for /usage's tips.
+    constructor(private readonly storageDir: string, private readonly onChange: () => void, private readonly apiBilling: () => boolean = () => false) {
         this.lockFile = path.join(storageDir, 'usage-refresh.lock');
     }
 
+    // 0 turns it off; anything else is at least a minute, so a fraction can't make it ask Anthropic every minute.
     private minutes(): number {
-        return Math.max(0, vscode.workspace.getConfiguration('headroom').get<number>('refreshUsageMinutes', 5));
+        const m = Number(vscode.workspace.getConfiguration('headroom').get<number>('refreshUsageMinutes', 5)) || 0;
+        return m <= 0 ? 0 : Math.max(1, m);
     }
 
     // Claude Code's program: the copy inside the Claude Code extension, or `claude` on the PATH.
@@ -39,14 +43,24 @@ export class UsageRefresher {
         return 'claude';
     }
 
-    // Only one VS Code window runs it, and not more often than the set minutes: the first to take the lock file.
+    // Only one VS Code window runs it, and not more often than the set minutes: the first to take the lock file. A
+    // stale lock is moved aside before it's taken again: when two windows find it stale at once, only one move works.
     private claim(intervalMs: number): boolean {
+        let age: number | null = null;
         try {
-            const age = Date.now() - fs.statSync(this.lockFile).mtimeMs;
-            if (age < intervalMs) return false;
-            fs.unlinkSync(this.lockFile);
+            age = Date.now() - fs.statSync(this.lockFile).mtimeMs;
         } catch {
             // No lock yet.
+        }
+        if (age !== null) {
+            if (age < intervalMs) return false;
+            const aside = `${this.lockFile}.${process.pid}`;
+            try {
+                fs.renameSync(this.lockFile, aside);
+                fs.unlinkSync(aside);
+            } catch {
+                return false; // another window took it first
+            }
         }
         try {
             fs.mkdirSync(this.storageDir, { recursive: true });
@@ -67,7 +81,7 @@ export class UsageRefresher {
         const interval = minutes * 60_000;
         const report = readUsageReport(this.storageDir);
         const maxAge = fetchedAt !== null && lastReplyAt <= fetchedAt ? Math.max(interval, IDLE_MINUTES * 60_000) : interval;
-        const figuresFresh = fetchedAt !== null && Date.now() - fetchedAt < maxAge;
+        const figuresFresh = this.apiBilling() || (fetchedAt !== null && Date.now() - fetchedAt < maxAge);
         const reportFresh = report !== null && Date.now() - report.at < REPORT_MAX_AGE_MS;
         if (figuresFresh && reportFresh) return;
         if (!this.claim(interval)) return;
@@ -76,8 +90,13 @@ export class UsageRefresher {
 
     // For a new limit stop: runs at once, but not more than once a minute across all windows.
     runNow(): void {
-        if (this.minutes() === 0 || this.running) return;
+        if (this.minutes() === 0 || this.running || this.apiBilling()) return;
         if (this.claim(60_000)) this.run();
+    }
+
+    // VS Code is closing the window: stop a run still going.
+    dispose(): void {
+        this.child?.kill();
     }
 
     run(): void {
@@ -91,6 +110,7 @@ export class UsageRefresher {
             this.running = false;
             this.lastError = error;
             clearTimeout(timer);
+            this.child = undefined;
             this.onChange();
         };
         // No shell: a shell such as Git Bash would turn "/usage" into a file path.
@@ -101,6 +121,7 @@ export class UsageRefresher {
             windowsHide: true,
             stdio: ['ignore', 'pipe', 'pipe'],
         });
+        this.child = child;
         const timer = setTimeout(() => {
             child.kill();
             done('Claude Code took too long to answer.');

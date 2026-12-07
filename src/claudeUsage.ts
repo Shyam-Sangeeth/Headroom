@@ -35,11 +35,49 @@ function configPath(): string {
     return dir ? path.join(dir, '.claude.json') : path.join(os.homedir(), '.claude.json');
 }
 
-const PLANS: Record<string, string> = {
+// The plan's name: by its rate-limit tier where that tells the Max sizes apart, else by the organization's type. Both
+// are in ~/.claude.json's oauthAccount; Claude Code's own program maps these four types to its plans (checked in
+// 2.1.337 on 2026-12-07).
+const TIERS: Record<string, string> = {
     default_claude_ai: 'Pro',
     default_claude_max_5x: 'Max 5x',
     default_claude_max_20x: 'Max 20x',
 };
+const PLAN_TYPES: Record<string, string> = {
+    claude_pro: 'Pro',
+    claude_max: 'Max',
+    claude_team: 'Team',
+    claude_enterprise: 'Enterprise',
+};
+
+function planOf(cfg: any): string | null {
+    const o = cfg?.oauthAccount;
+    return TIERS[o?.organizationRateLimitTier] ?? PLAN_TYPES[o?.organizationType] ?? null;
+}
+
+// How Claude Code is paid for: a Claude plan (Pro, Max, Team, Enterprise: usage limits, no charge per token), or API
+// billing (an Anthropic Console account or an API key: charged per token, no usage limits).
+export type Billing = 'plan' | 'api';
+
+export interface Account {
+    billing: Billing;
+    plan: string | null;
+}
+
+// From ~/.claude.json: signed in with a Claude plan when its organization is one of the plan types, or when Claude
+// Code has saved plan-limit figures (which only plans have). Otherwise API billing. Without the file at all (Claude
+// Code not set up yet), a plan, so nothing is hidden.
+export function readAccount(): Account {
+    let cfg: any;
+    try {
+        cfg = JSON.parse(fs.readFileSync(configPath(), 'utf8'));
+    } catch {
+        return { billing: 'plan', plan: null };
+    }
+    const plan = planOf(cfg);
+    if (plan || cfg?.cachedUsageUtilization) return { billing: 'plan', plan };
+    return { billing: 'api', plan: null };
+}
 
 function windowOf(label: string, w: any): LimitWindow | null {
     if (!w || typeof w !== 'object') return null;
@@ -91,7 +129,7 @@ export function readUsage(): UsageSnapshot | null {
 
     return {
         fetchedAt: cached.fetchedAtMs,
-        plan: PLANS[cfg?.oauthAccount?.organizationRateLimitTier] ?? null,
+        plan: planOf(cfg),
         fiveHour: windowOf('5-hour limit', u.five_hour),
         weekly: windowOf('Weekly limit', u.seven_day),
         modelWeekly,

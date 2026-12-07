@@ -90,13 +90,24 @@
         "headroom.limitAlerts": {
           "type": "boolean",
           "default": true,
-          "description": "Show a notification when the 5-hour or weekly limit reaches 75% and 90%, and when it will run out within 30 minutes at your current pace."
+          "description": "Show a notification when the 5-hour or weekly limit reaches 75% and 90%, and when it will run out within 30 minutes at your pace (for the weekly limit, your usual week once there are 2 weeks of history)."
         },
         "headroom.refreshUsageMinutes": {
           "type": "number",
           "default": 5,
           "minimum": 0,
           "description": "While you're using Claude Code, run its /usage in the background when the plan-limit figures are older than this many minutes, to update them. When you haven't used it since the last check, it waits 30 minutes. It uses no tokens and saves no session. 0 turns it off."
+        },
+        "headroom.billing": {
+          "type": "string",
+          "enum": ["auto", "plan", "api"],
+          "enumDescriptions": [
+            "Work it out from Claude Code's sign-in: a Claude plan account, or else API billing.",
+            "A Claude plan (Pro, Max, Team or Enterprise): usage limits, no charge per token.",
+            "API billing (an Anthropic Console account or an API key): charged per token, no usage limits."
+          ],
+          "default": "auto",
+          "description": "How your Claude Code use is paid for. With API billing, Headroom hides the plan limits, usage credits and the Limits tab, and shows Models and API cost as your cost. Set it if the automatic choice is wrong, for example when you're signed in to a plan but Claude Code uses an API key."
         },
         "headroom.planPrice": {
           "type": "number",

@@ -90,6 +90,13 @@ test('alerts at 75% and 90%, keyed by window, not for a reached limit', () => {
     assert.deepEqual(limitAlerts(null, now), []);
 });
 
+test('the run-out alert says which pace it uses', () => {
+    const [current] = limitAlerts(limits({ fiveHour: win({ runsOutAt: now + 20 * MIN }) }), now);
+    assert.match(current.message, /^At your current pace/);
+    const [usual] = limitAlerts(limits({ weekly: win({ label: 'Weekly limit', runsOutAt: now + 20 * MIN, forecast: {} }) }), now);
+    assert.match(usual.message, /^At your usual pace/);
+});
+
 test('an alert when the pace runs the limit out within 30 minutes', () => {
     const keys = (runsOutAt) => limitAlerts(limits({ fiveHour: win({ runsOutAt }) }), now).map((a) => a.key.split(':').pop());
     assert.deepEqual(keys(now + 20 * MIN), ['runout']);
@@ -140,6 +147,17 @@ test('biggest requests: merged across files, with the session and the share of t
     ], 'the request from 9 days ago is outside the period');
     assert.equal(rows[0].share, 0.1);
     assert.equal(rows[0].gapMs, 2 * HOUR);
+});
+
+test('old markers are pruned, recent ones kept', () => {
+    const m = new OnceMarkers(path.join(dir, 'prune'));
+    m.claim('old');
+    m.claim('new');
+    const old = path.join(dir, 'prune', 'old');
+    fs.utimesSync(old, new Date(now - 40 * DAY), new Date(now - 40 * DAY));
+    assert.equal(m.prune(30 * DAY, now), 1);
+    assert.equal(m.has('old'), false);
+    assert.equal(m.has('new'), true);
 });
 
 test('a once-only marker is claimed by the first caller only', () => {

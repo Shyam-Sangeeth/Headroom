@@ -15,10 +15,29 @@ Headroom is an independent extension. It isn't made or supported by Anthropic.
 ## Requirements
 
 - VS Code 1.95 or later.
-- Claude Code, signed in with a Claude plan (Pro or Max). Headroom reads what Claude Code saves on your computer.
+- Claude Code, with a Claude plan (Pro, Max, Team or Enterprise) or API billing (see below). Headroom reads what
+  Claude Code saves on your computer.
 - Windows. Headroom is written to work on macOS and Linux too, but hasn't been tested there yet.
 - Node.js isn't needed. If **Continue automatically at usage limit** says it can't run its hook, install Node.js
   from [nodejs.org](https://nodejs.org) and turn the switch on again.
+
+## Plans and API billing
+
+Headroom works out from Claude Code's sign-in how your use is paid for, and shows what fits:
+
+- **A Claude plan** (Pro, Max 5x, Max 20x, Team, Enterprise) has usage limits and no charge per token. Everything below
+  applies. Each plan's limits come from the percentages Anthropic reports for it, so the estimates fit any plan's
+  size. Max plans can also have weekly limits per model (Opus, Sonnet), each with its own bar. **Models and API cost**
+  compares your use with your plan's price: Pro $20, Max 5x $100, Max 20x $200. Team and Enterprise have no fixed
+  price, so the comparison shows once you set yours in **Settings**.
+- **API billing** (an Anthropic Console account or an API key) charges per token and has no usage limits. The plan
+  limits, usage credits and the Limits tab are hidden, and so are the alerts, reminders and the status bar countdown.
+  The cost section is called **Cost** and shows about what Anthropic bills, at its list prices (your invoice can
+  differ with discounts, the Batch API, fast mode or a cloud provider's prices). **Biggest requests** shows each
+  request's cost too. The background `/usage` run only fetches the Tips tab's tips, once an hour.
+
+If Headroom gets it wrong, for example when you're signed in to a plan but Claude Code uses an API key, set
+**Billing** in Settings.
 
 ## Usage
 
@@ -60,8 +79,9 @@ Headroom is an independent extension. It isn't made or supported by Anthropic.
   adds what you used in the same days and hours of your last 2 to 4 weeks to what you've used so far, for example
   "At your usual pace, this limit reaches about 94% by the reset (88 to 100%)". When your busiest past week would run
   it out, a second sentence says when. On the chart, a shaded band runs from your quietest past week to your busiest,
-  with the typical one dashed through it, and small bars below show your usual Monday to Sunday. The limit alert
-  "runs out at your current pace" then uses the typical week too, so it fires less often on a single busy evening.
+  with the typical one dashed through it, and small bars below show your usual Monday to Sunday. The weekly limit's
+  run-out alert then uses the typical week too ("At your usual pace, …"), so it fires less often on a single busy
+  evening.
   Claude Code deletes session files after 30 days by default, so 4 weeks is as far back as it can look.
 - **Usage credits.** Whether credits are on, and what you spent this month. Credits pay for use past your plan
   limits. When credits are on and have a monthly cap, a bar shows how much of the cap is used.
@@ -216,7 +236,8 @@ started with `asyncRewake` can wake an idle session. So Headroom adds a `StopFai
 1. Gives up unless the stop was a usage limit and `autoContinueAtUsageLimit` is on.
 2. Reads the reset time from the limit record in the session's own file.
 3. Sleeps until 90 seconds after the reset. It gives up on waits over 8 hours, such as a weekly limit.
-4. Gives up if the session went on meanwhile, for example because you typed.
+4. Gives up if the session went on meanwhile, for example because you typed. A slash command such as `/usage`
+   doesn't count.
 5. Otherwise wakes Claude with "Your Claude usage limit has reset. Continue the task you were working on…".
 
 It logs each step to `~/.claude/headroom/auto-continue.log`. Each continue uses your plan like any other message.
@@ -260,6 +281,8 @@ workspace.
 
 ## Settings
 
+- **Billing** (`headroom.billing`): Automatic (the default), A Claude plan, or API billing. See
+  [Plans and API billing](#plans-and-api-billing).
 - **Refresh usage figures** (`headroom.refreshUsageMinutes`, 5 by default, 0 for off). Claude Code saves the
   plan-limit figures only when it checks your usage, about every half hour. While you're using Claude Code, the
   dashboard keeps them at most 5 minutes behind; when you haven't used it since the last check, it checks every 30
@@ -302,6 +325,8 @@ How it reads the session files:
 - The first time, it reads all the files in the background. That took about 3 seconds for 1.4 GB of session data.
 - It remembers what it read in each file, so later it reads only the lines a session adds. It follows the files as
   Claude Code writes them, and checks every file once a minute in case it missed a change.
+- What it remembers is saved in its own storage folder (`scan-cache.json`, about 0.5 MB here) every 2 minutes at
+  most, and when VS Code closes, so the next start doesn't read everything again.
 - **Rescan** in the footer, or **Headroom: Rescan Sessions**, reads everything again.
 
 ## Building
@@ -326,5 +351,5 @@ Helper scripts in `tools/`:
 
 - `scan-test.js` runs the scanner over your session files outside VS Code and prints every limit it finds. Run it
   with `node tools/scan-test.js` after `npm run compile`.
-- `screenshot.ps1` redraws the four screenshots in `docs/screenshots/` from the sample data in
+- `screenshot.ps1` redraws the five screenshots in `docs/screenshots/` from the sample data in
   `tools/preview.html`.

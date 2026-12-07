@@ -1,6 +1,6 @@
 // What the Usage tab shows, the limit alerts and the cache warning, put together from the session files and the
 // saved figures. Doesn't import vscode, so the tests can run it.
-import { SessionFile, Tokens, tokensOf, topOf } from './scanner';
+import { BigRequest, SessionFile, Tokens, tokensOf, topOf } from './scanner';
 import { UsageSnapshot } from './claudeUsage';
 import { UsageReport } from './usageReport';
 import { activeStops, cacheStates, CacheState, DAY, HOUR, limitWindowKey, ModelSpend, projectOf, spendByKind, spendByModel, spendBySession, sumTokens, used, windowView, WindowView } from './usageMath';
@@ -98,13 +98,16 @@ export interface BigRequestView {
 // The largest single requests from `from` to `to`, each with its share of all the tokens used then.
 export function biggestRequests(files: SessionFile[], buckets: Map<number, Tokens>, from: number, to: number, home: string, n = 8): BigRequestView[] {
     const total = used(sumTokens(buckets, from, to));
-    const out: BigRequestView[] = [];
-    for (const f of files) {
-        for (const r of topOf(f)) {
-            if (r.at < from || r.at >= to) continue;
+    const candidates: { f: SessionFile; r: BigRequest }[] = [];
+    for (const f of files) for (const r of topOf(f)) if (r.at >= from && r.at < to) candidates.push({ f, r });
+    // The session's name and folder only for the ones shown.
+    return candidates
+        .sort((a, b) => used(b.r.tokens) - used(a.r.tokens))
+        .slice(0, n)
+        .map(({ f, r }) => {
             const group = files.filter((x) => x.sessionId === f.sessionId);
             const main = group.find((x) => x.kind === 'session');
-            out.push({
+            return {
                 sessionId: f.sessionId,
                 title: (main && (main.customTitle || main.aiTitle || main.lastPrompt)) || 'Untitled session',
                 project: projectOf(group, home),
@@ -115,10 +118,8 @@ export function biggestRequests(files: SessionFile[], buckets: Map<number, Token
                 tokens: r.tokens,
                 used: used(r.tokens),
                 share: total > 0 ? used(r.tokens) / total : 0,
-            });
-        }
-    }
-    return out.sort((a, b) => b.used - a.used).slice(0, n);
+            };
+        });
 }
 
 export interface ModelPeriod {
@@ -163,10 +164,11 @@ export function modelsView(files: SessionFile[], buckets: Map<number, Tokens>, s
         };
     });
     const planName = snap?.plan ?? null;
-    const price = planPriceSetting > 0 ? planPriceSetting : planName ? PLAN_PRICES[planName] ?? null : null;
+    const defaultPrice = planName ? PLAN_PRICES[planName] ?? null : null;
+    const price = planPriceSetting > 0 ? planPriceSetting : defaultPrice;
     return {
         periods,
-        plan: price ? { name: planName, price, fromSetting: planPriceSetting > 0 } : null,
+        plan: price ? { name: planName, price, fromSetting: planPriceSetting > 0, defaultPrice } : null,
         pricesAsOf: PRICES_AS_OF,
     };
 }
@@ -223,7 +225,8 @@ export function limitAlerts(limits: LimitsView | null, now: number): LimitAlert[
         else if (w.percent >= 75) out.push({ key: `${windowKey}:75`, message: `Your Claude ${name} is ${w.percent}% used. It ${resets}.` });
         if (w.runsOutAt !== null && w.runsOutAt - now <= 30 * 60_000 && w.runsOutAt > now) {
             const at = new Date(w.runsOutAt).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
-            out.push({ key: `${windowKey}:runout`, message: `At your current pace, your Claude ${name} runs out at about ${at}, before it ${resets}.` });
+            const pace = w.forecast ? 'At your usual pace' : 'At your current pace';
+            out.push({ key: `${windowKey}:runout`, message: `${pace}, your Claude ${name} runs out at about ${at}, before it ${resets}.` });
         }
     }
     return out;

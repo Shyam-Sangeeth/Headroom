@@ -125,6 +125,16 @@ test('hook: wakes Claude (exit 2) once the limit has reset', () => {
     assert.match(r.stderr, /usage limit has reset/);
 });
 
+test('hook: reads a settings file saved with a byte-order mark', () => {
+    write({ autoContinueAtUsageLimit: true });
+    hook.installHook(SOURCE);
+    const entry = ourGroups(read())[0].hooks[0];
+    fs.writeFileSync(SETTINGS, '﻿' + fs.readFileSync(SETTINGS, 'utf8'));
+    const input = stop(session([prompt, limitRecord(Date.now() - 2 * 60_000)]));
+    const r = spawnSync(entry.command, entry.args, { input: JSON.stringify(input), encoding: 'utf8', timeout: 60_000, env: process.env });
+    assert.equal(r.status, 2, 'it still wakes Claude');
+});
+
 test('hook: stays quiet when the switch is off', () => {
     const r = runHook(stop(session([prompt, limitRecord(Date.now() - 2 * 60_000)])), false);
     assert.equal(r.status, 0);
@@ -133,6 +143,13 @@ test('hook: stays quiet when the switch is off', () => {
 test('hook: stays quiet when the session already went on', () => {
     const r = runHook(stop(session([prompt, limitRecord(Date.now() - 2 * 60_000), { type: 'user', uuid: 'u2', message: { role: 'user', content: 'go on' } }])));
     assert.equal(r.status, 0);
+});
+
+test("hook: a slash command while waiting (such as /usage) doesn't count as going on", () => {
+    const command = { type: 'user', uuid: 'u3', message: { role: 'user', content: '<command-name>/usage</command-name>' } };
+    const output = { type: 'user', uuid: 'u4', message: { role: 'user', content: '<local-command-stdout>Current session: 3% used</local-command-stdout>' } };
+    const r = runHook(stop(session([prompt, limitRecord(Date.now() - 2 * 60_000), command, output])));
+    assert.equal(r.status, 2);
 });
 
 test('hook: doesn\'t wait more than 8 hours', () => {
