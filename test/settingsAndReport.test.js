@@ -9,7 +9,7 @@ const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'headroom-test-'));
 process.env.CLAUDE_CONFIG_DIR = dir;
 const settings = require('../out/claudeSettings');
 const { readUsage, readAccount } = require('../out/claudeUsage');
-const { parseUsageReport } = require('../out/usageReport');
+const { parseUsageReport, signInRecheck } = require('../out/usageReport');
 const FILE = path.join(dir, 'settings.json');
 
 test.after(() => fs.rmSync(dir, { recursive: true, force: true }));
@@ -131,4 +131,13 @@ test('the account: each Claude plan, or API billing', () => {
     // No config file at all: Claude Code isn't set up yet, so nothing is hidden.
     fs.rmSync(path.join(dir, '.claude.json'));
     assert.deepEqual(readAccount(), { billing: 'plan', plan: null });
+});
+
+test('a sign-in warning is checked again once ~/.claude.json has changed since the report', () => {
+    const warned = { at: 1_000_000, signInWarning: 'this sign-in ends between 2026-12-20 and 2026-12-23', periods: [] };
+    assert.equal(signInRecheck(warned, 1_000_000 + 60_000), true, 'signed in again since');
+    assert.equal(signInRecheck(warned, 1_000_000 + 500), false, "the run's own write of the file");
+    assert.equal(signInRecheck(warned, 900_000), false, 'nothing changed since');
+    assert.equal(signInRecheck({ ...warned, signInWarning: null }, 2_000_000), false, 'no warning, no hurry');
+    assert.equal(signInRecheck(null, 2_000_000), false);
 });

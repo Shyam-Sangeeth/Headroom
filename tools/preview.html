@@ -174,11 +174,12 @@
       curve: [...w.curve.filter(([t]) => t < hitAt), [hitAt, 100], [Date.now(), 100]] });
   }
   // ?section=1,2: only those sections of the tab (counted from 1), for the README's per-section screenshots; &nav=on
-  // keeps the tab bar too.
+  // keeps the tab bar too, and &banner=on the sign-in banner (section=0&banner=on: the banner alone).
   const only = new URLSearchParams(location.search).get('section');
   if (only) {
-    const keep = only.split(',').map((n) => `section:nth-of-type(${Number(n)})`);
+    const keep = only.split(',').filter((n) => Number(n) > 0).map((n) => `section:nth-of-type(${Number(n)})`);
     if (new URLSearchParams(location.search).get('nav') === 'on') keep.push('nav');
+    if (new URLSearchParams(location.search).get('banner') === 'on') keep.push('.banner');
     const style = document.createElement('style');
     style.textContent = `#app > :not(${keep.join(', ')}) { display: none; } #app { padding-bottom: 4px; }`;
     document.head.append(style);

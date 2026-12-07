@@ -646,7 +646,8 @@ function limitChart(w) {
             { class: 'legend' },
             // Each key stays on one line with its label when the legend wraps.
             h('span', { class: 'legend-item' }, h('span', { class: 'key key-line' }), 'Used'),
-            f ? h('span', { class: 'legend-item' }, h('span', { class: 'key key-band' }), 'Your usual week') : null,
+            f ? h('span', { class: 'legend-item' }, h('span', { class: 'key key-dash' }), 'Typical week') : null,
+            f ? h('span', { class: 'legend-item' }, h('span', { class: 'key key-band' }), 'Quietest to busiest') : null,
             !f && w.projection ? h('span', { class: 'legend-item' }, h('span', { class: 'key key-dash' }), 'Projected at your current pace') : null,
             runsOut ? h('span', { class: 'legend-item' }, h('span', { class: 'key key-out' }), `Limit reached ${aboutAt(endT)}`) : null,
             w.reachedAt ? h('span', { class: 'legend-item' }, h('span', { class: 'key key-out' }), `Limit reached ${at(w.reachedAt)}`) : null,
@@ -735,7 +736,7 @@ function forecastLines(w) {
             'div',
             { class: 'usual-week', role: 'img', 'aria-label': `Your usual day, from the last ${f.weeks} weeks: ${f.usualDays.map((/** @type {number} */ v, /** @type {number} */ i) => `${names[i]} ${pct(Math.round(v))}`).join(', ')}` },
             ...f.usualDays.map((/** @type {number} */ v, /** @type {number} */ i) => {
-                const bar = h('div', { class: 'usual-bar', title: `${names[i]}: about ${pct(Math.round(v * 10) / 10)} of the limit` });
+                const bar = h('div', { class: 'usual-bar', title: `${names[i]}: about ${pct(Math.round(v * 10) / 10)} of the limit on a typical ${names[i]}` });
                 bar.style.height = `${Math.max(2, (v / top) * 100)}%`;
                 return h('div', { class: 'usual-day' }, h('div', { class: 'usual-track' }, bar), h('div', { class: 'usual-name' }, names[i]));
             }),
@@ -1528,7 +1529,11 @@ function signInBanner() {
         when ? `It ends ${when}. ` : `${r.signInWarning} `,
         'Sign in again before then: run ',
         h('code', {}, 'claude auth login'),
-        ' in a terminal, or sign out and back in from the Claude Code panel.',
+        ' in a terminal, or sign out and back in from the Claude Code panel. ',
+        // Headroom checks again by itself soon after you sign in; this checks now.
+        state.refresh && state.refresh.running
+            ? h('span', { class: 'quiet' }, 'Checking…')
+            : h('a', { href: '#', onclick: (/** @type {Event} */ e) => (e.preventDefault(), vscode.postMessage({ type: 'checkUsage' })) }, 'Check again'),
     );
 }
 

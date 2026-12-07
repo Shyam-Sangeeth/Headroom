@@ -5,9 +5,10 @@ $root = Split-Path $PSScriptRoot -Parent
 $chrome = @("$env:ProgramFiles\Google\Chrome\Application\chrome.exe", "${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe") | Where-Object { Test-Path $_ } | Select-Object -First 1
 $dir = Join-Path $root 'docs\screenshots'
 New-Item -ItemType Directory -Force $dir | Out-Null
-$preview = ([Uri](Join-Path $root 'tools\preview.html')).AbsoluteUri
+$pages = @{ preview = ([Uri](Join-Path $root 'tools\preview.html')).AbsoluteUri; notifications = ([Uri](Join-Path $root 'tools\notifications.html')).AbsoluteUri }
 
-# Name, and the preview's query: the tab, and which of its sections (see preview.html).
+# Name, the page's query, and the page: preview.html (the panel: the tab, and which of its sections) unless it says
+# notifications.html (VS Code's notifications and status bar items, drawn with Headroom's texts).
 $shots = @(
     @('overview', 'tab=usage&section=1&nav=on'),
     @('tokens', 'tab=usage&section=3'),
@@ -19,7 +20,11 @@ $shots = @(
     @('tips', 'tab=tips&section=1'),
     @('limits', 'tab=limits&section=1,3'),
     @('limit-settings', 'tab=limits&section=2'),
-    @('settings', 'tab=settings&section=1')
+    @('settings', 'tab=settings&section=1'),
+    @('signin-banner', 'tab=usage&section=0&banner=on'),
+    @('notification-alert', 'shot=alert', 'notifications'),
+    @('notification-reminder', 'shot=reminder', 'notifications'),
+    @('statusbar', 'shot=statusbar', 'notifications')
 )
 
 # Cuts off the rows of plain background below the content, keeping a small margin.
@@ -45,9 +50,10 @@ function Limit-ToContent([string]$file) {
 }
 
 foreach ($shot in $shots) {
-    $name, $query = $shot
+    $name = $shot[0]; $query = $shot[1]
+    $page = if ($shot.Count -gt 2) { $pages[$shot[2]] } else { $pages.preview }
     $out = Join-Path $dir "$name.png"
-    & $chrome --headless=new --disable-gpu --hide-scrollbars --force-device-scale-factor=2 --window-size=340,2400 --allow-file-access-from-files --virtual-time-budget=2000 --screenshot="$out" "$preview`?$query" 2>$null | Out-Null
+    & $chrome --headless=new --disable-gpu --hide-scrollbars --force-device-scale-factor=2 --window-size=$(if ($shot.Count -gt 2) { 480 } else { 340 }),2400 --allow-file-access-from-files --virtual-time-budget=2000 --screenshot="$out" "$page`?$query" 2>$null | Out-Null
     Limit-ToContent $out
     Write-Output $out
 }

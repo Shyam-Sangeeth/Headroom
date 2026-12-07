@@ -137,6 +137,26 @@ test('forecast: the quietest, typical and busiest of the past weeks, from where 
     assert.equal(f.usualDays.length, 7);
 });
 
+test("forecast: a usual day is each weekday's median, so one heavy week doesn't lift it", () => {
+    const now = Date.now();
+    const today = new Date(now);
+    today.setHours(0, 0, 0, 0);
+    // The last four Mondays at noon: 1%, 1%, 1% and 50% (1,000 per 1%). Their mean would be 13.25%.
+    const b = pastWeeks(now, [1000, 1000]);
+    const costs = [1000, 1000, 1000, 50000];
+    for (let i = 1, n = 0; i <= 28 && n < 4; i++) {
+        const d = new Date(today);
+        d.setDate(today.getDate() - i);
+        if (d.getDay() !== 1) continue;
+        d.setHours(12);
+        b.set(Math.floor(d.getTime() / BUCKET_MS) * BUCKET_MS, [costs[n], 0, 0, 0, 1, costs[n]]);
+        n++;
+    }
+    const f = weeklyForecast(b, now, now + 2 * DAY, 30, 1000, now - 5 * WEEK);
+    assert.equal(f.weeks, 4);
+    assert.ok(Math.abs(f.usualDays[0] - 1) < 1e-9, `Monday ${f.usualDays[0]}`);
+});
+
 test('forecast: when the typical week runs out, and the busiest', () => {
     const now = Date.now();
     // The files go back 3.5 weeks: a fourth week isn't on disk, so it doesn't count as a week with no use.

@@ -56,7 +56,7 @@ export interface Forecast {
     high: [number, number][];
     midRunsOutAt: number | null;  // when the typical week reaches 100%, if before the reset
     highRunsOutAt: number | null; // when the busiest week would
-    usualDays: number[];        // % of the limit on a usual Monday, Tuesday … Sunday
+    usualDays: number[];        // % of the limit on a usual Monday, Tuesday … Sunday (each weekday's median)
 }
 
 // When a path of [time, %] points first reaches 100%, between its points; null if it doesn't.
@@ -104,8 +104,7 @@ export function weeklyForecast(
         const v = paths.map((p) => p[i]).sort((a, b) => a - b);
         if (which === 'low') return v[0];
         if (which === 'high') return v[v.length - 1];
-        const m = v.length >> 1;
-        return v.length % 2 ? v[m] : (v[m - 1] + v[m]) / 2;
+        return median(v);
     };
     const path = (which: 'low' | 'mid' | 'high'): [number, number][] => times.map((t, i) => [t, pick(i, which)]);
     const mid = path('mid');
@@ -123,11 +122,12 @@ export function weeklyForecast(
     };
 }
 
-// % of the limit used on a usual Monday … Sunday: each weekday's average over the last `weeks` weeks' whole local
-// days that the session files cover.
+// % of the limit used on a usual Monday … Sunday: each weekday's median over the last `weeks` weeks' whole local days
+// that the session files cover. The median, like the typical week: one heavy week no longer lifts the bars above what
+// the forecast's sentence says (found on 2026-12-08: the mean made Tue to Sat add up to 25% while the typical week
+// added 12%).
 function usualDays(buckets: Map<number, Tokens>, now: number, dataFrom: number, costPerPercent: number, weeks: number): number[] {
-    const sums = new Array<number>(7).fill(0);
-    const counts = new Array<number>(7).fill(0);
+    const days: number[][] = Array.from({ length: 7 }, () => []);
     const today = new Date(now);
     today.setHours(0, 0, 0, 0);
     for (let i = 1; i <= weeks * 7; i++) {
@@ -138,10 +138,16 @@ function usualDays(buckets: Map<number, Tokens>, now: number, dataFrom: number, 
         const next = new Date(d);
         next.setDate(d.getDate() + 1);
         const wd = (d.getDay() + 6) % 7; // Monday first
-        sums[wd] += costOf(sumTokens(buckets, start, next.getTime())) / costPerPercent;
-        counts[wd]++;
+        days[wd].push(costOf(sumTokens(buckets, start, next.getTime())) / costPerPercent);
     }
-    return sums.map((v, i) => (counts[i] ? v / counts[i] : 0));
+    return days.map(median);
+}
+
+function median(values: number[]): number {
+    if (values.length === 0) return 0;
+    const v = [...values].sort((a, b) => a - b);
+    const m = v.length >> 1;
+    return v.length % 2 ? v[m] : (v[m - 1] + v[m]) / 2;
 }
 
 // Names a limit window for its alerts, so each alert shows once per window. Each /usage check gives the same reset

@@ -25,6 +25,8 @@ has five tabs:
 Two status bar items appear when needed: a countdown while a session waits for its limit to reset, and a cache
 countdown when a conversation's cache expires within 10 minutes. Each opens its tab.
 
+<img src="docs/screenshots/statusbar.png" width="480" alt="The status bar: Cache 8m and Claude 1h 23m, with the reset countdown tooltip">
+
 ## Requirements
 
 - VS Code 1.95 or later.
@@ -96,9 +98,12 @@ Pictured at the top of this page.
 - **Weekly forecast.** One day's pace swings a lot: a busy evening projects running out, and a quiet night projects
   plenty left. So once your session files go back at least 2 weeks, the weekly limit uses your usual week instead. It
   adds what you used in the same days and hours of your last 2 to 4 weeks to what you've used so far, for example
-  "At your usual pace, this limit reaches about 94% by the reset (88 to 100%)". When your busiest past week would run
-  it out, a second sentence says when. On the chart, a shaded band runs from your quietest past week to your busiest,
-  with the typical one dashed through it, and small bars below show your usual Monday to Sunday. The weekly limit's
+  "At your usual pace, this limit reaches about 94% by the reset (88 to 100%)". The typical week is the median of
+  those weeks, so one unusually heavy or quiet week doesn't sway it. When your busiest past week would run it out, a
+  second sentence says when. On the chart, the dashed **Typical week** line runs through a shaded band from your
+  quietest past week to your busiest (**Quietest to busiest**). Small bars below show a typical Monday to Sunday:
+  each weekday's median over the same weeks, so the bars for the days left add up to about what the sentence says.
+  The weekly limit's
   run-out alert then uses the typical week too ("At your usual pace, …"), so it fires less often on a single busy
   evening.
   Claude Code deletes session files after 30 days by default, so 4 weeks is as far back as it can look.
@@ -185,7 +190,11 @@ click it to open the session in Claude Code.
 ### Sign-in warning
 
 When `/usage` warns that your Claude Code sign-in ends soon, a banner above the tabs
-says so and how to sign in again. It goes away after the next run that doesn't warn.
+says so and how to sign in again. It goes away after the next run that doesn't warn. Once you've signed in again,
+Headroom checks within a minute or two (signing in changes `~/.claude.json`, and while the banner shows, a change
+there makes it run `/usage` again, at most every 5 minutes). **Check again** in the banner checks at once.
+
+<img src="docs/screenshots/signin-banner.png" width="340" alt="The sign-in banner">
 
 ### Where the figures come from
 
@@ -270,12 +279,18 @@ On the Limits tab, between the waiting sessions and the limit history.
   time, for example when you install Headroom with both limits already over 90%, come as one notification with a
   sentence per limit. It has **Open Dashboard** and **Turn Off Alerts** buttons. Alerts wait until Headroom has
   read your session files, so a first scan's half-read figures can't trigger one.
+
+  <img src="docs/screenshots/notification-alert.png" width="480" alt="A limit alert: the 5-hour limit at 92% and running out, the weekly limit at 91%">
+
 - **Remind me at reset** (`headroom.remindAtReset`). If a paused session still hasn't continued
   `headroom.reminderDelaySeconds` after its reset (2 minutes by default), a notification appears with a
   **Continue** button. Several sessions due at once share one notification, with **Show Sessions** to open the
   Limits tab. A reminder is only for a reset in the last 30 minutes: an older stop, such as one from before you
   installed Headroom, stays in the Limits tab without a notification. When several VS Code windows are open, only one
   shows each reminder. The window that has the session's folder open gets it first.
+
+  <img src="docs/screenshots/notification-reminder.png" width="480" alt="The reset reminder for one session, and for three at once">
+
 - **Continue message** (`headroom.continueMessage`). The text that **Continue** types into the session. The
   default is `Continue`.
 - `headroom.historyDays`: how many days of limits the history shows. The default is 7.
@@ -426,7 +441,8 @@ Helper scripts in `tools/`. The two that read your Claude Code files only read t
   and the view take. `node tools/real-check.js usage` (or `cache`, `limits`) prints one tab.
 - `screenshot.ps1` redraws the screenshots in `docs/screenshots/`, one per section of this README, from the sample
   data in `tools/preview.html`. It needs Chrome or Edge. The preview takes `?tab=`, `?section=` (which sections of the
-  tab to show), `?billing=api` and `?theme=light`.
+  tab to show), `&banner=on`, `?billing=api` and `?theme=light`. The notifications and the status bar are VS Code's
+  own, so `tools/notifications.html` draws them with Headroom's texts (`?shot=alert`, `reminder` or `statusbar`).
 - `readme-preview.js` renders this README to a local page with the screenshots in place, to check the layout before
   packaging. It prints the page's path.
 - `icon.ps1` draws `media/icon.png` again from `docs/logo.svg`.

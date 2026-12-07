@@ -22,9 +22,13 @@ it, keeps it current and removes it. The user plans to publish Headroom, so noth
 paths, no Node.js, and macOS and Linux must work too.
 
 The README describes it for the user. Keep it current. Each README section that shows part of the view has its own
-screenshot in `docs/screenshots/` (11 since 2026-12-07, one per section rather than one tall picture per tab):
+screenshot in `docs/screenshots/` (15 since 2026-12-08, one per section rather than one tall picture per tab):
 redraw them with `tools/screenshot.ps1` when the view changes, which renders `tools/preview.html?tab=..&section=..`
-and cuts each to its content. A new README section with a picture means a new line in the script's list.
+and cuts each to its content. A new README section with a picture means a new line in the script's list. VS Code's
+own notifications and status bar items can't come from the panel's preview, so `tools/notifications.html?shot=..`
+draws them in Dark Modern colours with Headroom's texts: keep it in step with `alertNotice`, `reminderText` and
+`pausedStatus` when those change. The sample data uses the current time, so a redraw changes every picture's
+clocks: commit only the pictures whose view changed.
 
 Layout:
 - `src/scanner.ts` reads `~/.claude/projects/*/*.jsonl` and `*/<session>/subagents/*.jsonl`: limit records, titles,
@@ -112,7 +116,10 @@ Facts it relies on, checked on 2026-12-07 against Claude Code 2.1.337:
   - **Weekly forecast** (`weeklyForecast`, since 2026-12-07): with 2 to 4 past weeks on disk (from the earliest
     10-minute bucket), the weekly window adds the cost of the same stretch "now to the reset" from each past week to
     what's used now. The median week sets `runsOutAt` and `lastsUntilReset` (so the alerts use it), the quietest and
-    busiest make the chart's band, and the projection line is dropped.
+    busiest make the chart's band, and the projection line is dropped. The usual-day bars are each weekday's median too (they were means until 2026-12-08, when
+    one heavy week made Tue to Sat add up to 25% while the typical week added 12%). Checked on 2026-12-08 against an
+    independent recomputation from the raw buckets: used %, tokens, the three forecast paths and the bars all
+    matched.
   - Replies left come from the average cost of the latest conversation's last 5 main-thread replies.
 - **Refreshing the figures.** `claude -p /usage --no-session-persistence` (Claude Code's own program, from the Claude
   Code extension's `resources/native-binary`) is a local command (`supportsNonInteractive`). It fetches the usage
@@ -124,7 +131,10 @@ Facts it relies on, checked on 2026-12-07 against Claude Code 2.1.337:
   `Last 24h · <n> requests · <n> sessions` and lines `  <n>%  Start fresh when you switch tasks · run /clear`, plus notes
   such as `Top skills: /<skill> <n>%`. stderr has `Warning: this sign-in ends between <date> and <date> (...)`.
   `src/usageReport.ts` parses both and saves them to the extension's global storage (`usage-report.json`), which
-  every window watches. The refresher also runs when that report is over an hour old.
+  every window watches. The refresher also runs when that report is over an hour old, and, while the report holds
+  a sign-in warning, when `~/.claude.json` changed since it (`signInRecheck`; at most every 5 minutes): on 2026-12-08
+  the banner stayed after `/login` because the last report was from before it. Signing in again does clear the
+  warning (checked that night: `/usage` printed none).
 - **A limit is reached before the figures say so.** The cached percentage can lag a limit stop by minutes
   (on 2026-12-07 the bars still showed the old figure after a stop). So `activeStops` in `usageMath.ts` takes the
   latest `five_hour` and `seven_day*` stop whose reset is ahead and whose session hasn't gone on, and `windowView`
@@ -147,9 +157,11 @@ Facts it relies on, checked on 2026-12-07 against Claude Code 2.1.337:
   `source: "resume"` when the panel reopens a session, checked in the 2.1.337 program), takes the wait over when the
   last limit is unanswered and reset under 30 minutes ago, and every run watches the Claude process that started it
   (on Windows the parent of its PowerShell, found through `Get-CimInstance`; elsewhere its parent) and stops when
-  it closes. A marker in `headroom/woken` makes sure only one run wakes a limit. Not yet seen working live: whether
-  an `asyncRewake` SessionStart hook wakes the panel the way the StopFailure one does. The program describes
-  `asyncRewake` for any hook ("runs in background and wakes the model on exit code 2").
+  it closes. A marker in `headroom/woken` makes sure only one run wakes a limit. Tested on 2026-12-08 through
+  stream-json mode (`claude -p --resume <id> --input-format stream-json --output-format stream-json --verbose
+  --settings <test file>`, as the panel runs Claude Code, on a throwaway Haiku session): a SessionStart(resume)
+  `asyncRewake` hook that slept 15 s and exited 2 woke the session, and a message sent while it slept got its reply
+  at once, so the hook doesn't hold the session up.
 - **What runs the hook script** (checked 2026-12-07):
   - Claude Code's program can't run scripts: `BUN_BE_BUN=1 claude.exe script.js` sent the path to the model as a
     prompt. Don't try that again.

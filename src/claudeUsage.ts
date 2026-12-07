@@ -35,16 +35,18 @@ function configPath(): string {
     return dir ? path.join(dir, '.claude.json') : path.join(os.homedir(), '.claude.json');
 }
 
-// The parsed file, read again only when it changes: it's about 200 KB, and every update of the view, the status bar
-// and the refresher's check reads it. Callers must not change the object.
-let cache: { file: string; stamp: string; cfg: any } | undefined;
+// The parsed file, parsed again only when its text changes: it's about 200 KB, and every update of the view, the
+// status bar and the refresher's check reads it. Reading it takes a fraction of a millisecond; parsing is what costs.
+// Comparing the text is exact, where the file's times weren't: on Windows two quick rewrites of the same size could
+// keep the same change time (found on 2026-12-08 by a test that failed every other run). Callers must not change the
+// object.
+let cache: { file: string; text: string; cfg: any } | undefined;
 function readConfig(): any {
     const file = configPath();
-    const st = fs.statSync(file);
-    const stamp = `${st.mtimeMs}:${st.ctimeMs}:${st.size}`;
-    if (cache?.file === file && cache.stamp === stamp) return cache.cfg;
-    const cfg = JSON.parse(fs.readFileSync(file, 'utf8'));
-    cache = { file, stamp, cfg };
+    const text = fs.readFileSync(file, 'utf8');
+    if (cache?.file === file && cache.text === text) return cache.cfg;
+    const cfg = JSON.parse(text);
+    cache = { file, text, cfg };
     return cfg;
 }
 
@@ -158,6 +160,15 @@ export function readUsage(): UsageSnapshot | null {
             percent: typeof spend.percent === 'number' ? spend.percent : typeof extra.utilization === 'number' ? extra.utilization : null,
         },
     };
+}
+
+// When ~/.claude.json last changed (ms), or 0 without one.
+export function configChangedAt(): number {
+    try {
+        return fs.statSync(configPath()).mtimeMs;
+    } catch {
+        return 0;
+    }
 }
 
 export function watchUsage(onChange: () => void): { dispose(): void } {

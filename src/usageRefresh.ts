@@ -3,7 +3,8 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import * as vscode from 'vscode';
-import { parseUsageReport, readUsageReport, writeUsageReport } from './usageReport';
+import { parseUsageReport, readUsageReport, signInRecheck, SIGN_IN_RECHECK_MS, writeUsageReport } from './usageReport';
+import { configChangedAt } from './claudeUsage';
 
 // /usage's tips and sign-in warning come only from these runs, so it also runs when its last report is this old.
 const REPORT_MAX_AGE_MS = 60 * 60_000;
@@ -83,16 +84,24 @@ export class UsageRefresher {
         const maxAge = fetchedAt !== null && lastReplyAt <= fetchedAt ? Math.max(interval, IDLE_MINUTES * 60_000) : interval;
         const figuresFresh = this.apiBilling() || (fetchedAt !== null && Date.now() - fetchedAt < maxAge);
         const reportFresh = report !== null && Date.now() - report.at < REPORT_MAX_AGE_MS;
-        if (figuresFresh && reportFresh) return;
+        // A sign-in warning is checked again soon after ~/.claude.json changes, so the banner goes once you sign in.
+        const recheck = signInRecheck(report, configChangedAt());
+        if (figuresFresh && reportFresh && !recheck) return;
         // For the tips alone, at most once an hour: with API billing /usage may have no tips to give, and a failing
         // run would otherwise start Claude Code again every few minutes.
-        if (!this.claim(figuresFresh ? REPORT_MAX_AGE_MS : interval)) return;
+        if (!this.claim(!figuresFresh ? interval : recheck ? SIGN_IN_RECHECK_MS : REPORT_MAX_AGE_MS)) return;
         this.run();
     }
 
     // For a new limit stop: runs at once, but not more than once a minute across all windows.
     runNow(): void {
         if (this.minutes() === 0 || this.running || this.apiBilling()) return;
+        if (this.claim(60_000)) this.run();
+    }
+
+    // The banner's "Check again": runs at once, but not more than once a minute across all windows.
+    checkNow(): void {
+        if (this.running) return;
         if (this.claim(60_000)) this.run();
     }
 

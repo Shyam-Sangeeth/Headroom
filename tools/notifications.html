@@ -1,0 +1,67 @@
+<!DOCTYPE html>
+<!-- Draws Headroom's VS Code notifications and status bar items, with the texts the extension shows, in VS Code's Dark
+     Modern colours, for the README (tools/screenshot.ps1). ?shot=alert | reminder | statusbar. Not packaged.
+     Keep the texts in step with alertNotice (src/usageView.ts) and reminderText, pausedStatus (src/limitList.ts). -->
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<style>
+  html, body { margin: 0; background: #1f1f1f; color: #cccccc; font: 13px/1.4 "Segoe UI", sans-serif; }
+  body { padding: 14px; width: 452px; }
+  .toast { background: #202020; border: 1px solid #313131; border-radius: 4px; box-shadow: 0 0 10px rgba(0, 0, 0, 0.6); }
+  .row { display: flex; gap: 8px; padding: 10px 10px 4px 10px; }
+  .row svg { flex: none; margin-top: 2px; }
+  .msg { flex: 1; }
+  .actions-top { flex: none; display: flex; gap: 6px; color: #9d9d9d; }
+  .foot { display: flex; align-items: center; justify-content: space-between; padding: 6px 10px 10px 34px; }
+  .source { color: #9d9d9d; font-size: 12px; }
+  .buttons { display: flex; gap: 8px; }
+  .btn { padding: 3px 10px; border-radius: 2px; font-size: 13px; white-space: nowrap; }
+  .primary { background: #0078d4; color: #fff; }
+  .secondary { background: #313131; color: #cccccc; }
+  .status { display: flex; justify-content: flex-end; align-items: center; height: 22px; background: #181818;
+    border-top: 1px solid #2b2b2b; font-size: 12px; padding: 0 6px; width: 440px; overflow: hidden; }
+  .item { white-space: nowrap; display: flex; align-items: center; gap: 4px; padding: 0 6px; height: 22px; }
+  .item.hover { background: #2b2b2b; }
+  .tip { margin: 0 0 6px auto; width: 300px; background: #202020; border: 1px solid #454545; padding: 6px 8px; font-size: 12px; }
+</style>
+</head>
+<body>
+<script>
+  const shot = new URLSearchParams(location.search).get('shot') || 'alert';
+  const icons = {
+    warning: '<svg width="16" height="16" viewBox="0 0 16 16"><path fill="#cca700" d="M7.56 1.5a.5.5 0 0 1 .88 0l6.5 12.25a.5.5 0 0 1-.44.75H1.5a.5.5 0 0 1-.44-.75zM8 5.5a.75.75 0 0 0-.75.75v3.5a.75.75 0 0 0 1.5 0v-3.5A.75.75 0 0 0 8 5.5m0 7.25a.9.9 0 1 0 0-1.8.9.9 0 0 0 0 1.8"/></svg>',
+    info: '<svg width="16" height="16" viewBox="0 0 16 16"><circle cx="8" cy="8" r="7" fill="#3794ff"/><path fill="#1f1f1f" d="M7.25 7h1.5v5h-1.5zM8 3.6a.95.95 0 1 1 0 1.9.95.95 0 0 1 0-1.9"/></svg>',
+    close: '<svg width="16" height="16" viewBox="0 0 16 16" stroke="#9d9d9d" stroke-width="1.3"><path d="M4 4l8 8M12 4l-8 8"/></svg>',
+    watch: '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="#cccccc" stroke-width="1.3"><circle cx="8" cy="9" r="5.5"/><path d="M8 6v3l2 1.5M6 1.5h4"/></svg>',
+    history: '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="#cccccc" stroke-width="1.3"><path d="M2.5 8a5.5 5.5 0 1 0 1.6-3.9M2.5 2.5v2.2h2.2"/><path d="M8 5v3.2l2.2 1.3"/></svg>',
+  };
+  const toast = (icon, message, buttons) => `
+    <div class="toast">
+      <div class="row">${icons[icon]}<div class="msg">${message}</div><div class="actions-top">${icons.close}</div></div>
+      <div class="foot"><span class="source">Source: Headroom</span>
+        <span class="buttons">${buttons.map((b, i) => `<span class="btn ${i === 0 ? 'primary' : 'secondary'}">${b}</span>`).join('')}</span></div>
+    </div>`;
+  let html = '';
+  if (shot === 'alert') {
+    // alertNotice: the 5-hour limit at 92% and running out, the weekly at 91%, due at the same time.
+    html = toast('warning',
+      'Your Claude 5-hour limit is 92% used: almost at the limit. At your current pace it runs out at about 3:05 PM, before it resets 4:00 PM. ' +
+      'Your Claude weekly limit is 91% used: almost at the limit. It resets Sat 2:00 AM.',
+      ['Open Dashboard', 'Turn Off Alerts']);
+  } else if (shot === 'reminder') {
+    html = toast('info', 'Your Claude 5-hour limit has reset, but "Add dark mode to the settings window" (WeatherApp) hasn\'t continued yet.', ['Continue', 'Dismiss']) +
+      '<div style="height:10px"></div>' +
+      toast('info', 'Your Claude usage limits have reset, but 3 sessions haven\'t continued yet: "Add dark mode to the settings window" (WeatherApp), "Fix the installer upgrade path" (PhotoSorter) and "Port the sync engine to the new API" (NoteSync).', ['Show Sessions', 'Dismiss All']);
+  } else {
+    // pausedStatus and cacheWarning, with the reset countdown's tooltip.
+    html = `<div class="tip">5-hour limit resets at 12/8/2026, 11:01:00 PM.<br>1 session waiting. Click to open Headroom.</div>
+      <div class="status">
+        <span class="item">Ln 42, Col 17</span><span class="item">UTF-8</span>
+        <span class="item">${icons.history} Cache 8m</span><span class="item hover">${icons.watch} Claude 1h 23m</span>
+      </div>`;
+  }
+  document.body.innerHTML = html;
+</script>
+</body>
+</html>

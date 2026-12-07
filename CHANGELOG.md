@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- **Weekly limit:** the usual-day bars use each weekday's median, like the typical week in the sentence above them,
+  so one heavy week no longer makes them add up to more than the sentence says. The chart's legend names the dashed
+  line (**Typical week**) and the band (**Quietest to busiest**). Reading `~/.claude.json` again compares its text
+  rather than its times, which on Windows could miss a quick same-size rewrite.
+
+- **The sign-in banner goes soon after you sign in:** it stayed up to an hour, until the next background `/usage`
+  run. While it shows, Headroom now checks again within a minute or two of signing in, and the banner has a
+  **Check again** link.
+
 - **Fewer notifications at once:** installing Headroom with limits already high could show several notifications
   together: a percentage alert and a run-out alert for each limit, and a reminder for every limit stop of the last 8
   days. Alerts due at the same time now come as one notification, reminders are only for a reset in the last 30
@@ -14,7 +23,8 @@
   the new hook entry by itself when VS Code starts.
 
 - **New icon:** a usage line rising toward a limit line, with room left under it, in place of the stopwatch. The
-  README has a screenshot beside each section it describes.
+  README has a screenshot beside each section it describes, and of the alerts, the reset reminders, the status bar
+  items and the sign-in banner.
 - **For developers:** `tools/real-check.js` prints what each tab would show from your real files, read-only, with
   timings (it replaces `usage-test.js`); `tools/readme-preview.js` renders the README locally; `tools/icon.ps1` draws
   the icon from `docs/logo.svg`; `tools/screenshot.ps1` draws one picture per README section.

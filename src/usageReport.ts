@@ -67,3 +67,14 @@ export function writeUsageReport(storageDir: string, report: UsageReport): void 
     fs.writeFileSync(`${file}.tmp`, JSON.stringify(report), 'utf8');
     fs.renameSync(`${file}.tmp`, file);
 }
+
+// While the report says the sign-in ends soon, /usage runs again this often at most, when it has reason to.
+export const SIGN_IN_RECHECK_MS = 5 * 60_000;
+
+// Whether to run /usage again for a sign-in warning: Claude Code rewrites ~/.claude.json when you sign in (and as it
+// works), so a change to it since the report (`configChangedAt`, ms) may mean the warning is gone. Without this the
+// banner stayed up to an hour after signing in again. The second's margin keeps the run's own write of the file
+// (just before the report is saved) from counting.
+export function signInRecheck(report: UsageReport | null, configChangedAt: number): boolean {
+    return !!report?.signInWarning && configChangedAt > report.at + 1000;
+}

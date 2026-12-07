@@ -209,6 +209,10 @@ class Dashboard {
             case 'rescan':
                 this.scanner.rescan();
                 break;
+            case 'checkUsage':
+                // The sign-in banner's "Check again".
+                this.refresher?.checkNow();
+                break;
             case 'openSettingsFile':
                 await vscode.window.showTextDocument(vscode.Uri.file(settingsPath()));
                 break;
