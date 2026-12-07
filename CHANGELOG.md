@@ -65,6 +65,9 @@
   closes. When /usage runs only for its tips (as with API billing), a failing run is tried again after an hour, not
   every few minutes. A refresh setting under a minute counts as a minute.
 - A period menu no longer closes by itself while Claude Code is working: new figures wait until you've chosen.
+- A chart's tooltip no longer stays stuck on screen when the panel redraws while you hover it.
+- **Context windows** takes a conversation's model from its own replies, so a subagent's reply on another model in
+  the same session file can't change the window it's measured against.
 - A session file that fails to read partway is no longer counted twice.
 - Old alert and reminder markers are deleted after 30 days. If their folder goes missing, it's made again: before, a
   missing folder silenced every alert and reminder from then on. A hook still waiting when Headroom is uninstalled

@@ -1018,6 +1018,8 @@ function showTip(e, lines) {
 function hideTip() {
     if (tooltip) tooltip.style.display = 'none';
 }
+// Leaving the panel hides a tooltip whatever it belongs to.
+document.documentElement.addEventListener('mouseleave', hideTip);
 
 /** @param {number} max */
 function niceMax(max) {
@@ -1597,6 +1599,9 @@ function tabBar() {
 
 function render() {
     if (!state) return;
+    // Every element is rebuilt, so the one a tooltip belongs to is gone and would never say the mouse left it. The
+    // tooltip comes back with the next mouse movement.
+    hideTip();
     const app = /** @type {HTMLElement} */ (document.getElementById('app'));
     const scanning = state.scanning.total > 0;
     /** @type {(Node|null|false)[]} */

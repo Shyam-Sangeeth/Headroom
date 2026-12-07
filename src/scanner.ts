@@ -285,7 +285,6 @@ function countTokens(s: SessionFile, r: any): void {
     }
     tokenRecords++;
     if (at > s.lastAt) s.lastAt = at;
-    if (typeof m.model === 'string') s.lastModel = m.model;
     // The folder of the latest reply: a session can start in one folder and be resumed from its project's.
     if (typeof r.cwd === 'string') {
         s.cwd = r.cwd;
@@ -298,6 +297,9 @@ function countTokens(s: SessionFile, r: any): void {
         // (an hour, or five minutes, by which cache the request wrote to; a request that wrote nothing keeps the last).
         s.mainAt = at;
         s.context = t[0] + t[2] + t[3];
+        // The model of the same request as the context, for its window: a subagent's reply in this file (older
+        // Claude Code kept them here) can be on another model.
+        if (typeof m.model === 'string') s.lastModel = m.model;
         const cc = u.cache_creation;
         if (cc && (cc.ephemeral_1h_input_tokens || 0) > 0) s.cacheTtlMs = 3600_000;
         else if (cc && (cc.ephemeral_5m_input_tokens || 0) > 0) s.cacheTtlMs = 300_000;

@@ -110,6 +110,15 @@ test("a long session's old giants don't crowd out this week's big requests", asy
     assert.ok(top.some((r) => r.tokens[2] === 30000), "today's request is kept");
 });
 
+test("the conversation's model comes from its own replies, not a subagent's in the same file", async () => {
+    const sub = { ...reply(3, 'side', [{ type: 'text', text: 'x' }], usage(1, 1, 0, 0)), isSidechain: true };
+    sub.message = { ...sub.message, model: 'claude-haiku-4-5' };
+    const all = await scan({ withside: [typed(0, 'hi'), reply(1, 'main', [{ type: 'text', text: 'ok' }], usage(10, 20, 3000, 0)), sub] });
+    const f = all.find((x) => x.sessionId === 'withside');
+    assert.equal(f.lastModel, 'claude-opus-5-5');
+    assert.equal(f.context, 3010, 'the context is the main reply\'s too');
+});
+
 test('sorts tools into kinds', () => {
     assert.equal(kindOfTool('Read', {}), 'read');
     assert.equal(kindOfTool('Grep', {}), 'read');
