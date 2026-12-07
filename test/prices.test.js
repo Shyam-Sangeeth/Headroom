@@ -7,9 +7,9 @@ const path = require('path');
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'headroom-test-'));
 process.env.CLAUDE_CONFIG_DIR = dir;
-const { priceOf, dollars, modelName, PLAN_PRICES } = require('../out/prices');
+const { priceOf, dollars, modelName, contextWindowOf, PLAN_PRICES } = require('../out/prices');
 const { costOf } = require('../out/scanner');
-const { spendByModel, DAY, HOUR } = require('../out/usageMath');
+const { spendByModel, cacheStates, DAY, HOUR } = require('../out/usageMath');
 const { modelsView } = require('../out/usageView');
 
 test.after(() => fs.rmSync(dir, { recursive: true, force: true }));
@@ -36,6 +36,23 @@ test('a request in dollars, and the cost figure the estimates use', () => {
     close(dollars(priceOf('claude-opus-5-5'), 100, 50, 0, 1000, 20000), (400 + 1000 + 8000 + 4000) / 1e6);
     assert.equal(costOf([1, 2, 3, 4, 1, 0.5]), 0.5, 'a count with its cost');
     close(costOf([100, 50, 1000, 20000, 1]), (400 + 1000 + 8000 + 4000) / 1e6);
+});
+
+test('context windows: 1M, 200K on Haiku 4.5, unknown for a model not in the table', () => {
+    assert.equal(contextWindowOf('claude-opus-5-5'), 1_000_000);
+    assert.equal(contextWindowOf('claude-haiku-4-5-20251001'), 200_000);
+    assert.equal(contextWindowOf('claude-opus-5-6'), null);
+    assert.equal(contextWindowOf(null), null);
+});
+
+test("a conversation's context, its model and its window, for the last 7 days", () => {
+    const s = (id, mainAt, lastModel, context) => ({ kind: 'session', sessionId: id, mainAt, lastModel, context, cacheTtlMs: HOUR, aiTitle: id, cwds: {} });
+    const files = [s('new', now - HOUR, 'claude-opus-5-5', 481000), s('old', now - 8 * DAY, 'claude-opus-5-5', 9000), s('h', now - 2 * DAY, 'claude-haiku-4-5', 150000)];
+    const rows = cacheStates(files, now, 7 * DAY, os.homedir());
+    assert.deepEqual(rows.map((r) => [r.id, r.model, r.window, r.context]).sort(), [
+        ['h', 'Haiku 4.5', 200_000, 150000],
+        ['new', 'Opus 5.5', 1_000_000, 481000],
+    ]);
 });
 
 test('model names', () => {

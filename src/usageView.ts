@@ -186,6 +186,8 @@ export function usageView(files: SessionFile[], snap: UsageSnapshot | null, repo
         lastReplyAt: lastReplyAt(files),
         // The conversations used in the last day, with when their cache expires.
         caches: cacheStates(files, now, DAY, home),
+        // The conversations used in the last 7 days, with how full their context window is.
+        contexts: cacheStates(files, now, 7 * DAY, home).sort((a, b) => b.lastAt - a.lastAt),
         // /usage's tips and sign-in warning, from the dashboard's last background run.
         report,
         // Where the tokens went: the 7 days together, and each day.

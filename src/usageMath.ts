@@ -1,6 +1,6 @@
 import * as path from 'path';
 import { BUCKET_MS, costOf, KIND_BUCKET_MS, kindsOf, LimitEvent, ModelTokens, modelsOf, NO_TOKENS, SessionFile, Tokens } from './scanner';
-import { dollars, modelKey, modelName, priceOf } from './prices';
+import { contextWindowOf, dollars, modelKey, modelName, priceOf } from './prices';
 import { LimitWindow } from './claudeUsage';
 
 // The arithmetic behind the Usage tab's estimates, apart from VS Code so tools/usage-test.js can run it.
@@ -457,6 +457,8 @@ export interface CacheState {
     context: number;            // what that request sent: the tokens a reload writes again
     ttlMs: number;              // how long the cache lives without use
     expiresAt: number;
+    model: string | null;       // the conversation's latest model, as people say it ("Opus 5.5")
+    window: number | null;      // that model's context window in tokens, if known
 }
 
 // The conversations used in the last `withinMs`, with when their cache expires. Anthropic keeps a conversation's
@@ -475,6 +477,8 @@ export function cacheStates(files: SessionFile[], now: number, withinMs: number,
             context: s.context,
             ttlMs: s.cacheTtlMs || 3600_000,
             expiresAt: s.mainAt + (s.cacheTtlMs || 3600_000),
+            model: s.lastModel ? modelName(s.lastModel) : null,
+            window: contextWindowOf(s.lastModel),
         });
     }
     return out.sort((a, b) => b.expiresAt - a.expiresAt);

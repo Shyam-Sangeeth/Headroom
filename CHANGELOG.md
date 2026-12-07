@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Context windows:** the Cache tab lists each conversation used in the last 7 days with how full its context
+  window is, its model and when it was last used.
 - **Limit settings moved to the Limits tab:** continuing automatically at usage limit, limit alerts, the reset
   reminder and the continue message. The Settings tab keeps the usage refresh and the plan price.
 - **Models and API cost:** a new Usage section with which models did the work today, in the last 7 days or in the

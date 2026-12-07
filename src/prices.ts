@@ -66,6 +66,15 @@ export function dollars(p: Price, input: number, output: number, write5m: number
     return (input * p.input + output * p.output + write5m * p.write5m + write1h * p.write1h + read * p.read) / 1e6;
 }
 
+// A model's context window in tokens: 1M for every model in the table except Haiku 4.5 (200K), from the claude-api
+// skill's model list (3 Nov 2026). Null for a model not in the table.
+export function contextWindowOf(model: string | null): number | null {
+    if (!model) return null;
+    const key = modelKey(model);
+    if (!PRICES[key]) return null;
+    return key === 'claude-haiku-4-5' ? 200_000 : 1_000_000;
+}
+
 // A model's name as people say it: "claude-opus-5-5" is "Opus 5.5".
 export function modelName(model: string): string {
     const m = /^claude-([a-z]+)-(\d+(?:-\d+)?)$/.exec(modelKey(model));

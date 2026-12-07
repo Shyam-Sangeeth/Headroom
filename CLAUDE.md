@@ -4,7 +4,9 @@ A VS Code extension (TypeScript, no runtime dependencies), MIT-licensed and prep
 (it was "Claude Dashboard", extension ID `shyam-sangeeth.claude-dashboard`). It has five tabs:
 - **Usage:** plan-limit meters with charts and estimates, usage credits, tokens per day, and where tokens went (by
   kind and by session).
-- **Cache:** each conversation's cache expiry (since 2026-12-07; it was the last Usage section). The status bar's
+- **Cache:** each conversation's cache expiry (since 2026-12-07; it was the last Usage section), and below it each
+  conversation of the last 7 days with how full its context window is (`contexts`: `cacheStates` over 7 days, with
+  the model and `contextWindowOf` from `prices.ts`). The status bar's
   cache countdown opens it, and the reset countdown opens Limits (`headroom.show` takes the tab).
 - **Tips:** the tips from Claude Code's `/usage`.
 - **Limits:** sessions a limit stopped, with a countdown to the reset; the limit settings (the auto-continue switch,

@@ -79,6 +79,12 @@
         { id: 'b', title: 'Fix the installer upgrade path', project: 'PhotoSorter', lastAt: now - 12 * min, context: 148000, ttlMs: hr, expiresAt: now + 48 * min },
         { id: 'c', title: 'Write the README and screenshots', project: 'PhotoSorter', lastAt: now - 5 * hr, context: 226000, ttlMs: hr, expiresAt: now - 4 * hr },
       ],
+      contexts: [
+        { id: 'b', title: 'Fix the installer upgrade path', project: 'PhotoSorter', lastAt: now - 12 * min, context: 148000, model: 'Opus 5.5', window: 1000000 },
+        { id: 'a', title: 'Add dark mode to the settings window', project: 'WeatherApp', lastAt: now - 53 * min, context: 312000, model: 'Opus 5.5', window: 1000000 },
+        { id: 'c', title: 'Write the README and screenshots', project: 'PhotoSorter', lastAt: now - 5 * hr, context: 226000, model: 'Fable 5.2', window: 1000000 },
+        { id: 'd', title: 'Port the sync engine to the new API', project: 'NoteSync', lastAt: now - 3 * 24 * hr, context: 874000, model: 'Opus 5.5', window: 1000000 },
+      ],
       report: {
         at: now - 20 * min,
         signInWarning: 'this sign-in ends between 2026-12-20 and 2026-12-23 (in 3 days at the earliest). Renewing it does not move those dates. Run claude auth login before then, or use claude setup-token for unattended jobs.',

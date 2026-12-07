@@ -1357,6 +1357,54 @@ function cacheSection(caches) {
     );
 }
 
+// ---- Context windows ----
+
+// Each conversation used in the last 7 days, with how full its context window is: what its latest request sent, out
+// of what its model can hold. A full context makes every reply re-read more, and Claude Code compacts it near the end.
+/** @param {any[]} contexts */
+function contextSection(contexts) {
+    return h(
+        'section',
+        {},
+        sectionHead('Context windows', lastReply(), REPLY_TIP),
+        h(
+            'div',
+            { class: 'group' },
+            contexts.length === 0 ? h('p', { class: 'empty' }, 'No conversations in the last 7 days.') : null,
+            ...contexts.map((c) => {
+                const share = c.window ? Math.min(100, (c.context / c.window) * 100) : null;
+                const sev = share === null ? 'normal' : share >= 80 ? 'critical' : share >= 50 ? 'warning' : 'normal';
+                const fill = h('div', { class: `meter-fill ${sev}` });
+                fill.style.width = `${share ?? 0}%`;
+                return h(
+                    'div',
+                    { class: 'cache-row' },
+                    h(
+                        'div',
+                        { class: 'meter-head' },
+                        h('span', { class: 'session-title' }, c.title),
+                        h('span', { class: 'spend-figure' }, share === null ? compact(c.context) : pct(Math.round(share))),
+                    ),
+                    h('div', { class: 'session-project' }, `${c.project}${c.model ? ` · ${c.model}` : ''} · last used ${when(c.lastAt)}`),
+                    share !== null &&
+                        h(
+                            'div',
+                            { class: 'meter', role: 'meter', 'aria-valuemin': 0, 'aria-valuemax': 100, 'aria-valuenow': Math.round(share), 'aria-label': `${c.title}: context window ${pct(Math.round(share))} full` },
+                            fill,
+                        ),
+                    h('div', { class: 'meter-detail' }, c.window ? `${compact(c.context)} of ${c.window % 1e6 === 0 ? `${c.window / 1e6}M` : compact(c.window)} tokens` : `${compact(c.context)} tokens; the context window of ${c.model || 'this model'} isn't known`),
+                );
+            }),
+            contexts.length > 0 &&
+                h(
+                    'p',
+                    { class: 'desc chart-note' },
+                    "A conversation's context is everything Claude reads again on each reply: your messages, its replies, tool results and files. The fuller it is, the more each reply costs, and near the limit Claude Code compacts it. /compact summarizes it now; /clear starts fresh. The figure is what the conversation's latest request sent.",
+                ),
+        ),
+    );
+}
+
 // ---- Claude Code's tips ----
 
 // The tips /usage gives ("What's contributing to your usage?"), saved from the dashboard's background runs.
@@ -1478,7 +1526,7 @@ function render() {
     /** @type {(Node|null|false)[]} */
     let body;
     if (tab === 'usage') body = usageTab();
-    else if (tab === 'cache') body = [cacheSection(state.usage.caches || [])];
+    else if (tab === 'cache') body = [cacheSection(state.usage.caches || []), contextSection(state.usage.contexts || [])];
     else if (tab === 'limits')
         body = [
             h(

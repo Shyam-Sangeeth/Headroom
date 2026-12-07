@@ -147,6 +147,12 @@ turns amber and a **Cache 8m** item appears in the status bar; clicking it opens
 many tokens your next message there would reload, and that `/clear` costs far less. Times can be up to a minute late,
 because they count from when each reply was saved.
 
+Below the caches, **Context windows** lists each conversation used in the last 7 days, newest first, with how full
+its context window is: what its latest request sent, out of what its model can hold, for example "481K of 1M
+tokens · 48%". The bar turns amber at 50% and red at 80%. A conversation's context is everything Claude reads again on
+each reply, so a fuller one costs more per reply, and near the limit Claude Code compacts it. `/compact` summarizes
+it now; `/clear` starts fresh. Each row also shows the model and when the conversation was last used.
+
 ## Tips
 
 The tips `/usage` gives under "What's contributing to your usage?", for the last 24 hours
