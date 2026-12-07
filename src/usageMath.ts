@@ -3,7 +3,7 @@ import { BUCKET_MS, costOf, KIND_BUCKET_MS, kindsOf, LimitEvent, ModelTokens, mo
 import { contextWindowOf, dollars, modelKey, modelName, priceOf } from './prices';
 import { LimitWindow } from './claudeUsage';
 
-// The arithmetic behind the Usage tab's estimates, apart from VS Code so tools/usage-test.js can run it.
+// The arithmetic behind the Usage tab's estimates, apart from VS Code so tools/real-check.js and the tests can run it.
 
 export const HOUR = 3600_000;
 export const DAY = 24 * HOUR;

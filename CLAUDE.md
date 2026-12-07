@@ -2,8 +2,8 @@
 
 A VS Code extension (TypeScript, no runtime dependencies), MIT-licensed and prepared for the Marketplace, named Headroom since 2026-12-07
 (it was "Claude Dashboard", extension ID `shyam-sangeeth.claude-dashboard`). It has five tabs:
-- **Usage:** plan-limit meters with charts and estimates, usage credits, tokens per day, and where tokens went (by
-  kind and by session).
+- **Usage:** plan-limit meters with charts and estimates (the weekly one from your usual week), usage credits, tokens
+  per day, where tokens went (by kind and by session), models and API cost, and the biggest requests.
 - **Cache:** each conversation's cache expiry (since 2026-12-07; it was the last Usage section), and below it each
   conversation of the last 7 days with how full its context window is (`contexts`: `cacheStates` over 7 days, with
   the model and `contextWindowOf` from `prices.ts`). The status bar's
@@ -12,14 +12,19 @@ A VS Code extension (TypeScript, no runtime dependencies), MIT-licensed and prep
 - **Limits:** sessions a limit stopped, with a countdown to the reset; the limit settings (the auto-continue switch,
   which is Claude Code's `autoContinueAtUsageLimit` plus Headroom's hook, limit alerts, the reset reminder and the
   continue message, moved from Settings on 2026-12-07); and the limit history.
-- **Settings:** the usage refresh and the plan price.
+- **Settings:** billing (plan or API), the usage refresh and the plan price.
+
+With API billing (`readAccount` or `headroom.billing`) the plan-limit sections, usage credits, the Limits tab, the
+alerts, reminders and the reset countdown are hidden, and "Models and API cost" is called "Cost".
 
 The auto-continue hook (below) continues a session in the VS Code panel after a limit resets. The extension installs
 it, keeps it current and removes it. The user plans to publish Headroom, so nothing may assume this PC: no fixed
 paths, no Node.js, and macOS and Linux must work too.
 
-The README describes it for the user. Keep it current, and redraw its five screenshots with `tools/screenshot.ps1`
-when the view changes.
+The README describes it for the user. Keep it current. Each README section that shows part of the view has its own
+screenshot in `docs/screenshots/` (11 since 2026-12-07, one per section rather than one tall picture per tab):
+redraw them with `tools/screenshot.ps1` when the view changes, which renders `tools/preview.html?tab=..&section=..`
+and cuts each to its content. A new README section with a picture means a new line in the script's list.
 
 Layout:
 - `src/scanner.ts` reads `~/.claude/projects/*/*.jsonl` and `*/<session>/subagents/*.jsonl`: limit records, titles,
@@ -32,7 +37,7 @@ Layout:
   fed the request (`feed`): `prompt` after a user message, or the kind of the previous reply's tool. A request whose
   cache writes exceed both its cache reads and 20K tokens is a `reload`. Subagent files count entirely as `agent`.
   Kinds are kept in 15-minute blocks, so every timezone's midnight falls on a block edge and the day totals match
-  the daily chart exactly (checked on 2026-12-07). It doesn't import vscode, so `tools/usage-test.js` can
+  the daily chart exactly (checked on 2026-12-07). It doesn't import vscode, so `tools/real-check.js` can
   run it on the real files.
 - **Biggest requests:** the scanner keeps each file's 8 largest requests (by input + output + cache writes) per local
   day (`top`, `topOf`), with what fed them and the break since the conversation's previous request. Per day, not per
@@ -63,15 +68,18 @@ Layout:
   modules that don't import vscode can be tested; keep logic out of `extension.ts` and `usageRefresh.ts` for that
   reason (`limitWindowKey` moved to `usageMath.ts` so its jitter test could run, and the lists, alerts and status
   texts moved out of `extension.ts` on 2026-12-07). Run `npm test` before packaging.
-- `tools/` holds `scan-test.js` (the scanner on the real files, read-only), `preview.html` with sample data, and
-  `screenshot.ps1`.
+- `tools/` holds `scan-test.js` (the scanner on the real files, read-only), `real-check.js` (what every tab would
+  show from the real files, read-only, with timings: use it to check a change on real data), `preview.html` with
+  sample data, `screenshot.ps1`, `readme-preview.js` (the README rendered locally) and `icon.ps1` (`media/icon.png`
+  from `docs/logo.svg`).
 
 Build: `npm run compile`. Package: `npm run package`. Install: `code --install-extension headroom-<version>.vsix`.
 The package step rewrites the README's relative links (the screenshots) to the GitHub repository in package.json,
 so the Marketplace page shows them only once the repository is pushed. Release notes go in CHANGELOG.md. Only
-Windows has been tested; the README says so. The Marketplace icon is `media/icon.png` (128 px); the activity bar
-uses `media/icon.svg`. `tools/preview.html` takes `?theme=light` for VS Code's Light Modern colours: check both
-themes when colours change.
+Windows has been tested; the README says so. The Marketplace icon is `media/icon.png` (128 px), rendered from
+`docs/logo.svg` (since 2026-12-07: a usage line rising toward a limit line, with room left under it; it was a
+stopwatch). The activity bar uses `media/icon.svg`, a one-colour version.
+`tools/preview.html` takes `?theme=light` for VS Code's Light Modern colours: check both themes when colours change.
 
 Facts it relies on, checked on 2026-12-07 against Claude Code 2.1.337:
 - **Limit records.** A limit stop is an assistant record with `error: "rate_limit"`, `isApiErrorMessage: true`,

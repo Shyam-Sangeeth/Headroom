@@ -1,16 +1,29 @@
 # Headroom
 
-A VS Code extension for your Claude Code use. It shows how much of your plan's 5-hour and weekly limits is left
-and how many tokens you've used. It also tracks sessions that a usage limit stopped, counts down to each reset,
-and can have Claude continue the task by itself once the limit resets, in the VS Code panel as well as the terminal.
+<img src="media/icon.png" width="64" align="right" alt="">
 
-Open it from the clock icon in the activity bar, or with **Headroom: Show**. It has five tabs.
+A VS Code extension for your Claude Code use. It shows how much of your plan's 5-hour and weekly limits is left, how
+long it lasts at your pace, and where your tokens go. It also tracks sessions that a usage limit stopped, counts
+down to each reset, and can have Claude continue the task by itself once the limit resets, in the VS Code panel as
+well as the terminal.
 
 Headroom is an independent extension. It isn't made or supported by Anthropic.
 
-| Usage | Cache | Tips | Limits | Settings |
-|---|---|---|---|---|
-| ![Usage tab](docs/screenshots/usage.png) | ![Cache tab](docs/screenshots/cache.png) | ![Tips tab](docs/screenshots/tips.png) | ![Limits tab](docs/screenshots/limits.png) | ![Settings tab](docs/screenshots/settings.png) |
+<img src="docs/screenshots/overview.png" width="340" alt="The Usage tab: the 5-hour and weekly limits, each with a chart of the window and an estimate of how long it lasts">
+
+Open it from the Headroom icon in the activity bar (a line rising toward a limit), or with **Headroom: Show**. It
+has five tabs:
+
+- **[Usage](#usage):** your plan limits with estimates, tokens per day, where they went, what they'd cost on the
+  API, and your biggest requests.
+- **[Cache](#cache):** when each conversation's cache expires, and how full each context window is.
+- **[Tips](#tips):** Claude Code's own tips from `/usage`.
+- **[Limits](#limits):** sessions a limit stopped, a countdown to the reset, continuing automatically, and the limit
+  history.
+- **[Settings](#settings):** billing, the usage refresh and your plan's price.
+
+Two status bar items appear when needed: a countdown while a session waits for its limit to reset, and a cache
+countdown when a conversation's cache expires within 10 minutes. Each opens its tab.
 
 ## Requirements
 
@@ -36,12 +49,18 @@ Headroom works out from Claude Code's sign-in how your use is paid for, and show
   differ with discounts, the Batch API, fast mode or a cloud provider's prices). **Biggest requests** shows each
   request's cost too. The background `/usage` run only fetches the Tips tab's tips, once an hour.
 
+<img src="docs/screenshots/cost-api.png" width="340" alt="The Cost section with API billing">
+
 If Headroom gets it wrong, for example when you're signed in to a plan but Claude Code uses an API key, set
 **Billing** in Settings.
 
 ## Usage
 
-- **Plan limits.** One bar each for the 5-hour limit and the weekly limit, plus any per-model weekly limits your
+### Plan limits and estimates
+
+Pictured at the top of this page.
+
+- **The bars.** One bar each for the 5-hour limit and the weekly limit, plus any per-model weekly limits your
   plan has. Each bar shows:
   - how much is left and how much is used
   - when the limit resets, with a countdown
@@ -83,67 +102,90 @@ If Headroom gets it wrong, for example when you're signed in to a plan but Claud
   run-out alert then uses the typical week too ("At your usual pace, …"), so it fires less often on a single busy
   evening.
   Claude Code deletes session files after 30 days by default, so 4 weeks is as far back as it can look.
-- **Usage credits.** Whether credits are on, and what you spent this month. Credits pay for use past your plan
-  limits. When credits are on and have a monthly cap, a bar shows how much of the cap is used.
-- **Tokens used, last 7 days.** Today's total on the left and the week's total on the right, above a column per day
-  with its total on top. Hover a day for its input, output, cache writes and cache reads, or choose **Show as
-  table**.
 
-  "Used" counts input, output and cache writes. Cache reads are listed apart. They are most of the count, because a
-  long session reads its whole context from the cache on every reply, but they cost far less. Subagents' tokens are
-  included.
-- **Where tokens went.** What the tokens were spent on, largest first, for the last 7 days or any one day. Pick
-  the period from the list, or click a day in the chart above (click it again for all 7 days). The kinds of work:
+### Usage credits
 
-  | Kind | What it covers |
-  |---|---|
-  | Reloading conversations | Writing a conversation's whole context to the cache again: after a break of over an hour, after a compaction, or when a session starts or resumes |
-  | Shell commands | Running commands, and the output they send back |
-  | Reading and searching files | Read, Grep and Glob, and the contents they send back |
-  | Editing files | Edit and Write |
-  | Subagents | Starting subagents, their own work, and their reports |
-  | Claude's replies | What Claude writes to you, including its thinking |
-  | Your messages | What you type, with the reminders Claude Code adds to it |
-  | Web pages and searches | WebFetch and WebSearch |
-  | MCP tools | Tools from MCP servers. Hover for each server |
-  | Skills | Loading and following skills. Hover for each skill |
-  | Other tools | Other built-in tools. Hover for each tool |
+Whether credits are on, and what you spent this month. Credits pay for use past your plan
+limits. When credits are on and have a monthly cap, a bar shows how much of the cap is used.
 
-  Each kind keeps its own colour whatever the period or session: reloads blue, shell commands orange, reading files
-  teal, editing files amber, subagents pink, Claude's replies green and your messages violet. Web, MCP tools, skills
-  and other tools share grey. The colours come from a palette checked for colour-blind readers, and every bar carries
-  its name too. The bars in **By session** are grey, because they show sessions rather than kinds of work.
+### Tokens used, last 7 days
 
-  **By session.** Below the bars, every session used in the period, largest first, with its share of the period's
-  tokens. Only sessions used in the last 7 days are listed, and subagents count toward the session that started them.
-  The section says so ("Sessions used in the last 7 days"). Click a session, or pick it from the list under the period, to narrow the bars above to that session. Click it
-  again, or pick **All sessions**, to go back. Hover a session for its project, when it was last used, and its three
-  biggest kinds of work.
+<img src="docs/screenshots/tokens.png" width="340" alt="Tokens used, last 7 days">
 
-  Each request's output counts toward what Claude did: a reply, or the tool it called. Its input and cache writes
-  count toward what it received: your message, or the result of the tool called before it. A request that writes more
-  to the cache than it reads (over 20K tokens) counts as a reload. In one week of heavy use, reloads were about half of
-  all tokens, so taking breaks of over an hour in a long conversation costs a lot.
+Today's total on the left and the week's total on the right, above a column per day
+with its total on top. Hover a day for its input, output, cache writes and cache reads, or choose **Show as
+table**.
 
-- **Models and API cost.** Which models did the work, and what the same requests would cost on the Claude API at
-  Anthropic's list prices, for today, the last 7 days or the last 30 days. A bar splits the cost into cache reads,
-  cache writes, output and input; cache reads are usually the biggest part, because every reply re-reads the whole
-  conversation. Each model has a row with its requests and cost, and says when subagents made most of them. Your plan
-  doesn't charge per token, so this is the value of your use, not a bill. To give it a scale, a line compares it with
-  your plan's price, for example "About $120 a month at this rate: 6.0× what your Pro plan costs ($20)". The plan
-  price is its US monthly price (Pro $20, Max 5x $100, Max 20x $200) unless you set your own (see Settings). The
-  prices are Anthropic's list prices of 3 November 2026, and the section says so; a model Headroom has no price for
-  shows "price unknown" and isn't in the total.
+"Used" counts input, output and cache writes. Cache reads are listed apart. They are most of the count, because a
+long session reads its whole context from the cache on every reply, but they cost far less. Subagents' tokens are
+included.
 
-- **Biggest requests.** The 8 largest single requests of the last 7 days, each with its share of the week's tokens
-  (input, output and cache writes, as **Where tokens went** counts them). Each row says when it was, what kind of
-  request it was and what made it big, for example "Mon 05:32 · reload after 3h · 652K written". When most of them are
-  reloads, a line above the list says so: those are the ones a habit can avoid, by sending the next message before the
-  cache expires (see the **Cache** tab) or by starting fresh with `/clear`. Hover a row for its full token counts, or
-  click it to open the session in Claude Code.
+### Where tokens went
 
-- **Sign-in warning.** When `/usage` warns that your Claude Code sign-in ends soon, a banner above the tabs
-  says so and how to sign in again. It goes away after the next run that doesn't warn.
+<img src="docs/screenshots/where-tokens-went.png" width="340" alt="Where tokens went">
+
+What the tokens were spent on, largest first, for the last 7 days or any one day. Pick
+the period from the list, or click a day in the chart above (click it again for all 7 days). The kinds of work:
+
+| Kind | What it covers |
+|---|---|
+| Reloading conversations | Writing a conversation's whole context to the cache again: after a break of over an hour, after a compaction, or when a session starts or resumes |
+| Shell commands | Running commands, and the output they send back |
+| Reading and searching files | Read, Grep and Glob, and the contents they send back |
+| Editing files | Edit and Write |
+| Subagents | Starting subagents, their own work, and their reports |
+| Claude's replies | What Claude writes to you, including its thinking |
+| Your messages | What you type, with the reminders Claude Code adds to it |
+| Web pages and searches | WebFetch and WebSearch |
+| MCP tools | Tools from MCP servers. Hover for each server |
+| Skills | Loading and following skills. Hover for each skill |
+| Other tools | Other built-in tools. Hover for each tool |
+
+Each kind keeps its own colour whatever the period or session: reloads blue, shell commands orange, reading files
+teal, editing files amber, subagents pink, Claude's replies green and your messages violet. Web, MCP tools, skills
+and other tools share grey. The colours come from a palette checked for colour-blind readers, and every bar carries
+its name too. The bars in **By session** are grey, because they show sessions rather than kinds of work.
+
+**By session.** Below the bars, every session used in the period, largest first, with its share of the period's
+tokens. Only sessions used in the last 7 days are listed, and subagents count toward the session that started them.
+The section says so ("Sessions used in the last 7 days"). Click a session, or pick it from the list under the period, to narrow the bars above to that session. Click it
+again, or pick **All sessions**, to go back. Hover a session for its project, when it was last used, and its three
+biggest kinds of work.
+
+Each request's output counts toward what Claude did: a reply, or the tool it called. Its input and cache writes
+count toward what it received: your message, or the result of the tool called before it. A request that writes more
+to the cache than it reads (over 20K tokens) counts as a reload. In one week of heavy use, reloads were about half of
+all tokens, so taking breaks of over an hour in a long conversation costs a lot.
+
+### Models and API cost
+
+<img src="docs/screenshots/models.png" width="340" alt="Models and API cost">
+
+Which models did the work, and what the same requests would cost on the Claude API at
+Anthropic's list prices, for today, the last 7 days or the last 30 days. A bar splits the cost into cache reads,
+cache writes, output and input; cache reads are usually the biggest part, because every reply re-reads the whole
+conversation. Each model has a row with its requests and cost, and says when subagents made most of them. Your plan
+doesn't charge per token, so this is the value of your use, not a bill. To give it a scale, a line compares it with
+your plan's price, for example "About $120 a month at this rate: 6.0× what your Pro plan costs ($20)". The plan
+price is its US monthly price (Pro $20, Max 5x $100, Max 20x $200) unless you set your own (see Settings). The
+prices are Anthropic's list prices of 3 November 2026, and the section says so; a model Headroom has no price for
+shows "price unknown" and isn't in the total.
+
+### Biggest requests
+
+<img src="docs/screenshots/biggest.png" width="340" alt="Biggest requests">
+
+The 8 largest single requests of the last 7 days, each with its share of the week's tokens
+(input, output and cache writes, as **Where tokens went** counts them). Each row says when it was, what kind of
+request it was and what made it big, for example "Mon 05:32 · reload after 3h · 652K written". When most of them are
+reloads, a line above the list says so: those are the ones a habit can avoid, by sending the next message before the
+cache expires (see the **Cache** tab) or by starting fresh with `/clear`. Hover a row for its full token counts, or
+click it to open the session in Claude Code.
+
+### Sign-in warning
+
+When `/usage` warns that your Claude Code sign-in ends soon, a banner above the tabs
+says so and how to sign in again. It goes away after the next run that doesn't warn.
 
 ### Where the figures come from
 
@@ -160,6 +202,8 @@ The token counts come from your session files. Claude Code saves each reply's to
 
 ## Cache
 
+<img src="docs/screenshots/cache.png" width="340" alt="Cache tab: conversation caches and context windows">
+
 Each conversation used in the last day, with a countdown to when its cache expires and the size of its context.
 Anthropic keeps a conversation's context cached for an hour after its last request. A message after that writes the
 whole context again (a reload), which is often the biggest share of your tokens. Under 10 minutes left, the countdown
@@ -175,12 +219,16 @@ it now; `/clear` starts fresh. Each row also shows the model and when the conver
 
 ## Tips
 
+<img src="docs/screenshots/tips.png" width="340" alt="Tips tab">
+
 The tips `/usage` gives under "What's contributing to your usage?", for the last 24 hours
 and the last 7 days. For example "76% Start fresh when you switch tasks · run /clear": the share of your usage the
 tip applies to, as Claude Code works it out from the sessions on this PC. The dashboard saves them from its
 background `/usage` run (see Settings), which runs at least once an hour for them.
 
 ## Limits
+
+<img src="docs/screenshots/limits.png" width="340" alt="Limits tab: a session waiting for its reset, and the limit history">
 
 - **Waiting for reset**: every session whose last message is a usage-limit stop, with a countdown to the reset.
   Each card has three buttons:
@@ -204,6 +252,8 @@ background `/usage` run (see Settings), which runs at least once an hour for the
 ### Limit settings
 
 On the Limits tab, between the waiting sessions and the limit history.
+
+<img src="docs/screenshots/limit-settings.png" width="340" alt="Limit settings">
 
 - **Continue automatically at usage limit.** When a usage limit stops a session, Claude continues the task once the
   limit resets. Turning it on asks first, then changes Claude Code's settings file, `~/.claude/settings.json`:
@@ -281,6 +331,8 @@ workspace.
 
 ## Settings
 
+<img src="docs/screenshots/settings.png" width="340" alt="Settings tab">
+
 - **Billing** (`headroom.billing`): Automatic (the default), A Claude plan, or API billing. See
   [Plans and API billing](#plans-and-api-billing).
 - **Refresh usage figures** (`headroom.refreshUsageMinutes`, 5 by default, 0 for off). Claude Code saves the
@@ -343,13 +395,24 @@ code --install-extension headroom-<version>.vsix
 To try it without installing, open this folder in VS Code and press F5.
 
 `npm test` compiles and runs the tests in `test/` with Node's built-in test runner. They cover the hook's
-installer and script, the limit estimates and the limit-reached view, the alert keys, the settings edits, the
-`/usage` parser and the session-file scanner. Each test file works in its own temporary folder (through
-`CLAUDE_CONFIG_DIR`), so the tests never touch your real Claude Code files.
+installer and script, the session-file scanner, the limit estimates and the weekly forecast, the prices and the cost
+per model, the Limits tab's lists, the alerts, the settings edits, the account's billing and the `/usage` parser.
+Each test file works in its own temporary folder (through `CLAUDE_CONFIG_DIR`), so the tests never touch your real
+Claude Code files.
 
-Helper scripts in `tools/`:
+Helper scripts in `tools/`. The two that read your Claude Code files only read them, and run after
+`npm run compile`:
 
-- `scan-test.js` runs the scanner over your session files outside VS Code and prints every limit it finds. Run it
-  with `node tools/scan-test.js` after `npm run compile`.
-- `screenshot.ps1` redraws the five screenshots in `docs/screenshots/` from the sample data in
-  `tools/preview.html`.
+- `scan-test.js` runs the scanner over your session files outside VS Code and prints every limit it finds.
+- `real-check.js` prints what each tab would show from your real files (the limits and their estimates, the forecast,
+  cost per model, biggest requests, caches, context windows, the Limits tab and the alerts), and how long the scan
+  and the view take. `node tools/real-check.js usage` (or `cache`, `limits`) prints one tab.
+- `screenshot.ps1` redraws the screenshots in `docs/screenshots/`, one per section of this README, from the sample
+  data in `tools/preview.html`. It needs Chrome or Edge. The preview takes `?tab=`, `?section=` (which sections of the
+  tab to show), `?billing=api` and `?theme=light`.
+- `readme-preview.js` renders this README to a local page with the screenshots in place, to check the layout before
+  packaging. It prints the page's path.
+- `icon.ps1` draws `media/icon.png` again from `docs/logo.svg`.
+
+The Marketplace icon, `media/icon.png`, is 128 px with transparent corners. The activity bar
+uses `media/icon.svg`, a one-colour version of it.

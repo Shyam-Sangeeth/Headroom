@@ -173,6 +173,16 @@
     Object.assign(w, { percent: 100, precise: 100, reachedAt: hitAt, runsOutAt: null, leftAtPace: null, repliesLeft: null, projection: null,
       curve: [...w.curve.filter(([t]) => t < hitAt), [hitAt, 100], [Date.now(), 100]] });
   }
+  // ?section=1,2: only those sections of the tab (counted from 1), for the README's per-section screenshots; &nav=on
+  // keeps the tab bar too.
+  const only = new URLSearchParams(location.search).get('section');
+  if (only) {
+    const keep = only.split(',').map((n) => `section:nth-of-type(${Number(n)})`);
+    if (new URLSearchParams(location.search).get('nav') === 'on') keep.push('nav');
+    const style = document.createElement('style');
+    style.textContent = `#app > :not(${keep.join(', ')}) { display: none; } #app { padding-bottom: 4px; }`;
+    document.head.append(style);
+  }
   window.dispatchEvent(new MessageEvent('message', { data: { type: 'state', state: sampleState } }));
 </script>
 </body>

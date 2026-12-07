@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- **New icon:** a usage line rising toward a limit line, with room left under it, in place of the stopwatch. The
+  README has a screenshot beside each section it describes.
+- **For developers:** `tools/real-check.js` prints what each tab would show from your real files, read-only, with
+  timings (it replaces `usage-test.js`); `tools/readme-preview.js` renders the README locally; `tools/icon.ps1` draws
+  the icon from `docs/logo.svg`; `tools/screenshot.ps1` draws one picture per README section.
+
 - **Plans and API billing:** Headroom works out from Claude Code's sign-in whether you're on a Claude plan (Pro, Max,
   Team, Enterprise) or API billing. With API billing it hides the plan limits, usage credits and the Limits tab, calls
   the cost section **Cost** (about what Anthropic bills), shows each big request's cost, and runs /usage only hourly
