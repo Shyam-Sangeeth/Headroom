@@ -1,0 +1,102 @@
+// Editing Claude Code's settings file, reading its usage figures, and parsing /usage's output.
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+
+const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'headroom-test-'));
+process.env.CLAUDE_CONFIG_DIR = dir;
+const settings = require('../out/claudeSettings');
+const { readUsage } = require('../out/claudeUsage');
+const { parseUsageReport } = require('../out/usageReport');
+const FILE = path.join(dir, 'settings.json');
+
+test.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+
+test('the switch changes only its own key', () => {
+    fs.writeFileSync(FILE, JSON.stringify({ model: 'opus', hooks: { Stop: [] } }));
+    settings.writeAutoContinue(true);
+    assert.deepEqual(JSON.parse(fs.readFileSync(FILE, 'utf8')), { model: 'opus', hooks: { Stop: [] }, autoContinueAtUsageLimit: true });
+    assert.equal(settings.readAutoContinue(), true);
+});
+
+test("setting the same value again doesn't rewrite the file", () => {
+    const before = fs.statSync(FILE).mtimeMs;
+    fs.utimesSync(FILE, new Date(0), new Date(0));
+    settings.writeAutoContinue(true);
+    assert.equal(fs.statSync(FILE).mtimeMs, 0);
+    assert.ok(before > 0);
+});
+
+test('a missing file is created', () => {
+    fs.rmSync(FILE);
+    assert.equal(settings.readAutoContinue(), null);
+    settings.writeAutoContinue(false);
+    assert.deepEqual(JSON.parse(fs.readFileSync(FILE, 'utf8')), { autoContinueAtUsageLimit: false });
+});
+
+test('a file saved with a byte-order mark still reads', () => {
+    fs.writeFileSync(FILE, '﻿{"autoContinueAtUsageLimit": true}');
+    assert.equal(settings.readAutoContinue(), true);
+});
+
+test("a file with comments isn't rewritten", () => {
+    const text = '{ /* mine */ "model": "opus" }';
+    fs.writeFileSync(FILE, text);
+    assert.throws(() => settings.writeAutoContinue(true));
+    assert.equal(fs.readFileSync(FILE, 'utf8'), text);
+});
+
+test('readUsage reads the cached figures and the plan', () => {
+    fs.writeFileSync(
+        path.join(dir, '.claude.json'),
+        JSON.stringify({
+            oauthAccount: { organizationRateLimitTier: 'default_claude_ai' },
+            cachedUsageUtilization: {
+                fetchedAtMs: 1796600000000,
+                utilization: {
+                    five_hour: { utilization: 10, utilization_precise: 9.1, resets_at: '2026-12-07T10:50:00Z' },
+                    seven_day: { utilization: 23, utilization_precise: 22.4, resets_at: '2026-12-12T17:59:00Z' },
+                    extra_usage: { is_enabled: false, user_disabled: true },
+                },
+            },
+        }),
+    );
+    const u = readUsage();
+    assert.equal(u.fetchedAt, 1796600000000);
+    assert.equal(u.plan, 'Pro');
+    assert.equal(u.fiveHour.percent, 10);
+    assert.equal(u.fiveHour.precise, 9.1);
+    assert.equal(u.fiveHour.resetsAt, Date.parse('2026-12-07T10:50:00Z'));
+    assert.equal(u.weekly.percent, 23);
+    assert.equal(u.credits.enabled, false);
+    assert.equal(u.credits.offReason, 'Turned off in your Claude account');
+});
+
+test('parseUsageReport reads the tips and the sign-in warning', () => {
+    // As printed by Claude Code 2.1.337.
+    const stdout = [
+        'Current session: 8% used',
+        '',
+        "What's contributing to your usage?",
+        'Last 24h · 412 requests · 5 sessions',
+        '  76%  Start fresh when you switch tasks · run /clear',
+        '  21%  Turn off MCP servers you don\'t use · 9k tokens per request',
+        '  Top skills: /dataviz 4%',
+        'Last 7 days · 1180 requests · 6 sessions',
+        '  81%  Review sessions active over many hours',
+    ].join('\r\n');
+    const stderr = 'Warning: this sign-in ends between 2026-12-20 and 2026-12-23 (in 2 days at the earliest). Renewing it does not move those dates.\n';
+    const r = parseUsageReport(stdout, stderr, 123);
+    assert.equal(r.at, 123);
+    assert.match(r.signInWarning, /^this sign-in ends between 2026-12-20 and 2026-12-23/);
+    assert.equal(r.periods.length, 2);
+    assert.deepEqual(r.periods[0].tips[0], { percent: 76, text: 'Start fresh when you switch tasks', detail: 'run /clear' });
+    assert.deepEqual(r.periods[0].notes, ['Top skills: /dataviz 4%']);
+    assert.deepEqual(r.periods[1].tips[0], { percent: 81, text: 'Review sessions active over many hours', detail: null });
+});
+
+test('parseUsageReport copes with no tips and no warning', () => {
+    assert.deepEqual(parseUsageReport('Current session: 8% used\n', '', 1), { at: 1, signInWarning: null, periods: [] });
+});

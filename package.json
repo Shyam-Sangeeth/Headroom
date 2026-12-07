@@ -109,6 +109,7 @@
   },
   "scripts": {
     "compile": "tsc -p .",
+    "test": "tsc -p . && node --test \"test/*.test.js\"",
     "vscode:uninstall": "node ./out/uninstall.js",
     "watch": "tsc -watch -p .",
     "package": "vsce package --no-dependencies"

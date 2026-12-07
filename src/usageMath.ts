@@ -40,6 +40,13 @@ export interface WindowView extends LimitWindow {
     reachedAt: number | null;
 }
 
+// Names a limit window for its alerts, so each alert shows once per window. Each /usage check gives the same reset
+// time with different milliseconds (up to about half a second either side), and resets fall on whole minutes, so
+// the nearest minute names the window.
+export function limitWindowKey(resetsAt: number): number {
+    return Math.round(resetsAt / 60_000);
+}
+
 // A usage-limit stop from the session files: when it happened and when the limit resets.
 export interface LimitStop {
     hitAt: number;

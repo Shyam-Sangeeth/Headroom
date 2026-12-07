@@ -1,0 +1,87 @@
+// The session-file scanner, on a made-up session in a temporary CLAUDE_CONFIG_DIR.
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+
+const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'headroom-test-'));
+process.env.CLAUDE_CONFIG_DIR = dir;
+const { Scanner, kindOfTool, tokensOf } = require('../out/scanner');
+
+test.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+
+const T0 = Date.parse('2026-12-06T20:00:00Z');
+const at = (min) => new Date(T0 + min * 60_000).toISOString();
+const usage = (input, output, write, read) => ({ input_tokens: input, output_tokens: output, cache_creation_input_tokens: write, cache_read_input_tokens: read, cache_creation: { ephemeral_1h_input_tokens: write } });
+const reply = (min, id, content, u) => ({ type: 'assistant', uuid: `r${min}`, timestamp: at(min), message: { id, model: 'claude-opus-5-5', role: 'assistant', content, usage: u } });
+const typed = (min, text) => ({ type: 'user', uuid: `u${min}`, timestamp: at(min), origin: { kind: 'human' }, message: { role: 'user', content: text } });
+const limitStop = (min, resetsAtMin, type = 'five_hour') => ({
+    type: 'assistant', uuid: `l${min}`, timestamp: at(min), error: 'rate_limit', isApiErrorMessage: true,
+    quotaLimits: { resetsAt: Math.floor((T0 + resetsAtMin * 60_000) / 1000), rateLimitType: type },
+    message: { model: '<synthetic>', role: 'assistant', content: [{ type: 'text', text: "You've hit your 5-hour limit" }] },
+});
+
+function scan(sessions) {
+    for (const [name, records] of Object.entries(sessions)) {
+        const file = path.join(dir, 'projects', 'C--proj', `${name}.jsonl`);
+        fs.mkdirSync(path.dirname(file), { recursive: true });
+        fs.writeFileSync(file, records.map((r) => JSON.stringify(r)).join('\n') + '\n');
+    }
+    return new Promise((resolve) => {
+        const s = new Scanner(() => undefined, () => {});
+        const done = () => {
+            if (s.progress.total !== 0) return;
+            const all = s.all();
+            if (all.length < Object.keys(sessions).length) return;
+            s.dispose();
+            resolve(all);
+        };
+        s.on('progress', done);
+        s.on('changed', done);
+        s.start();
+    });
+}
+
+test('reads a limit stop and who continued after it', async () => {
+    const all = await scan({
+        typedAfter: [typed(0, 'fix it'), reply(1, 'm1', [{ type: 'text', text: 'ok' }], usage(10, 20, 0, 0)), limitStop(2, 200), typed(210, 'continue')],
+        hookAfter: [typed(0, 'fix it'), limitStop(2, 200), { ...typed(201, 'Your Claude usage limit has reset.'), origin: { kind: 'hook' } }],
+        // Typed again before the reset and hit it again: the first stop was continued by you; the Limits tab merges
+        // stops with the same reset into one entry (×2).
+        retried: [typed(0, 'fix it'), limitStop(2, 200), typed(5, 'again'), limitStop(6, 200)],
+        // Stopped again with nothing in between: the first stop is superseded.
+        twice: [typed(0, 'fix it'), limitStop(2, 200), limitStop(3, 200)],
+        stillWaiting: [typed(0, 'fix it'), limitStop(2, 200, 'seven_day')],
+    });
+    const by = Object.fromEntries(all.map((f) => [f.sessionId, f.limits]));
+    assert.equal(by.typedAfter.length, 1);
+    assert.equal(by.typedAfter[0].outcome, 'you');
+    assert.equal(by.typedAfter[0].resetsAt, T0 + 200 * 60_000);
+    assert.equal(by.typedAfter[0].limitType, 'five_hour');
+    assert.equal(by.hookAfter[0].outcome, 'automatic');
+    assert.equal(by.hookAfter[0].continuedVia, 'hook');
+    assert.deepEqual(by.retried.map((l) => l.outcome), ['you', 'waiting']);
+    assert.deepEqual(by.twice.map((l) => l.outcome), ['superseded', 'waiting']);
+    assert.equal(by.stillWaiting[0].outcome, 'waiting');
+    assert.equal(by.stillWaiting[0].limitType, 'seven_day');
+});
+
+test('counts a streamed reply once', async () => {
+    const u = usage(100, 50, 1000, 20000);
+    const all = await scan({
+        streamed: [typed(0, 'hi'), reply(1, 'same', [{ type: 'thinking', thinking: '…' }], u), reply(1, 'same', [{ type: 'text', text: 'hello' }], u)],
+    });
+    const f = all.find((x) => x.sessionId === 'streamed');
+    const total = Object.values(tokensOf(f)).reduce((a, t) => a.map((v, i) => v + t[i]), [0, 0, 0, 0, 0]);
+    assert.deepEqual(total, [100, 50, 1000, 20000, 1]);
+});
+
+test('sorts tools into kinds', () => {
+    assert.equal(kindOfTool('Read', {}), 'read');
+    assert.equal(kindOfTool('Grep', {}), 'read');
+    assert.equal(kindOfTool('Edit', {}), 'edit');
+    assert.equal(kindOfTool('Bash', {}), 'shell');
+    assert.equal(kindOfTool('mcp__rea__open_binary', {}), 'mcp:rea');
+    assert.equal(kindOfTool('Skill', { skill: 'dataviz' }), 'skill:dataviz');
+});

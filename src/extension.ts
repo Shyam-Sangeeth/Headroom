@@ -7,7 +7,7 @@ import { hookLogPath, hookScriptPath, hookStatus, installHook, refreshHook, remo
 import { readUsage, watchUsage } from './claudeUsage';
 import { UsageRefresher } from './usageRefresh';
 import * as os from 'os';
-import { activeStops, cacheStates, DAY, HOUR, spendByKind, spendBySession, sumTokens, windowView } from './usageMath';
+import { activeStops, cacheStates, limitWindowKey, DAY, HOUR, spendByKind, spendBySession, sumTokens, windowView } from './usageMath';
 import { readUsageReport, reportPath } from './usageReport';
 
 // A cache expiring this soon shows in the status bar.
@@ -435,8 +435,7 @@ class Dashboard {
             if (!w || w.hasReset || w.resetsAt === null || w.reachedAt !== null) continue;
             const name = w.label.charAt(0).toLowerCase() + w.label.slice(1);
             const resets = `resets ${new Date(w.resetsAt).toLocaleString(undefined, { weekday: w.label.startsWith('5-hour') ? undefined : 'short', hour: 'numeric', minute: '2-digit' })}`;
-            // Each /usage check gives the reset time with different milliseconds: the minute names the window.
-            const windowKey = Math.round(w.resetsAt / 60_000);
+            const windowKey = limitWindowKey(w.resetsAt);
             let alert: [string, string] | null = null;
             if (w.percent >= 90) alert = ['90', `Your Claude ${name} is ${w.percent}% used: almost at the limit. It ${resets}.`];
             else if (w.percent >= 75) alert = ['75', `Your Claude ${name} is ${w.percent}% used. It ${resets}.`];

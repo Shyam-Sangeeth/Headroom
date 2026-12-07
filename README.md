@@ -275,12 +275,14 @@ code --install-extension headroom-<version>.vsix
 
 To try it without installing, open this folder in VS Code and press F5.
 
+`npm test` compiles and runs the tests in `test/` with Node's built-in test runner. They cover the hook's
+installer and script, the limit estimates and the limit-reached view, the alert keys, the settings edits, the
+`/usage` parser and the session-file scanner. Each test file works in its own temporary folder (through
+`CLAUDE_CONFIG_DIR`), so the tests never touch your real Claude Code files.
+
 Helper scripts in `tools/`:
 
 - `scan-test.js` runs the scanner over your session files outside VS Code and prints every limit it finds. Run it
   with `node tools/scan-test.js` after `npm run compile`.
-- `hook-test.js` tests the hook's installer on a temporary copy of the settings, and runs the hook for a limit
-  that has already reset. Run it on VS Code's own program after `npm run compile`:
-  `ELECTRON_RUN_AS_NODE=1 "C:/Program Files/Microsoft VS Code/Code.exe" tools/hook-test.js`.
 - `screenshot.ps1` redraws the four screenshots in `docs/screenshots/` from the sample data in
   `tools/preview.html`.

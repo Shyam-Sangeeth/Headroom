@@ -37,8 +37,12 @@ Layout:
 - `src/extension.ts` holds the webview view, status bar item and reminders.
 - `media/` holds the webview's script, styles and the activity bar icon.
 - `hook/auto-continue.js` is the hook script. It must stay plain Node.js with no dependencies.
-- `tools/` holds `scan-test.js`, `hook-test.js` (the installer on a temporary `CLAUDE_CONFIG_DIR`; run it with
-  `ELECTRON_RUN_AS_NODE=1` on `Code.exe`), `preview.html` with sample data, and `screenshot.ps1`.
+- `test/*.test.js`: `npm test` (node:test, no dependencies) on the compiled `out/`. Each file sets
+  `CLAUDE_CONFIG_DIR` to a temporary folder before requiring anything, so tests never touch the real files. Only
+  modules that don't import vscode can be tested; keep logic out of `extension.ts` and `usageRefresh.ts` for that
+  reason (`limitWindowKey` moved to `usageMath.ts` so its jitter test could run). Run `npm test` before packaging.
+- `tools/` holds `scan-test.js` (the scanner on the real files, read-only), `preview.html` with sample data, and
+  `screenshot.ps1`.
 
 Build: `npm run compile`. Package: `npm run package`. Install: `code --install-extension headroom-<version>.vsix`.
 The package step rewrites the README's relative links (the screenshots) to the GitHub repository in package.json,

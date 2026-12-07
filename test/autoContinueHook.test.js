@@ -1,0 +1,147 @@
+// The auto-continue hook: the installer on a temporary copy of Claude Code's settings, and the hook script itself.
+// Never touches the real ~/.claude: CLAUDE_CONFIG_DIR points at a temporary folder for the whole file.
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const { spawnSync } = require('child_process');
+
+const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'headroom-test-'));
+process.env.CLAUDE_CONFIG_DIR = dir;
+const hook = require('../out/autoContinueHook');
+
+const SOURCE = path.join(__dirname, '..', 'hook', 'auto-continue.js');
+const SETTINGS = path.join(dir, 'settings.json');
+const read = () => JSON.parse(fs.readFileSync(SETTINGS, 'utf8'));
+const write = (data) => fs.writeFileSync(SETTINGS, typeof data === 'string' ? data : JSON.stringify(data));
+const ourGroups = (s) => (s.hooks?.StopFailure ?? []).filter((g) => JSON.stringify(g).includes('auto-continue.js'));
+const OTHER = { type: 'command', command: 'echo', args: ['other'] };
+
+test.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+
+test('finds a program that runs the script', () => {
+    assert.ok(hook.findRuntime(), 'this program (Node.js, or VS Code with ELECTRON_RUN_AS_NODE) should do');
+});
+
+test('install adds one entry and keeps everything else', () => {
+    write({ model: 'opus', hooks: { PreToolUse: [{ matcher: 'Bash', hooks: [OTHER] }], StopFailure: [{ matcher: 'server_error', hooks: [OTHER] }] } });
+    hook.installHook(SOURCE);
+    const s = read();
+    assert.equal(s.model, 'opus');
+    assert.deepEqual(s.hooks.PreToolUse, [{ matcher: 'Bash', hooks: [OTHER] }]);
+    assert.equal(s.hooks.StopFailure.length, 2);
+    const [ours] = ourGroups(s);
+    assert.equal(ours.matcher, 'rate_limit');
+    assert.equal(ours.hooks[0].asyncRewake, true);
+    assert.ok(ours.hooks[0].timeout > 8 * 3600, 'the timeout outlasts the 8-hour wait');
+    assert.ok(fs.existsSync(hook.hookScriptPath()));
+    assert.deepEqual(hook.hookStatus(), { installed: true });
+});
+
+test('installing again replaces the entry rather than adding a second', () => {
+    hook.installHook(SOURCE);
+    assert.equal(ourGroups(read()).length, 1);
+});
+
+test('refresh changes nothing when the hook is current', () => {
+    const before = fs.readFileSync(SETTINGS, 'utf8');
+    hook.refreshHook(SOURCE);
+    assert.equal(fs.readFileSync(SETTINGS, 'utf8'), before);
+});
+
+test('refresh replaces the old hand-installed entry', () => {
+    write({ hooks: { StopFailure: [{ matcher: 'rate_limit', hooks: [{ type: 'command', command: 'node', args: ['C:/x/.claude/tools/headroom-auto-continue.js'], asyncRewake: true, timeout: 30000 }] }] } });
+    hook.refreshHook(SOURCE);
+    const groups = ourGroups(read());
+    assert.equal(groups.length, 1);
+    assert.ok(!JSON.stringify(groups).includes('C:/x/'), 'points at the copied script now');
+});
+
+test('refresh points the hook at a working program when its program is gone', () => {
+    const s = read();
+    const entry = ourGroups(s)[0].hooks[0];
+    entry.args = entry.args.map((a) => a.split(hook.findRuntime()).join(path.join(dir, 'gone', 'Code.exe')));
+    write(s);
+    assert.ok(hook.hookStatus().problem, 'the status says the program is missing');
+    hook.refreshHook(SOURCE);
+    assert.deepEqual(hook.hookStatus(), { installed: true });
+});
+
+test('refresh does nothing when the hook isn\'t installed', () => {
+    write({ model: 'opus' });
+    hook.refreshHook(SOURCE);
+    assert.deepEqual(read(), { model: 'opus' });
+});
+
+test('remove takes out only our entry, and empty groups and objects with it', () => {
+    write({ hooks: { PreToolUse: [{ matcher: 'Bash', hooks: [OTHER] }] } });
+    hook.installHook(SOURCE);
+    hook.removeHook();
+    assert.deepEqual(read(), { hooks: { PreToolUse: [{ matcher: 'Bash', hooks: [OTHER] }] } });
+    write('{"model":"opus"}');
+    hook.installHook(SOURCE);
+    hook.removeHook();
+    assert.deepEqual(read(), { model: 'opus' });
+});
+
+test('a settings file that isn\'t plain JSON is left alone', () => {
+    const text = '{\n  // a comment\n  "model": "opus"\n}\n';
+    write(text);
+    assert.throws(() => hook.installHook(SOURCE));
+    assert.equal(fs.readFileSync(SETTINGS, 'utf8'), text);
+});
+
+test('the uninstall script removes the entry and the folder', () => {
+    write({ model: 'opus' });
+    hook.installHook(SOURCE);
+    const r = spawnSync(process.execPath, [path.join(__dirname, '..', 'out', 'uninstall.js')], { env: process.env });
+    assert.equal(r.status, 0);
+    assert.deepEqual(read(), { model: 'opus' });
+    assert.ok(!fs.existsSync(hook.hookDir()));
+});
+
+// ---- The hook script, run the way Claude Code runs the installed entry ----
+
+function session(records) {
+    const file = path.join(dir, `session-${Math.random().toString(36).slice(2)}.jsonl`);
+    fs.writeFileSync(file, records.map((r) => JSON.stringify(r)).join('\n') + '\n');
+    return file;
+}
+const limitRecord = (resetsAt) => ({ type: 'assistant', uuid: 'a1', error: 'rate_limit', isApiErrorMessage: true, quotaLimits: { resetsAt: Math.floor(resetsAt / 1000), rateLimitType: 'five_hour' }, message: { model: '<synthetic>' } });
+const prompt = { type: 'user', uuid: 'u1', message: { role: 'user', content: 'hi' } };
+
+function runHook(input, autoContinue = true) {
+    write({ autoContinueAtUsageLimit: autoContinue });
+    hook.installHook(SOURCE);
+    const entry = ourGroups(read())[0].hooks[0];
+    return spawnSync(entry.command, entry.args, { input: JSON.stringify(input), encoding: 'utf8', timeout: 60_000, env: process.env });
+}
+const stop = (file) => ({ hook_event_name: 'StopFailure', error: 'rate_limit', session_id: 'test', transcript_path: file });
+
+test('hook: wakes Claude (exit 2) once the limit has reset', () => {
+    const r = runHook(stop(session([prompt, limitRecord(Date.now() - 2 * 60_000)])));
+    assert.equal(r.status, 2);
+    assert.match(r.stderr, /usage limit has reset/);
+});
+
+test('hook: stays quiet when the switch is off', () => {
+    const r = runHook(stop(session([prompt, limitRecord(Date.now() - 2 * 60_000)])), false);
+    assert.equal(r.status, 0);
+});
+
+test('hook: stays quiet when the session already went on', () => {
+    const r = runHook(stop(session([prompt, limitRecord(Date.now() - 2 * 60_000), { type: 'user', uuid: 'u2', message: { role: 'user', content: 'go on' } }])));
+    assert.equal(r.status, 0);
+});
+
+test('hook: doesn\'t wait more than 8 hours', () => {
+    const r = runHook(stop(session([prompt, limitRecord(Date.now() + 3 * 24 * 3600_000)])));
+    assert.equal(r.status, 0);
+    assert.match(fs.readFileSync(hook.hookLogPath(), 'utf8'), /wait over 8 hours/);
+});
+
+test('hook: ignores other errors', () => {
+    const r = runHook({ ...stop(session([prompt])), error: 'server_error' });
+    assert.equal(r.status, 0);
+});
