@@ -61,7 +61,7 @@ export function limitsView(
         fetchedAt: snap.fetchedAt,
         plan: snap.plan,
         fiveHour: windowView(snap.fiveHour, 5 * HOUR, HOUR, snap.fetchedAt, buckets, replyCost, stops.fiveHour),
-        weekly: windowView(snap.weekly, 7 * DAY, DAY, snap.fetchedAt, buckets, replyCost, stops.weekly),
+        weekly: windowView(snap.weekly, 7 * DAY, DAY, snap.fetchedAt, buckets, replyCost, stops.weekly, true),
         modelWeekly: snap.modelWeekly.map((w) => windowView(w, 7 * DAY, DAY, snap.fetchedAt, buckets, replyCost)),
         weeklyBreakdown: snap.weeklyBreakdown,
         credits: snap.credits,

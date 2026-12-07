@@ -88,7 +88,13 @@
         weekly: { label: 'Weekly limit', percent: 81.2, resetsAt: now + 2 * 24 * hr + 5 * hr, hasReset: false, tokens: [2100, 1900000, 7400000, 260000000], leftAtPace: 2150000, runsOutAt: null, lastsUntilReset: true, repliesLeft: 212,
           start: now - 4 * 24 * hr - 19 * hr, end: now + 2 * 24 * hr + 5 * hr,
           curve: [0, 9, 9, 24, 30, 41, 41, 52, 60, 66, 72, 78, 81.2].map((p, i, a) => [now - 4 * 24 * hr - 19 * hr + i * (4 * 24 * hr + 19 * hr) / (a.length - 1), p]),
-          projection: [[now, 81.2], [now + 2 * 24 * hr + 5 * hr, 96]] },
+          projection: null,
+          // The usual week from 4 past weeks: typical 94% at the reset, the busiest would run out.
+          forecast: (() => {
+            const T = 2 * 24 * hr + 5 * hr, n = 53;
+            const path = (gain) => Array.from({ length: n + 1 }, (_, i) => [now + (i * T) / n, 81.2 + gain * Math.pow(i / n, 0.9)]);
+            return { weeks: 4, low: path(7), mid: path(13), high: path(25), midRunsOutAt: null, highRunsOutAt: now + 0.73 * T, usualDays: [9, 14, 13, 12, 8, 5, 4] };
+          })() },
         modelWeekly: [],
         weeklyBreakdown: [{ name: 'Claude Code', percent: 92 }, { name: 'Chats', percent: 8 }],
         credits: new URLSearchParams(location.search).get('credits') === 'on'

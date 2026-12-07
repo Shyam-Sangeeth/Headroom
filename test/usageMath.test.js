@@ -1,7 +1,7 @@
 // The Usage tab's estimates, the limit-reached view, the stops in force, and the alert keys.
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { windowView, activeStops, limitWindowKey, HOUR, DAY } = require('../out/usageMath');
+const { windowView, activeStops, limitWindowKey, weeklyForecast, HOUR, DAY, WEEK } = require('../out/usageMath');
 const { BUCKET_MS } = require('../out/scanner');
 
 const MIN = 60_000;
@@ -109,4 +109,59 @@ test('limitWindowKey gives one key for the jittered reset times /usage returns',
     const keys = new Set([1796600999650, 1796600999809, 1796600999912, 1796601000101, 1796601000280, 1796601000441].map(limitWindowKey));
     assert.equal(keys.size, 1);
     assert.notEqual(limitWindowKey(1796601000000), limitWindowKey(1796601000000 + 5 * HOUR), 'the next window gets a new key');
+});
+
+// Past weeks with a known cost in the stretch that matches "now to the reset", k weeks earlier. Input tokens cost 1
+// each, so with 1,000 per 1% a cost of 20,000 is 20%.
+function pastWeeks(now, costs) {
+    const b = new Map();
+    costs.forEach((c, i) => {
+        const k = i + 1;
+        const key = Math.floor((now - k * WEEK + HOUR) / BUCKET_MS) * BUCKET_MS;
+        b.set(key, [c, 0, 0, 0, 1]);
+    });
+    return b;
+}
+
+test('forecast: the quietest, typical and busiest of the past weeks, from where the week is now', () => {
+    const now = Date.now();
+    const f = weeklyForecast(pastWeeks(now, [20000, 40000, 30000, 10000]), now, now + 2 * DAY, 30, 1000, now - 5 * WEEK);
+    assert.equal(f.weeks, 4);
+    assert.equal(f.low.at(-1)[1], 40);
+    assert.equal(f.mid.at(-1)[1], 55, 'the median of 40, 50, 60 and 70');
+    assert.equal(f.high.at(-1)[1], 70);
+    assert.deepEqual(f.mid[0], [now, 30], 'starts from now');
+    assert.equal(f.mid.at(-1)[0], now + 2 * DAY, 'ends at the reset');
+    assert.equal(f.midRunsOutAt, null);
+    assert.equal(f.usualDays.length, 7);
+});
+
+test('forecast: when the typical week runs out, and the busiest', () => {
+    const now = Date.now();
+    // The files go back 3.5 weeks: a fourth week isn't on disk, so it doesn't count as a week with no use.
+    const f = weeklyForecast(pastWeeks(now, [5000, 15000, 30000]), now, now + 2 * DAY, 90, 1000, now - 3.5 * WEEK);
+    assert.equal(f.weeks, 3);
+    assert.equal(f.mid.at(-1)[1], 105);
+    assert.ok(f.midRunsOutAt > now && f.midRunsOutAt < now + 2 * DAY);
+    assert.ok(f.highRunsOutAt !== null && f.highRunsOutAt <= f.midRunsOutAt);
+});
+
+test('forecast: needs 2 past weeks on disk', () => {
+    const now = Date.now();
+    assert.equal(weeklyForecast(pastWeeks(now, [20000, 40000]), now, now + 2 * DAY, 30, 1000, now - 1.5 * WEEK), null);
+});
+
+test("the weekly window uses the forecast instead of the last day's pace when asked", () => {
+    const now = Date.now();
+    const b = steadyBuckets(now, 5 * WEEK, 0);
+    const w = { label: 'Weekly limit', percent: 40, precise: 40, resetsAt: now + 3 * DAY };
+    const plain = windowView(w, 7 * DAY, DAY, now, b, 500);
+    assert.equal(plain.forecast, null);
+    assert.ok(plain.projection);
+    const v = windowView(w, 7 * DAY, DAY, now, b, 500, null, true);
+    assert.ok(v.forecast, 'has a forecast');
+    assert.equal(v.projection, null);
+    assert.equal(v.runsOutAt, v.forecast.midRunsOutAt);
+    // Steady use: every past week matches, so the band has no width.
+    assert.ok(Math.abs(v.forecast.high.at(-1)[1] - v.forecast.low.at(-1)[1]) < 1);
 });

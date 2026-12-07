@@ -50,6 +50,14 @@ Headroom is an independent extension. It isn't made or supported by Anthropic.
   A chart above this text shows the same. A solid line shows the limit used so far in this window, and a dashed line
   shows where your current pace takes it: up to 100%, marked "Limit reached at about 3:05", or on to the reset. Hover the chart
   for the % used at any time.
+- **Weekly forecast.** One day's pace swings a lot: a busy evening projects running out, and a quiet night projects
+  plenty left. So once your session files go back at least 2 weeks, the weekly limit uses your usual week instead. It
+  adds what you used in the same days and hours of your last 2 to 4 weeks to what you've used so far, for example
+  "At your usual pace, this limit reaches about 94% by the reset (88 to 100%)". When your busiest past week would run
+  it out, a second sentence says when. On the chart, a shaded band runs from your quietest past week to your busiest,
+  with the typical one dashed through it, and small bars below show your usual Monday to Sunday. The limit alert
+  "runs out at your current pace" then uses the typical week too, so it fires less often on a single busy evening.
+  Claude Code deletes session files after 30 days by default, so 4 weeks is as far back as it can look.
 
   Both estimates weigh each reply by Anthropic's relative prices: output at 5×, cache writes at 2× and cache reads at 0.1× an
   input token. The cost of your use so far in the window, against the percentage used, gives the cost of 1% of the

@@ -465,6 +465,48 @@ table.data td:first-child {
     border-top-style: dashed;
 }
 
+.key-band {
+    height: 8px;
+    border: none;
+    background: var(--viz-accent);
+    opacity: 0.3;
+}
+
+.chart .band {
+    fill: var(--viz-accent);
+    fill-opacity: 0.18;
+}
+
+.usual-week {
+    display: grid;
+    grid-template-columns: repeat(7, minmax(0, 1fr));
+    gap: 4px;
+    margin-top: 8px;
+}
+
+.usual-track {
+    height: 36px;
+    display: flex;
+    align-items: flex-end;
+}
+
+.usual-bar {
+    width: 100%;
+    border-radius: 2px 2px 0 0;
+    background: var(--viz-accent);
+    opacity: 0.75;
+}
+
+.usual-name {
+    text-align: center;
+    font-size: 11px;
+    color: var(--vscode-descriptionForeground);
+}
+
+.usual-note {
+    margin-top: 2px;
+}
+
 .key-out {
     width: 8px;
     height: 8px;

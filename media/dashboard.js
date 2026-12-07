@@ -443,11 +443,24 @@ function limitChart(w) {
     /** @type {[number, number][]} */
     const curve = w.curve;
     const [now, nowPct] = curve[curve.length - 1];
-    // No projection once the limit is reached: the line ends at 100%.
-    const [[, ], [endT, endPct]] = w.projection ?? [[now, nowPct], [now, nowPct]];
+    const f = w.forecast;
+    // The line ahead: the usual week's typical path (the weekly limit, with 2 or more past weeks), or the straight
+    // line at the current pace. None once the limit is reached: the line ends at 100%.
+    /** @type {[number, number][]} */
+    const ahead = f ? f.mid : w.projection ?? [[now, nowPct], [now, nowPct]];
+    const [endT, endPct] = f ? (f.midRunsOutAt !== null ? [f.midRunsOutAt, 100] : ahead[ahead.length - 1]) : ahead[ahead.length - 1];
     const runsOut = !w.reachedAt && endPct >= 100 && endT < w.end;
+    // A path's % at time t, between its points.
+    const along = (/** @type {[number, number][]} */ p, /** @type {number} */ t) => {
+        let k = 1;
+        while (k < p.length - 1 && p[k][0] < t) k++;
+        const [t0, p0] = p[k - 1];
+        const [t1, p1] = p[k];
+        return t1 === t0 ? p1 : p0 + ((p1 - p0) * (t - t0)) / (t1 - t0);
+    };
 
-    const chart = svg('svg', { width, height, viewBox: `0 0 ${width} ${height}`, role: 'img', 'aria-label': `${w.label}: ${pct(nowPct)} used now; ${runsOut ? `runs out around ${clock(endT)} at the current pace` : `${pct(endPct)} at the reset at the current pace`}` });
+    const pace = f ? 'in your usual week' : 'at the current pace';
+    const chart = svg('svg', { width, height, viewBox: `0 0 ${width} ${height}`, role: 'img', 'aria-label': `${w.label}: ${pct(nowPct)} used now; ${runsOut ? `runs out around ${clock(endT)} ${pace}` : `${pct(Math.min(100, endPct))} at the reset ${pace}`}` });
     for (const p of [0, 50, 100]) {
         chart.append(svg('line', { class: p === 0 ? 'axis' : 'grid', x1: m.left, x2: width - m.right, y1: y(p), y2: y(p) }));
         const label = svg('text', { class: 'tick', x: m.left - 6, y: y(p) + 3, 'text-anchor': 'end' });
@@ -457,7 +470,14 @@ function limitChart(w) {
     const pts = curve.map(([t, p]) => `${x(t).toFixed(1)},${y(p).toFixed(1)}`).join(' ');
     chart.append(svg('polygon', { class: 'area', points: `${x(curve[0][0])},${y(0)} ${pts} ${x(now)},${y(0)}` }));
     chart.append(svg('polyline', { class: 'line', points: pts }));
-    if (w.projection) chart.append(svg('line', { class: 'line projection', x1: x(now), y1: y(nowPct), x2: x(endT), y2: y(endPct) }));
+    if (f) {
+        // The band from the quietest past week to the busiest, and the typical one dashed through it, up to 100%.
+        const capped = (/** @type {[number, number][]} */ p) => p.map(([t, v]) => `${x(t).toFixed(1)},${y(Math.min(100, v)).toFixed(1)}`);
+        chart.append(svg('polygon', { class: 'band', points: [...capped(f.high), ...capped(f.low).reverse()].join(' ') }));
+        const mid = f.mid.filter(([t]) => t <= endT);
+        if (mid[mid.length - 1][0] < endT) mid.push([endT, endPct]);
+        chart.append(svg('polyline', { class: 'line projection', points: capped(mid).join(' ') }));
+    } else if (w.projection) chart.append(svg('line', { class: 'line projection', x1: x(now), y1: y(nowPct), x2: x(endT), y2: y(endPct) }));
     chart.append(svg('circle', { class: 'dot', cx: x(now), cy: y(nowPct), r: 4 }));
     if (runsOut) chart.append(svg('circle', { class: 'dot out', cx: x(endT), cy: y(100), r: 4 }));
     if (w.reachedAt) chart.append(svg('circle', { class: 'dot out', cx: x(w.reachedAt), cy: y(100), r: 4 }));
@@ -493,6 +513,9 @@ function limitChart(w) {
             const [t0, p0] = curve[k - 1];
             const [t1, p1] = curve[k];
             value = t1 === t0 ? p1 : p0 + ((p1 - p0) * (t - t0)) / (t1 - t0);
+        } else if (f) {
+            ahead = true;
+            value = along(f.mid, t);
         } else if (t <= endT) {
             ahead = true;
             value = nowPct + ((endPct - nowPct) * (t - now)) / (endT - now);
@@ -503,9 +526,11 @@ function limitChart(w) {
         cross.setAttribute('x1', String(x(t)));
         cross.setAttribute('x2', String(x(t)));
         cross.style.display = '';
+        const range = f && ahead ? `${pct(Math.min(100, along(f.low, t)))} to ${pct(Math.min(100, along(f.high, t)))} in your past weeks` : null;
         showTip(/** @type {MouseEvent} */ (e), [
             h('div', { class: 'tip-title' }, `${pct(Math.max(0, Math.min(100, value)))} used`),
-            h('div', { class: 'tip-sub' }, `${week ? new Date(t).toLocaleDateString(undefined, { weekday: 'short' }) + ' ' : ''}${clock(t)}${ahead ? ' (projected)' : ''}`),
+            h('div', { class: 'tip-sub' }, `${week ? new Date(t).toLocaleDateString(undefined, { weekday: 'short' }) + ' ' : ''}${clock(t)}${ahead ? (f ? ' (your usual week)' : ' (projected)') : ''}`),
+            range && h('div', { class: 'tip-sub' }, range),
         ]);
     });
     hit.addEventListener('mouseleave', () => {
@@ -523,7 +548,8 @@ function limitChart(w) {
             { class: 'legend' },
             // Each key stays on one line with its label when the legend wraps.
             h('span', { class: 'legend-item' }, h('span', { class: 'key key-line' }), 'Used'),
-            w.projection ? h('span', { class: 'legend-item' }, h('span', { class: 'key key-dash' }), 'Projected at your current pace') : null,
+            f ? h('span', { class: 'legend-item' }, h('span', { class: 'key key-band' }), 'Your usual week') : null,
+            !f && w.projection ? h('span', { class: 'legend-item' }, h('span', { class: 'key key-dash' }), 'Projected at your current pace') : null,
             runsOut ? h('span', { class: 'legend-item' }, h('span', { class: 'key key-out' }), `Limit reached ${aboutAt(endT)}`) : null,
             w.reachedAt ? h('span', { class: 'legend-item' }, h('span', { class: 'key key-out' }), `Limit reached ${at(w.reachedAt)}`) : null,
         ),
@@ -549,6 +575,7 @@ function aboutReplies(n) {
 // How long the limit lasts: in time at the recent pace, and in replies at what the current conversation costs now.
 /** @param {any} w */
 function lastsLine(w) {
+    if (w.forecast) return forecastLines(w);
     const parts = [];
     if (w.runsOutAt !== null) {
         parts.push(
@@ -573,6 +600,49 @@ function lastsLine(w) {
                 '. The replies use what your latest conversation\'s last few replies cost: a long conversation re-reads its whole context on every reply, so it fits fewer. Switching model or starting a new conversation changes both.',
         },
         ...parts,
+    );
+}
+
+// The weekly limit with 2 or more past weeks: where your usual week takes it, and the usual day behind that.
+/** @param {any} w */
+function forecastLines(w) {
+    const f = w.forecast;
+    const atReset = (/** @type {[number, number][]} */ p) => Math.min(100, p[p.length - 1][1]);
+    const parts = [];
+    if (f.midRunsOutAt !== null) {
+        parts.push(
+            'At your usual pace, you\'ll reach this limit in ',
+            h('strong', {}, `about ${duration(f.midRunsOutAt - Date.now())}`),
+            ` (${aboutAt(f.midRunsOutAt)}), before it resets.`,
+        );
+    } else {
+        parts.push('At your usual pace, this limit reaches about ', h('strong', {}, pct(Math.round(atReset(f.mid)))), ` by the reset (${Math.round(atReset(f.low))} to ${pct(Math.round(atReset(f.high)))}).`);
+        if (f.highRunsOutAt !== null) parts.push(` In a week like your busiest, it would run out ${aboutAt(f.highRunsOutAt)}.`);
+    }
+    if (w.repliesLeft !== null) parts.push(` That leaves room for ${aboutReplies(w.repliesLeft)} in your current conversation.`);
+    const top = Math.max(...f.usualDays, 0.1);
+    const names = [1, 2, 3, 4, 5, 6, 0].map((d) => new Date(2026, 10, 1 + d).toLocaleDateString(undefined, { weekday: 'short' }));
+    return h(
+        'div',
+        {},
+        h(
+            'div',
+            {
+                class: 'meter-detail',
+                title: `An estimate. It adds what you used in the same days and hours of your last ${f.weeks} weeks to what you've used so far: the typical week, with your quietest and busiest as the range. Anthropic gives limits only as percentages, so the real figure can differ.`,
+            },
+            ...parts,
+        ),
+        h(
+            'div',
+            { class: 'usual-week', role: 'img', 'aria-label': `Your usual day, from the last ${f.weeks} weeks: ${f.usualDays.map((/** @type {number} */ v, /** @type {number} */ i) => `${names[i]} ${pct(Math.round(v))}`).join(', ')}` },
+            ...f.usualDays.map((/** @type {number} */ v, /** @type {number} */ i) => {
+                const bar = h('div', { class: 'usual-bar', title: `${names[i]}: about ${pct(Math.round(v * 10) / 10)} of the limit` });
+                bar.style.height = `${Math.max(2, (v / top) * 100)}%`;
+                return h('div', { class: 'usual-day' }, h('div', { class: 'usual-track' }, bar), h('div', { class: 'usual-name' }, names[i]));
+            }),
+        ),
+        h('div', { class: 'meter-detail usual-note' }, `Your usual day, from the last ${f.weeks} weeks.`),
     );
 }
 

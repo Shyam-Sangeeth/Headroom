@@ -38,6 +38,109 @@ export interface WindowView extends LimitWindow {
     projection: [[number, number], [number, number]] | null;
     // When a limit stop in the session files shows the limit is used up (ms), else null. Then percent is 100.
     reachedAt: number | null;
+    // The weekly limit only, with 2 or more past weeks on disk: where it ends up if the rest of the week goes like
+    // the same days and hours of past weeks. Then the time estimates above come from its typical week, and there is
+    // no projection.
+    forecast: Forecast | null;
+}
+
+export const WEEK = 7 * DAY;
+
+export interface Forecast {
+    weeks: number;              // the past weeks it's based on (2 to 4)
+    // % used from now to the reset, hourly, with the reset last: the quietest past week, the typical one (median),
+    // the busiest. Not capped at 100.
+    low: [number, number][];
+    mid: [number, number][];
+    high: [number, number][];
+    midRunsOutAt: number | null;  // when the typical week reaches 100%, if before the reset
+    highRunsOutAt: number | null; // when the busiest week would
+    usualDays: number[];        // % of the limit on a usual Monday, Tuesday … Sunday
+}
+
+// When a path of [time, %] points first reaches 100%, between its points; null if it doesn't.
+function crossing(path: [number, number][]): number | null {
+    for (let i = 1; i < path.length; i++) {
+        const [t0, p0] = path[i - 1];
+        const [t1, p1] = path[i];
+        if (p1 >= 100) return p0 >= 100 ? t0 : t0 + ((100 - p0) / (p1 - p0)) * (t1 - t0);
+    }
+    return null;
+}
+
+// The weekly forecast: for each of the last 4 weeks that the session files cover (from `dataFrom`), the cost of the
+// same stretch of time as from now to the reset, a week, two weeks … earlier. The same weekday and hour, so a usual
+// busy evening or quiet weekend counts where it falls. Cost becomes % with the window's own cost of 1%.
+export function weeklyForecast(
+    buckets: Map<number, Tokens>,
+    now: number,
+    end: number,
+    nowPct: number,
+    costPerPercent: number,
+    dataFrom: number,
+): Forecast | null {
+    if (end <= now || costPerPercent <= 0) return null;
+    const times: number[] = [];
+    for (let t = now; t < end; t += HOUR) times.push(t);
+    times.push(end);
+    const paths: number[][] = [];
+    for (let k = 1; k <= 4; k++) {
+        const from = now - k * WEEK;
+        if (from < dataFrom) break;
+        // Cost per point: what was used between the previous point and this one, k weeks earlier.
+        const step = new Array<number>(times.length).fill(0);
+        for (const [b, t] of buckets) {
+            const at = b + k * WEEK; // the bucket's time moved forward to this week
+            if (at < now || at >= end) continue;
+            const i = Math.min(times.length - 1, Math.floor((at - now) / HOUR) + 1);
+            step[i] += costOf(t);
+        }
+        let cum = 0;
+        paths.push(step.map((c) => nowPct + (cum += c) / costPerPercent));
+    }
+    if (paths.length < 2) return null;
+    const pick = (i: number, which: 'low' | 'mid' | 'high'): number => {
+        const v = paths.map((p) => p[i]).sort((a, b) => a - b);
+        if (which === 'low') return v[0];
+        if (which === 'high') return v[v.length - 1];
+        const m = v.length >> 1;
+        return v.length % 2 ? v[m] : (v[m - 1] + v[m]) / 2;
+    };
+    const path = (which: 'low' | 'mid' | 'high'): [number, number][] => times.map((t, i) => [t, pick(i, which)]);
+    const mid = path('mid');
+    const high = path('high');
+    const midOut = crossing(mid);
+    const highOut = crossing(high);
+    return {
+        weeks: paths.length,
+        low: path('low'),
+        mid,
+        high,
+        midRunsOutAt: midOut !== null && midOut < end ? midOut : null,
+        highRunsOutAt: highOut !== null && highOut < end ? highOut : null,
+        usualDays: usualDays(buckets, now, dataFrom, costPerPercent, paths.length),
+    };
+}
+
+// % of the limit used on a usual Monday … Sunday: each weekday's average over the last `weeks` weeks' whole local
+// days that the session files cover.
+function usualDays(buckets: Map<number, Tokens>, now: number, dataFrom: number, costPerPercent: number, weeks: number): number[] {
+    const sums = new Array<number>(7).fill(0);
+    const counts = new Array<number>(7).fill(0);
+    const today = new Date(now);
+    today.setHours(0, 0, 0, 0);
+    for (let i = 1; i <= weeks * 7; i++) {
+        const d = new Date(today);
+        d.setDate(today.getDate() - i);
+        const start = d.getTime();
+        if (start < dataFrom) break;
+        const next = new Date(d);
+        next.setDate(d.getDate() + 1);
+        const wd = (d.getDay() + 6) % 7; // Monday first
+        sums[wd] += costOf(sumTokens(buckets, start, next.getTime())) / costPerPercent;
+        counts[wd]++;
+    }
+    return sums.map((v, i) => (counts[i] ? v / counts[i] : 0));
 }
 
 // Names a limit window for its alerts, so each alert shows once per window. Each /usage check gives the same reset
@@ -65,9 +168,10 @@ export function windowView(
     buckets: Map<number, Tokens>,
     replyCost: number | null,
     stop: LimitStop | null = null,
+    forecast = false,
 ): WindowView | null {
     const now = Date.now();
-    if (!w || !stop || stop.resetsAt <= now) return figuresView(w, length, rateMs, fetchedAt, buckets, replyCost);
+    if (!w || !stop || stop.resetsAt <= now) return figuresView(w, length, rateMs, fetchedAt, buckets, replyCost, forecast);
     const sameWindow = w.resetsAt !== null && Math.abs(w.resetsAt - stop.resetsAt) < 5 * 60_000;
     const view = figuresView(sameWindow ? w : { ...w, percent: 0, precise: 0, resetsAt: stop.resetsAt }, length, rateMs, fetchedAt, buckets, replyCost)!;
     return {
@@ -85,6 +189,7 @@ export function windowView(
         projection: null,
         curve: view.curve ? [...view.curve.filter(([t]) => t < stop.hitAt), [stop.hitAt, 100], [now, 100]] : null,
         reachedAt: stop.hitAt,
+        forecast: null,
     };
 }
 
@@ -100,6 +205,7 @@ function figuresView(
     fetchedAt: number,
     buckets: Map<number, Tokens>,
     replyCost: number | null,
+    forecast = false,
 ): WindowView | null {
     if (!w) return null;
     const now = Date.now();
@@ -121,6 +227,7 @@ function figuresView(
         curve: null,
         projection: null,
         reachedAt: null,
+        forecast: null,
     };
     // The precise figure (9.1 where /usage shows 10) gives the better pace.
     const p = w.precise ?? w.percent;
@@ -159,6 +266,19 @@ function figuresView(
     } else {
         view.lastsUntilReset = true;
         view.projection = [[now, nowPct], [view.end, Math.min(100, nowPct + slope * (view.end - now))]];
+    }
+    // With 2 or more past weeks to go on, the usual week replaces the last day's pace: one busy evening no longer
+    // projects running out, nor a quiet night plenty left.
+    if (forecast && keys.length > 0) {
+        let dataFrom = Infinity;
+        for (const b of buckets.keys()) if (b < dataFrom) dataFrom = b;
+        const f = weeklyForecast(buckets, now, view.end, nowPct, costPerPercent, dataFrom);
+        if (f) {
+            view.forecast = f;
+            view.projection = null;
+            view.runsOutAt = f.midRunsOutAt;
+            view.lastsUntilReset = f.midRunsOutAt === null;
+        }
     }
     return view;
 }

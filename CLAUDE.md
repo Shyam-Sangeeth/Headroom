@@ -83,6 +83,10 @@ Facts it relies on, checked on 2026-12-07 against Claude Code 2.1.337:
     reads, Anthropic's relative prices.
   - The window's cost when the percentage was saved, divided by that percentage, gives the cost of 1%.
   - Time left comes from the cost per hour over the last hour (5-hour limit) or the last day (weekly).
+  - **Weekly forecast** (`weeklyForecast`, since 2026-12-07): with 2 to 4 past weeks on disk (from the earliest
+    10-minute bucket), the weekly window adds the cost of the same stretch "now to the reset" from each past week to
+    what's used now. The median week sets `runsOutAt` and `lastsUntilReset` (so the alerts use it), the quietest and
+    busiest make the chart's band, and the projection line is dropped.
   - Replies left come from the average cost of the latest conversation's last 5 main-thread replies.
 - **Refreshing the figures.** `claude -p /usage --no-session-persistence` (Claude Code's own program, from the Claude
   Code extension's `resources/native-binary`) is a local command (`supportsNonInteractive`). It fetches the usage

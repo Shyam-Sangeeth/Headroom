@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **Weekly forecast:** with 2 weeks or more of session files, the weekly limit's estimate uses your usual week (the
+  same days and hours of your last 2 to 4 weeks) instead of the last day's pace. The chart shows a band from your
+  quietest past week to your busiest, and bars show your usual day. The weekly run-out alert uses it too.
 - **Biggest requests:** a new Usage section with the 8 largest single requests of the last 7 days, each with its share
   of the week, what kind of request it was and what made it big. A line says when most of them were reloads after a
   break. Click one to open its session. Headroom reads every session file again once after the update.
