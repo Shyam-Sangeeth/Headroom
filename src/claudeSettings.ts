@@ -9,13 +9,14 @@ export const AUTO_CONTINUE_KEY = 'autoContinueAtUsageLimit';
 
 export type Settings = Record<string, any>;
 
-export function settingsPath(): string {
-    return path.join(claudeHome(), 'settings.json');
+// `dir`: an account's Claude Code folder, when it isn't the one Headroom follows.
+export function settingsPath(dir: string = claudeHome()): string {
+    return path.join(dir, 'settings.json');
 }
 
 // The file's contents, {} when it doesn't exist. Throws when it isn't a plain JSON object (comments, for instance).
-export function readSettings(): Settings {
-    const file = settingsPath();
+export function readSettings(dir?: string): Settings {
+    const file = settingsPath(dir);
     let text = '';
     try {
         text = fs.readFileSync(file, 'utf8');
@@ -41,9 +42,9 @@ export function updateSettings(change: (data: Settings) => boolean): void {
 }
 
 // true / false when set, null when the file doesn't set it.
-export function readAutoContinue(): boolean | null {
+export function readAutoContinue(dir?: string): boolean | null {
     try {
-        const v = readSettings()[AUTO_CONTINUE_KEY];
+        const v = readSettings(dir)[AUTO_CONTINUE_KEY];
         return typeof v === 'boolean' ? v : null;
     } catch {
         return null;

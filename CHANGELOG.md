@@ -23,12 +23,33 @@
   the cost section **Cost** (about what Anthropic bills), shows each big request's cost, and runs /usage only hourly
   for the tips. Team and Enterprise are named. A new **Billing** setting overrides the detection.
 - **Check again** in the sign-in banner checks at once whether the warning is gone.
+- **Accounts tab:** your Claude accounts side by side, each its own Claude Code folder, with its email, plan and
+  5-hour and weekly use, and which one the Claude Code panel uses. **Add account** makes a folder and opens a terminal
+  to sign in there; **Switch** points the panel at another account (new and reopened sessions; no reload), and every
+  tab follows it. **Check now** fetches an account's figures even when it isn't active. Each card says whether
+  continuing automatically is on for that account (Claude Code keeps it per account), and so does the "Switched"
+  message when it's off. Stopped sessions on the accounts you aren't using still get the countdown, the reminder
+  and the "continued" notification, named with their account, and **Continue** switches back first. The limits and
+  their estimates are the active account's; the activity sections (tokens per day, where tokens went, models and
+  cost, biggest requests, the Cache tab, the limit history) add up every account's chats on this PC, naming the
+  account of each chat that isn't the active one, and compare the cost with all the accounts' plans together.
+  Switching waits while Claude is in the middle of a reply in a chat on the active account. Headroom never reads or copies
+  a sign-in. **Headroom: Switch Claude Account** and **Headroom: Add Claude Account** in the command palette.
+- **Your own alert percentage:** **Almost at the limit at** (Limits tab) sets when the alert says a limit is almost
+  reached, 90% by default. With more than one account, that alert has a **Switch Account** button.
+- **Tell me when a session continues:** when a session a limit stopped continues by itself after the reset (through
+  the hook, or Claude Code's own setting in the terminal), a notification names it, with **Open Session**. Before,
+  a session the hook continued went on silently, and only one that didn't continue got a notification. On by
+  default, in the Limits tab.
+- Settings is now the ⚙ at the end of the tab bar, so the six tabs fit a sidebar on one line.
 - **Next-update timer:** Plan limits, Usage credits and the Tips tab show a timer beside "Updated at" (**↻ 4:08**)
   counting down to the next background `/usage` run.
 - **New icon:** a usage line rising toward a limit line, with room left under it, in place of the stopwatch.
 
 ### Changed
 
+- **No Turn Off Alerts button:** the limit alerts have only **Open Dashboard** (and **Switch Account**). One click
+  on it turned every alert off for good; the **Limit alerts** switch in the Limits tab does that now.
 - **Limit settings moved to the Limits tab:** continuing automatically at usage limit, limit alerts, the reset
   reminder and the continue message. The Settings tab keeps billing, the usage refresh and the plan price.
 - **Estimates use each model's real prices:** each reply is weighted by its own model's API price, so cache reads on

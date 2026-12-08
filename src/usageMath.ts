@@ -411,6 +411,7 @@ export interface SessionSpend {
     title: string;
     project: string;
     lastAt: number;
+    account: string | null;     // the account, when it isn't the active one (see SessionFile.account)
     week: KindSpend[];          // the period's kinds, as spendByKind
     days: KindSpend[][];        // each day's, in the order of `days`
 }
@@ -432,6 +433,7 @@ export function spendBySession(files: SessionFile[], from: number, now: number, 
             title: s.customTitle || s.aiTitle || s.lastPrompt || 'Untitled session',
             project: projectOf(group, home),
             lastAt,
+            account: s.account ?? null,
             week: spendByKind(group, from, now),
             days: dayStarts.map((d) => spendByKind(group, d, d + dayMs)),
         });
@@ -465,6 +467,7 @@ export interface CacheState {
     expiresAt: number;
     model: string | null;       // the conversation's latest model, as people say it ("Opus 5.5")
     window: number | null;      // that model's context window in tokens, if known
+    account: string | null;     // the account, when it isn't the active one (see SessionFile.account)
 }
 
 // The conversations used in the last `withinMs`, with when their cache expires. Anthropic keeps a conversation's
@@ -485,6 +488,7 @@ export function cacheStates(files: SessionFile[], now: number, withinMs: number,
             expiresAt: s.mainAt + (s.cacheTtlMs || 3600_000),
             model: s.lastModel ? modelName(s.lastModel) : null,
             window: contextWindowOf(s.lastModel),
+            account: s.account ?? null,
         });
     }
     return out.sort((a, b) => b.expiresAt - a.expiresAt);

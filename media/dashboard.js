@@ -29,7 +29,7 @@ window.addEventListener('message', (e) => {
     if (e.data && e.data.type === 'state') {
         state = e.data.state;
         redraw();
-    } else if (e.data && e.data.type === 'showTab' && ['usage', 'cache', 'tips', 'limits', 'settings'].includes(e.data.tab)) {
+    } else if (e.data && e.data.type === 'showTab' && ['usage', 'cache', 'tips', 'limits', 'accounts', 'settings'].includes(e.data.tab)) {
         // From a status bar item: the cache countdown opens the Cache tab, the reset countdown the Limits tab.
         selectTab(e.data.tab);
     }
@@ -152,7 +152,7 @@ function pausedCard(p) {
         'div',
         { class: 'card' },
         h('div', { class: 'card-title', title: p.title }, p.title),
-        h('div', { class: 'meta' }, `${p.project} · ${p.limitLabel} · reached ${at(p.hitAt)}`),
+        h('div', { class: 'meta' }, `${whereOf(p)} · ${p.limitLabel} · reached ${at(p.hitAt)}`),
         p.resetsAt === null
             ? h('div', { class: 'reset-line' }, 'Claude Code didn\'t record when this limit resets.')
             : hasReset
@@ -170,7 +170,9 @@ function pausedCard(p) {
                 'button',
                 {
                     class: 'primary',
-                    title: other
+                    title: p.account
+                        ? `This session is on your ${p.account} account. Switches the Claude Code panel back to it first.`
+                        : other
                         ? `This session belongs to ${p.project}. Opens that folder in a new window.`
                         : `Opens the session with "${state.settings.continueMessage}" typed in. Press Enter to send it.`,
                     onclick: () => vscode.postMessage({ type: 'continue', id: p.id }),
@@ -241,9 +243,28 @@ function limitSettingsSection() {
             ],
         ),
         hookLine(s),
-        toggle('Limit alerts', s.limitAlerts, (v) => vscode.postMessage({ type: 'setOption', key: 'limitAlerts', value: v }), [
-            'Show a notification when the 5-hour or weekly limit reaches 75% and 90%, and when it will run out within 30 minutes at your pace. Each alert shows once per limit window.',
+        toggle('Tell me when a session continues', s.notifyContinued !== false, (v) => vscode.postMessage({ type: 'setOption', key: 'notifyContinued', value: v }), [
+            'When a session continues by itself after its limit resets, show a notification with an Open Session button.',
         ]),
+        toggle('Limit alerts', s.limitAlerts, (v) => vscode.postMessage({ type: 'setOption', key: 'limitAlerts', value: v }), [
+            `Show a notification when the 5-hour or weekly limit reaches ${s.alertPercent > 75 ? `75% and ${s.alertPercent}%` : `${s.alertPercent}%`}, and when it will run out within 30 minutes at your pace. Each alert shows once per limit window.`,
+            (state.accounts || []).length > 1 ? ' With more than one account, it offers to switch (see Accounts).' : '',
+        ]),
+        s.limitAlerts
+            ? h(
+                  'label',
+                  { class: 'setting text' },
+                  h('span', { class: 'setting-label' }, 'Almost at the limit at'),
+                  h(
+                      'select',
+                      { onchange: (/** @type {any} */ e) => vscode.postMessage({ type: 'setOption', key: 'alertPercent', value: Number(e.target.value) }) },
+                      ...[...new Set([80, 85, 90, 95, 98, s.alertPercent])]
+                          .sort((a, b) => a - b)
+                          .map((v) => h('option', { value: String(v), selected: v === s.alertPercent }, `${v}%`)),
+                  ),
+                  h('span', { class: 'desc' }, 'When the alert says a limit is almost reached.'),
+              )
+            : null,
         toggle('Remind me at reset', s.remindAtReset, (v) => vscode.postMessage({ type: 'setOption', key: 'remindAtReset', value: v }), [
             `If a session hasn't continued ${delayText} after its limit resets, show a notification with a Continue button.`,
         ]),
@@ -320,7 +341,7 @@ function settingsSection() {
             h(
                 'span',
                 { class: 'desc' },
-                "For the comparison in Models and API cost. Leave it empty to use your plan's US monthly price: Pro $20, Max 5x $100, Max 20x $200. Set it if you pay another price, for example billed yearly.",
+                "For the comparison in Models and API cost; with several accounts, what all their plans cost together. Leave it empty to use the plans' US monthly prices: Pro $20, Max 5x $100, Max 20x $200. Set it if you pay another price, for example billed yearly.",
             ),
         ),
         ),
@@ -328,11 +349,17 @@ function settingsSection() {
     );
 }
 
+// A session's project, and its account when it's on one the Claude Code panel doesn't use now.
+/** @param {{ project: string, account?: string | null }} x */
+function whereOf(x) {
+    return x.account ? `${x.project} · on ${x.account}` : x.project;
+}
+
 // The plan price field's hint: the price Headroom uses when the field is empty.
 function planPlaceholder() {
     const plan = state.usage.models && state.usage.models.plan;
     const name = state.usage.snapshot && state.usage.snapshot.plan;
-    if (plan && plan.defaultPrice) return `${plan.defaultPrice} (${name} plan)`;
+    if (plan && plan.defaultPrice) return plan.count > 1 ? `${plan.defaultPrice} (${plan.name ?? `${plan.count} plans`})` : `${plan.defaultPrice} (${name} plan)`;
     return name ? `No US price known for the ${name} plan` : '';
 }
 
@@ -382,7 +409,7 @@ function historySection() {
                                       l.hits > 1 ? `${l.limitLabel} ×${l.hits}` : l.limitLabel,
                                   ),
                               ),
-                              h('div', { class: 'row-title' }, `${l.project} — ${l.title}`),
+                              h('div', { class: 'row-title' }, `${whereOf(l)} — ${l.title}`),
                               h(
                                   'div',
                                   { class: 'row-bottom' },
@@ -945,7 +972,7 @@ function spendSection(spend, days) {
             },
         },
         h('option', { value: 'all', selected: spendSession === 'all' }, 'All sessions from the last 7 days'),
-        ...sessions.map((/** @type {any} */ s) => h('option', { value: s.id, selected: s.id === spendSession }, `${s.title} (${s.project})`)),
+        ...sessions.map((/** @type {any} */ s) => h('option', { value: s.id, selected: s.id === spendSession }, `${s.title} (${whereOf(s)})`)),
     );
     // The sessions of the period, largest first: a click narrows the breakdown above to that session.
     const ranked = sessions.filter((/** @type {any} */ s) => s.used > 0).sort((/** @type {any} */ a, /** @type {any} */ b) => b.used - a.used);
@@ -987,14 +1014,14 @@ function spendSection(spend, days) {
                               h('span', { class: 'session-title' }, s.title),
                               h('span', { class: 'spend-figure' }, `${compact(s.used)} · ${pct(periodTotal ? (s.used / periodTotal) * 100 : 0)}`),
                           ),
-                          h('div', { class: 'session-project' }, s.project),
+                          h('div', { class: 'session-project' }, whereOf(s)),
                           bar,
                       );
                       row.addEventListener('mousemove', (e) =>
                           showTip(/** @type {MouseEvent} */ (e), [
                               h('div', { class: 'tip-title' }, `${full(s.used)} tokens`),
                               h('div', {}, s.title),
-                              h('div', { class: 'tip-sub' }, `${s.project} · last used ${when(s.lastAt)}`),
+                              h('div', { class: 'tip-sub' }, `${whereOf(s)} · last used ${when(s.lastAt)}`),
                               ...ofPeriod(s)
                                   .slice(0, 3)
                                   .map((/** @type {any} */ k) => h('div', { class: 'tip-sub' }, `${(KINDS[k.key] ?? [k.key])[0]}: ${full(k.used)}`)),
@@ -1250,13 +1277,21 @@ function modelsSection(m) {
     if (!apiBilling() && m.plan && p.key !== 'today' && p.coveredMs >= 2 * 24 * 3600_000 && p.cost > 0) {
         const month = (p.cost * 30 * 24 * 3600_000) / p.coveredMs;
         const times = month / m.plan.price;
-        const planName = m.plan.name ? `${m.plan.name} plan` : 'plan';
+        const several = m.plan.count > 1;
+        const planName = several ? `${m.plan.count} plans${m.plan.name ? ` (${m.plan.name})` : ''}` : m.plan.name ? `${m.plan.name} plan` : 'plan';
         compare = h(
             'div',
-            { class: 'compare', title: m.plan.fromSetting ? 'The plan price is the one you set in Settings.' : `${planUsd(m.plan.price)} is the ${planName}'s US price, billed monthly. Set your own in Settings.` },
+            {
+                class: 'compare',
+                title: m.plan.fromSetting
+                    ? 'The plan price is the one you set in Settings.'
+                    : several
+                      ? `${planUsd(m.plan.price)} is your accounts' plans' US prices added up, billed monthly. The cost above is all your accounts' chats on this PC. Set your own price in Settings.`
+                      : `${planUsd(m.plan.price)} is the ${planName}'s US price, billed monthly. Set your own in Settings.`,
+            },
             `About ${usd(month)} a month at this rate: `,
             h('strong', {}, `${times >= 10 ? Math.round(times) : times.toFixed(1)}×`),
-            ` what your ${planName} costs (${planUsd(m.plan.price)}).`,
+            ` what your ${planName} ${several ? 'cost' : 'costs'} (${planUsd(m.plan.price)}).`,
         );
     }
     const partsTotal = COST_PARTS.reduce((a, [k]) => a + p.parts[k], 0);
@@ -1414,7 +1449,7 @@ function biggestSection(rows) {
                     showTip(/** @type {MouseEvent} */ (e), [
                         h('div', { class: 'tip-title' }, `${full(r.used)} tokens · ${pct(r.share * 100)} of the week`),
                         h('div', {}, r.title),
-                        h('div', { class: 'tip-sub' }, `${r.project} · ${when(r.at)}${r.subagent ? ' · by a subagent' : ''}`),
+                        h('div', { class: 'tip-sub' }, `${whereOf(r)} · ${when(r.at)}${r.subagent ? ' · by a subagent' : ''}`),
                         h('div', { class: 'tip-sub' }, `Input ${full(r.tokens[0])} · output ${full(r.tokens[1])} · cache writes ${full(r.tokens[2])}`),
                         h('div', { class: 'tip-sub' }, `Cache reads ${full(r.tokens[3])}, not counted`),
                         h('div', { class: 'tip-sub' }, 'Click to open the session in Claude Code.'),
@@ -1456,7 +1491,7 @@ function cacheSection(caches) {
                     ? h('span', { class: soon ? 'cache-left soon' : 'cache-left' }, soon ? '⚠ ' : '', h('span', { 'data-resets': c.expiresAt }, countdown(c.expiresAt - now)))
                     : h('span', { class: 'cache-left gone' }, 'Expired'),
             ),
-            h('div', { class: 'session-project' }, c.project),
+            h('div', { class: 'session-project' }, whereOf(c)),
             h(
                 'div',
                 { class: 'meter-detail' },
@@ -1514,7 +1549,7 @@ function contextSection(contexts) {
                         h('span', { class: 'session-title' }, c.title),
                         h('span', { class: 'spend-figure' }, share === null ? compact(c.context) : pct(Math.round(share))),
                     ),
-                    h('div', { class: 'session-project' }, `${c.project}${c.model ? ` · ${c.model}` : ''} · last used ${when(c.lastAt)}`),
+                    h('div', { class: 'session-project' }, `${whereOf(c)}${c.model ? ` · ${c.model}` : ''} · last used ${when(c.lastAt)}`),
                     share !== null &&
                         h(
                             'div',
@@ -1621,7 +1656,7 @@ function usageTab() {
 
 // ---- Tabs ----
 
-/** @typedef {'usage'|'cache'|'tips'|'limits'|'settings'} Tab */
+/** @typedef {'usage'|'cache'|'tips'|'limits'|'accounts'|'settings'} Tab */
 /** @type {Tab} */
 let tab = saved.tab || 'usage';
 
@@ -1646,14 +1681,27 @@ function tabBar() {
         ['cache', 'Cache'],
         ['tips', 'Tips'],
         ['limits', waiting ? `Limits (${waiting})` : 'Limits'],
-        ['settings', 'Settings'],
+        ['accounts', 'Accounts'],
+        ['settings', '⚙'],
     ];
     if (apiBilling()) tabs.splice(3, 1);
     return h(
         'nav',
         { class: 'tabs', role: 'tablist' },
         ...tabs.map(([id, label]) =>
-            h('button', { role: 'tab', class: id === tab ? 'tab selected' : 'tab', 'aria-selected': id === tab ? 'true' : 'false', onclick: () => selectTab(id) }, label),
+            // Settings is a gear at the end, so six tabs fit a sidebar on one line; its name is its tooltip and label.
+            h(
+                'button',
+                {
+                    role: 'tab',
+                    class: `${id === tab ? 'tab selected' : 'tab'}${id === 'settings' ? ' tab-icon' : ''}`,
+                    'aria-selected': id === tab ? 'true' : 'false',
+                    title: id === 'settings' ? 'Settings' : undefined,
+                    'aria-label': id === 'settings' ? 'Settings' : undefined,
+                    onclick: () => selectTab(id),
+                },
+                label,
+            ),
         ),
     );
 }
@@ -1690,6 +1738,7 @@ function render() {
             limitSettingsSection(),
             historySection(),
         ];
+    else if (tab === 'accounts') body = accountsTab();
     else if (tab === 'tips')
         body = [
             tipsSection(state.usage.report) ??
@@ -1735,3 +1784,119 @@ new ResizeObserver(() => {
         if (tab === 'usage') render();
     }
 }).observe(/** @type {HTMLElement} */ (document.getElementById('app')));
+
+// ---- Accounts ----
+
+// One window's figures in an account card: a small bar with its percentage, or the reset when it has passed.
+/** @param {string} label @param {any} w */
+function accountMeter(label, w) {
+    if (!w) return null;
+    const reset = w.resetsAt !== null && w.resetsAt <= Date.now();
+    const percent = reset ? 0 : w.percent;
+    const sev = percent >= 90 ? 'critical' : percent >= 75 ? 'warning' : 'normal';
+    const fill = h('div', { class: `meter-fill ${sev}` });
+    fill.style.width = `${percent}%`;
+    return h(
+        'div',
+        { class: 'account-meter' },
+        h('div', { class: 'account-meter-head' }, h('span', {}, label), h('span', { class: 'meter-figure' }, `${pct(percent)} used`)),
+        h('div', { class: 'meter mini', role: 'meter', 'aria-valuemin': 0, 'aria-valuemax': 100, 'aria-valuenow': percent, 'aria-label': `${label}: ${pct(percent)} used` }, fill),
+        h('div', { class: 'meta' }, reset ? `Reset ${at(w.resetsAt)}` : w.resetsAt ? `Resets ${at(w.resetsAt)}` : ''),
+    );
+}
+
+/** @param {any} a */
+function accountCard(a) {
+    const u = a.usage;
+    const busy = (state.running || []).length > 0;
+    const details = [a.email, a.plan ? `${a.plan} plan` : a.billing === 'api' && a.signedIn ? 'API billing' : null].filter(Boolean).join(' · ');
+    const figures = !a.signedIn
+        ? h('p', { class: 'desc' }, 'Not signed in yet. Sign in, and Claude Code saves the account in its folder.')
+        : u
+          ? h(
+                'div',
+                {},
+                h('div', { class: 'account-meters' }, accountMeter('5-hour', u.fiveHour), accountMeter('Weekly', u.weekly)),
+                h(
+                    'div',
+                    { class: 'meta' },
+                    `Figures saved ${at(u.fetchedAt)} · `,
+                    a.checking
+                        ? h('span', { class: 'quiet' }, 'Checking…')
+                        : h('a', { href: '#', title: "Runs Claude Code's /usage for this account now (no tokens).", onclick: (/** @type {Event} */ e) => (e.preventDefault(), vscode.postMessage({ type: 'checkAccount', id: a.id })) }, 'Check now'),
+                ),
+            )
+          : h('p', { class: 'desc' }, a.billing === 'api' ? 'API billing: no usage limits.' : 'No usage figures yet. Check now, or use the account in Claude Code.');
+    return h(
+        'div',
+        { class: a.active ? 'card account active' : 'card account' },
+        h(
+            'div',
+            { class: 'account-head' },
+            h('span', { class: 'card-title' }, a.name),
+            a.active ? h('span', { class: 'badge auto', title: 'The Claude Code panel uses this account for new and reopened sessions.' }, 'Active') : null,
+            !a.signedIn ? h('span', { class: 'badge none' }, 'Not signed in') : null,
+        ),
+        details ? h('div', { class: 'meta' }, details) : null,
+        h('div', { class: 'meta folder', title: a.folder }, a.folder),
+        a.signedIn
+            ? h(
+                  'div',
+                  { class: 'meta', title: "Claude Code keeps this setting per account. Switch to the account, then turn it on in the Limits tab." },
+                  `Continue automatically at usage limit: ${a.autoContinue ? 'on' : 'off'}`,
+              )
+            : null,
+        figures,
+        h(
+            'div',
+            { class: 'actions' },
+            !a.active
+                ? h(
+                      'button',
+                      {
+                          class: 'primary',
+                          disabled: busy,
+                          title: busy
+                              ? 'Claude is still working in a chat on the active account. Switch once it has finished.'
+                              : 'New and reopened Claude Code sessions use this account. Sessions already open keep theirs.',
+                          onclick: () => vscode.postMessage({ type: 'switchAccount', id: a.id }),
+                      },
+                      'Switch',
+                  )
+                : null,
+            !a.signedIn ? h('button', { class: a.active ? 'primary' : '', onclick: () => vscode.postMessage({ type: 'signInAccount', id: a.id }) }, 'Sign in') : null,
+            h('button', { onclick: () => vscode.postMessage({ type: 'renameAccount', id: a.id }) }, 'Rename'),
+            a.added ? h('button', { class: 'link', title: 'Stop listing it in Headroom. Its folder stays on your computer.', onclick: () => vscode.postMessage({ type: 'removeAccount', id: a.id }) }, 'Remove') : null,
+        ),
+    );
+}
+
+// While Claude works in a chat on the active account, switching waits: says which chat.
+function runningNote() {
+    const running = state.running || [];
+    if (running.length === 0 || (state.accounts || []).length < 2) return null;
+    const names = running.map((/** @type {any} */ r) => `"${r.title}" (${r.project})`).join(', ');
+    return h('p', { class: 'banner', role: 'status' }, `Claude is working in ${names}. Switching waits until ${running.length === 1 ? 'it has' : 'they have'} finished.`);
+}
+
+function accountsTab() {
+    const list = state.accounts || [];
+    return [
+        h(
+            'section',
+            {},
+            h('h2', {}, 'Accounts'),
+            h(
+                'p',
+                { class: 'desc' },
+                'Each account is its own Claude Code folder, signed in there. The Claude Code panel uses the active one for new and reopened sessions; sessions already open keep theirs. Headroom never reads or copies a sign-in.',
+            ),
+            runningNote(),
+            h('div', { class: 'cards' }, ...list.map(accountCard)),
+            h('div', { class: 'actions' }, h('button', { onclick: () => vscode.postMessage({ type: 'addAccount' }) }, 'Add account')),
+            list.length > 1
+                ? h('p', { class: 'desc' }, `With more than one account, the limit alert at ${state.settings.alertPercent}% offers to switch (Limits tab). Nothing switches unless you choose to.`)
+                : null,
+        ),
+    ];
+}

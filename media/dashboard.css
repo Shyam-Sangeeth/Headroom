@@ -107,6 +107,18 @@ button.primary:hover {
     background: var(--vscode-button-hoverBackground);
 }
 
+button:disabled,
+button:disabled:hover {
+    opacity: 0.5;
+    cursor: default;
+    background: var(--vscode-button-secondaryBackground);
+}
+
+button.primary:disabled,
+button.primary:disabled:hover {
+    background: var(--vscode-button-background);
+}
+
 button.link {
     margin-left: auto;
     border: none;
@@ -258,13 +270,14 @@ body.vscode-light {
 /* ---- Tabs ---- */
 .tabs {
     display: flex;
+    flex-wrap: wrap;
     gap: 2px;
     margin: 8px 0 4px;
     border-bottom: 1px solid var(--vscode-panel-border, transparent);
 }
 
 .tab {
-    padding: 6px 10px;
+    padding: 6px 7px;
     border: none;
     border-bottom: 2px solid transparent;
     border-radius: 0;
@@ -275,6 +288,14 @@ body.vscode-light {
 .tab:hover {
     color: var(--vscode-foreground);
     background: none;
+}
+
+/* Settings: a gear at the end of the bar. */
+.tab.tab-icon {
+    margin-left: auto;
+    padding: 6px 4px;
+    font-size: 15px;
+    line-height: 1;
 }
 
 .tab.selected {
@@ -879,4 +900,44 @@ body.vscode-light {
 
 .hook-state button {
     margin-top: 6px;
+}
+
+/* The Accounts tab: a card per account, the active one marked. */
+.card.account.active {
+    border-color: var(--vscode-focusBorder, var(--vscode-charts-blue));
+}
+
+.account-head {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+}
+
+.card.account .folder {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.card.account .actions {
+    margin-top: 10px;
+}
+
+.account-meters {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 10px;
+    margin: 8px 0 4px;
+}
+
+.account-meter-head {
+    display: flex;
+    justify-content: space-between;
+    font-size: 12px;
+    margin-bottom: 3px;
+}
+
+.meter.mini {
+    height: 5px;
 }

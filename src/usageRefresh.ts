@@ -5,6 +5,7 @@ import * as path from 'path';
 import * as vscode from 'vscode';
 import { nextUsageRuns, parseUsageReport, readUsageReport, signInRecheck, UsageRunInput, usageRunDue, usageRunGap, writeUsageReport } from './usageReport';
 import { configChangedAt } from './claudeUsage';
+import { configFileOf } from './claudeDir';
 
 // Keeps the plan-limit figures fresh. Claude Code saves them in ~/.claude.json only when it checks your usage, and
 // that can be long ago when you haven't used it for a while. When they're older than the set number of minutes, this
@@ -19,7 +20,14 @@ export class UsageRefresher {
     private child: ChildProcess | undefined;
 
     // `apiBilling`: with API billing there are no plan-limit figures, so it runs only for /usage's tips.
-    constructor(private readonly storageDir: string, private readonly onChange: () => void, private readonly apiBilling: () => boolean = () => false) {
+    // `configDir`: the account's Claude Code folder (null: the default one), so /usage reads and saves that account's
+    // figures. Each account has its own `storageDir` (its report and lock).
+    constructor(
+        private readonly storageDir: string,
+        private readonly onChange: () => void,
+        private readonly apiBilling: () => boolean = () => false,
+        private readonly configDir: string | null = null,
+    ) {
         this.lockFile = path.join(storageDir, 'usage-refresh.lock');
     }
 
@@ -29,14 +37,8 @@ export class UsageRefresher {
         return m <= 0 ? 0 : Math.max(1, m);
     }
 
-    // Claude Code's program: the copy inside the Claude Code extension, or `claude` on the PATH.
     private claudeExe(): string {
-        const ext = vscode.extensions.getExtension('anthropic.claude-code');
-        if (ext) {
-            const exe = path.join(ext.extensionPath, 'resources', 'native-binary', process.platform === 'win32' ? 'claude.exe' : 'claude');
-            if (fs.existsSync(exe)) return exe;
-        }
-        return 'claude';
+        return claudeExecutable();
     }
 
     // Only one VS Code window runs it, and not more often than the set minutes: the first to take the lock file. A
@@ -103,7 +105,7 @@ export class UsageRefresher {
             lastReplyAt,
             reportAt: report?.at ?? null,
             // A sign-in warning is checked again soon after ~/.claude.json changes, so the banner goes once you sign in.
-            recheck: signInRecheck(report, configChangedAt()),
+            recheck: signInRecheck(report, configChangedAt(configFileOf(this.configDir))),
             apiBilling: this.apiBilling(),
         };
     }
@@ -147,6 +149,8 @@ export class UsageRefresher {
             // The home folder: Claude Code makes a folder under ~/.claude/projects for each folder it starts in, and
             // the home folder has one already.
             cwd: os.homedir(),
+            // The account's folder, when it isn't the default one VS Code was started with.
+            env: this.configDir === null ? process.env : { ...process.env, CLAUDE_CONFIG_DIR: this.configDir },
             windowsHide: true,
             stdio: ['ignore', 'pipe', 'pipe'],
         });
@@ -172,4 +176,15 @@ export class UsageRefresher {
             done(code === 0 ? null : `Claude Code stopped with exit code ${code}.`);
         });
     }
+}
+
+// Claude Code's program: the copy inside the Claude Code extension, or `claude` on the PATH. Also what the Accounts
+// tab's sign-in terminal runs.
+export function claudeExecutable(): string {
+    const ext = vscode.extensions.getExtension('anthropic.claude-code');
+    if (ext) {
+        const exe = path.join(ext.extensionPath, 'resources', 'native-binary', process.platform === 'win32' ? 'claude.exe' : 'claude');
+        if (fs.existsSync(exe)) return exe;
+    }
+    return 'claude';
 }

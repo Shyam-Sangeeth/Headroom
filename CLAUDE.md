@@ -2,7 +2,7 @@
 
 A VS Code extension (TypeScript, no runtime dependencies), MIT-licensed and prepared for the Marketplace, named
 Headroom since 2026-12-07 (it was "Claude Dashboard", extension ID `shyam-sangeeth.claude-dashboard`). It is public
-on GitHub (Shyam-Sangeeth/Headroom) since 2026-12-07. It has five tabs:
+on GitHub (Shyam-Sangeeth/Headroom) since 2026-12-07. It has six tabs:
 - **Usage:** plan-limit meters with charts and estimates (the weekly one from your usual week), usage credits, tokens
   per day, where tokens went (by kind and by session), models and API cost, and the biggest requests.
 - **Cache:** each conversation's cache expiry (since 2026-12-07; it was the last Usage section), and below it each
@@ -13,7 +13,10 @@ on GitHub (Shyam-Sangeeth/Headroom) since 2026-12-07. It has five tabs:
 - **Limits:** sessions a limit stopped, with a countdown to the reset; the limit settings (the auto-continue switch,
   which is Claude Code's `autoContinueAtUsageLimit` plus Headroom's hook, limit alerts, the reset reminder and the
   continue message, moved from Settings on 2026-12-07); and the limit history.
-- **Settings:** billing (plan or API), the usage refresh and the plan price.
+- **Accounts** (since 2026-12-08): the user's Claude accounts side by side, which one the panel uses, Switch, Add
+  account (sign-in terminal), Rename, Remove, Check now. See "Several accounts" below.
+- **Settings** (the ⚙ at the end of the tab bar, so six tabs fit 316 px): billing (plan or API), the usage refresh and
+  the plan price.
 
 With API billing (`readAccount` or `headroom.billing`) the plan-limit sections, usage credits, the Limits tab, the
 alerts, reminders and the reset countdown are hidden, and "Models and API cost" is called "Cost".
@@ -23,18 +26,25 @@ it, keeps it current and removes it. The user plans to publish Headroom, so noth
 paths, no Node.js, and macOS and Linux must work too.
 
 The README describes it for the user. Keep it current. Each README section that shows part of the view has its own
-screenshot in `docs/screenshots/` (15 since 2026-12-08, one per section rather than one tall picture per tab):
+screenshot in `docs/screenshots/` (18 since 2026-12-08, one per section rather than one tall picture per tab):
 redraw them with `tools/screenshot.ps1` when the view changes, which renders `tools/preview.html?tab=..&section=..`
 and cuts each to its content. A new README section with a picture means a new line in the script's list. VS Code's
 own notifications and status bar items can't come from the panel's preview, so `tools/notifications.html?shot=..`
-draws them in Dark Modern colours with Headroom's texts: keep it in step with `alertNotice`, `reminderText` and
-`pausedStatus` when those change. The sample data uses the current time, so a redraw changes every picture's
-clocks: commit only the pictures whose view changed.
+draws them in Dark Modern colours with Headroom's texts: keep it in step with `alertNotice`, `continuedText`,
+`reminderText` and `pausedStatus` when those change. The sample data uses the current time, so a redraw changes
+every picture's clocks: commit only the pictures whose view changed.
 
 Layout:
 - `src/scanner.ts` reads `~/.claude/projects/*/*.jsonl` and `*/<session>/subagents/*.jsonl`: limit records, titles,
   how each limit was followed, and tokens per 10-minute bucket.
-- `src/claudeUsage.ts` reads the plan-limit figures Claude Code saves in `~/.claude.json`.
+- `src/claudeDir.ts` says which Claude Code folder Headroom follows (`claudeHome`, `claudeConfigFile`): the active
+  account's, set by `setActiveConfigDir`. Everything that reads Claude Code's files asks it; never build
+  `~/.claude` or `~/.claude.json` paths anywhere else.
+- `src/accounts.ts` lists the accounts (`listAccounts`: Main, then `headroom.accounts`, then a folder set in the
+  panel's setting by hand), reads which folder the panel uses (`activeConfigDir`), and edits only the
+  `CLAUDE_CONFIG_DIR` entry of `claudeCode.environmentVariables` (`withConfigDir`). No vscode import.
+- `src/claudeUsage.ts` reads the plan-limit figures Claude Code saves in `~/.claude.json` (or a given account's), and
+  the account (plan, email, signed in).
 - `src/prices.ts` holds the Claude API list prices per model and the plans' US prices (no vscode import).
 - `src/usageMath.ts` holds the Usage tab's sums and estimates, and `spendByKind` for "Where tokens went".
 - **Where tokens went:** the scanner sorts every request into kinds (`kindOfTool`, `kindsOfReply` in `scanner.ts`).
@@ -62,7 +72,9 @@ Layout:
   mentions `headroom/auto-continue.js` (or the old hand-installed `headroom-auto-continue.js`). `src/uninstall.ts` is
   the `vscode:uninstall` script. Neither imports vscode.
 - `src/limitList.ts` builds the Limits tab's lists (paused sessions, history), the status bar countdown, and the
-  reset reminders' timing (`reminderDueAt`, `reminderDueNow`: only for a reset in the last 30 minutes) and text;
+  reset reminders' timing (`reminderDueAt`, `reminderDueNow`: only for a reset in the last 30 minutes) and text,
+  and the "continued" notification for a session that went on by itself after its reset (`autoContinued`,
+  `continuedText`, since 2026-12-08: until then a hook that worked gave no sign, only one that failed a reminder);
   `src/usageView.ts` builds the Usage tab's data, the limit alerts (`alertNotice` joins the ones due at once into one
   notification) and the cache warning; `src/onceMarkers.ts` holds the marker files that show each reminder and alert
   once, in one window. None imports vscode.
@@ -94,12 +106,44 @@ Windows has been tested; the README says so. The Marketplace icon is `media/icon
 stopwatch). The activity bar uses `media/icon.svg`, a one-colour version.
 `tools/preview.html` takes `?theme=light` for VS Code's Light Modern colours: check both themes when colours change.
 
+**Several accounts** (since 2026-12-08). Each account is a Claude Code folder (CLAUDE_CONFIG_DIR); the default folder
+is Main. In `extension.ts`, `Scanners` keeps one Scanner per listed account (each given its folder, so it doesn't
+follow `claudeHome()`), with its own cache, kept across switches. An `AccountRuntime` holds what follows the active
+account (its UsageRefresher, file watches, hook refresh, and its listeners on that account's scanner), with its own
+storage (`storageFor`: Main keeps the global storage root, so nothing moved for existing users; others use
+`accounts/<id>`). When `claudeCode.environmentVariables` changes (Switch, the alert, another window, or by hand),
+`start()` disposes the runtime and makes one for the new folder; the Dashboard attaches to it. The other signed-in
+accounts' scanners (`Dashboard.others`) feed only their stopped sessions: `paused()`, the reminders, the "continued"
+notice and the countdown include them with `account` set to the account's name (a chat left open after a switch keeps
+its account, found in review on 2026-12-08), and `openSession` asks to switch back before opening one. Switching is
+blocked while a chat on the active account is mid-turn (asked for on 2026-12-08): the scanner keeps `turnOpen` (a user
+prompt or tool result opens it, unless it's Esc's "[Request interrupted by user" or a slash command; a main-thread
+reply sets it from `stop_reason`, open unless `end_turn`, `stop_sequence`, `max_tokens` or `refusal`), and
+`runningChats` counts it while the file changed in the last 10 minutes (`RUNNING_QUIET_MS`); `switchAccount` refuses
+with `switchBlockedText`, and the Accounts tab greys Switch. The split (asked for on 2026-12-08): limits, their
+estimates, the forecast, alerts and credits use only the active account's files (`usageView`'s `limitFiles`), since
+another account's use doesn't count against this one's limits; the activity sections (tokens per day, where tokens
+went, models and cost, biggest requests, caches, the cache countdown, the limit history) take `Dashboard.allFiles`,
+every signed-in account's files, the others' as copies with `SessionFile.account` set (never cached), shown as "· on
+<name>". The plan comparison adds up every account's plan price (`modelsView`'s `otherPlans`). Claude Code keeps
+`autoContinueAtUsageLimit` and the hook per folder, so each account card shows `autoContinue` (`autoContinueIn`), and
+the "Switched" message says when it's off. Alert markers for accounts other than Main carry the account's id. The
+uninstall script can't read VS Code settings, so `installHook` records each other account's folder in `<default
+folder>/headroom/hook-folders.json` (`hookFolders`). Facts behind it, read in the Claude Code extension's
+`extension.js` (2.1.337) on 2026-12-08: the panel builds each session's environment from
+`claudeCode.environmentVariables` when it starts the session (`uo()`), watches that setting and re-reads the account
+from the new folder, and the setting is machine-scoped (write it to the user settings). Seen live on 2026-12-08:
+switching to a second account in the real panel started a session in its folder. Headroom only switches when the user
+clicks; don't add automatic switching at a limit (declined on 2026-12-08: it would make Headroom a tool for getting
+around usage limits).
+
 Facts it relies on, checked on 2026-12-07 against Claude Code 2.1.337:
 - **Limit records.** A limit stop is an assistant record with `error: "rate_limit"`, `isApiErrorMessage: true`,
   `quotaLimits.resetsAt` (Unix seconds) and `quotaLimits.rateLimitType`. The types seen are `five_hour`,
   `seven_day` and `seven_day_overage_included`.
-- **Who continued.** On a user record, `origin.kind` is `human` when the user typed the prompt. The kind used when
-  Claude Code continues by itself hasn't been seen yet, so anything other than `human` counts as automatic.
+- **Who continued.** On a user record, `origin.kind` is `human` when the user typed the prompt. When Headroom's hook
+  wakes a session, the wake is a user record with `origin.kind` `task-notification` (seen on 2026-12-08). Claude
+  Code's own continuing hasn't been seen, so anything other than `human` counts as automatic.
 - **Plans and API billing.** `~/.claude.json`'s `oauthAccount` has `organizationType` (`claude_pro`, `claude_max`,
   `claude_team`, `claude_enterprise`: the four types Claude Code's program maps to its plans, checked in 2.1.337) and
   `organizationRateLimitTier` (`default_claude_ai`, `default_claude_max_5x`, `default_claude_max_20x`). `readAccount`

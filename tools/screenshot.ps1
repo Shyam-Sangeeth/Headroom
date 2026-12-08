@@ -21,8 +21,11 @@ $shots = @(
     @('limits', 'tab=limits&section=1,3'),
     @('limit-settings', 'tab=limits&section=2'),
     @('settings', 'tab=settings&section=1'),
+    @('accounts', 'tab=accounts&section=1'),
     @('signin-banner', 'tab=usage&section=0&banner=on'),
     @('notification-alert', 'shot=alert', 'notifications'),
+    @('notification-switch', 'shot=alert-switch', 'notifications'),
+    @('notification-continued', 'shot=continued', 'notifications'),
     @('notification-reminder', 'shot=reminder', 'notifications'),
     @('statusbar', 'shot=statusbar', 'notifications')
 )

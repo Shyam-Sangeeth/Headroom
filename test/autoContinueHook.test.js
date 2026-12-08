@@ -114,6 +114,27 @@ test('the uninstall script removes the entry and the folder', () => {
     assert.ok(!fs.existsSync(hook.hookDir()));
 });
 
+test("uninstalling removes the hook from every account's folder it was installed in", () => {
+    const { setActiveConfigDir } = require('../out/claudeDir');
+    const other = path.join(dir, 'other-account');
+    write({ model: 'opus' });
+    hook.installHook(SOURCE);
+    setActiveConfigDir(other);
+    try {
+        hook.installHook(SOURCE);
+        assert.equal(ourGroups(JSON.parse(fs.readFileSync(path.join(other, 'settings.json'), 'utf8'))).length, 1);
+    } finally {
+        setActiveConfigDir(null);
+    }
+    assert.deepEqual(hook.hookFolders().map((d) => path.resolve(d)), [path.resolve(other)], 'the other account is recorded');
+    const r = spawnSync(process.execPath, [path.join(__dirname, '..', 'out', 'uninstall.js')], { env: process.env });
+    assert.equal(r.status, 0);
+    assert.deepEqual(read(), { model: 'opus' });
+    assert.deepEqual(JSON.parse(fs.readFileSync(path.join(other, 'settings.json'), 'utf8')), {}, "the other account's entries are gone too");
+    assert.ok(!fs.existsSync(path.join(other, 'headroom')));
+    assert.ok(!fs.existsSync(hook.hookDir()));
+});
+
 // ---- The hook script, run the way Claude Code runs the installed entry ----
 
 function session(records) {

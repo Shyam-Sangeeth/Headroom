@@ -88,10 +88,14 @@ test("the plan's price: its US price, or the setting", () => {
     const buckets = new Map([[now - 10 * DAY, [0, 0, 0, 0, 1, 0]]]);
     const snap = { plan: 'Pro' };
     const v = modelsView(files, buckets, snap, 0, now);
-    assert.deepEqual(v.plan, { name: 'Pro', price: PLAN_PRICES.Pro, fromSetting: false, defaultPrice: 20 });
+    assert.deepEqual(v.plan, { name: 'Pro', count: 1, price: PLAN_PRICES.Pro, fromSetting: false, defaultPrice: 20 });
     assert.equal(PLAN_PRICES.Pro, 20);
-    assert.deepEqual(modelsView(files, buckets, snap, 17, now).plan, { name: 'Pro', price: 17, fromSetting: true, defaultPrice: 20 });
+    assert.deepEqual(modelsView(files, buckets, snap, 17, now).plan, { name: 'Pro', count: 1, price: 17, fromSetting: true, defaultPrice: 20 });
     assert.equal(modelsView(files, buckets, { plan: 'Team' }, 0, now).plan, null, 'no price known');
+    // Several accounts: the cost of all of them against all their plans.
+    assert.deepEqual(modelsView(files, buckets, snap, 0, now, ['Max 5x']).plan, { name: 'Pro + Max 5x', count: 2, price: 120, fromSetting: false, defaultPrice: 120 });
+    assert.equal(modelsView(files, buckets, snap, 0, now, ['Team']).plan, null, 'one plan without a known price: no sum');
+    assert.equal(modelsView(files, buckets, snap, 50, now, ['Team']).plan.price, 50, 'the setting is the total');
     assert.deepEqual(v.periods.map((p) => p.key), ['today', 'week', 'month']);
     assert.equal(v.periods[1].cost, 1);
     // The files go back 10 days: the 30-day period covers only those.

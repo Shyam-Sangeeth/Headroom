@@ -2,7 +2,8 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { spawnSync } from 'child_process';
 import { claudeHome } from './scanner';
-import { readSettings, Settings, updateSettings } from './claudeSettings';
+import { defaultClaudeHome } from './claudeDir';
+import { readAutoContinue, readSettings, Settings, updateSettings } from './claudeSettings';
 
 // Headroom's auto-continue hook: installing it in Claude Code's settings.json, keeping it working, and removing it.
 // It doesn't import vscode, so the uninstall script (uninstall.ts) can use it too.
@@ -167,6 +168,16 @@ export interface HookStatus {
     problem?: string;
 }
 
+// Whether sessions in an account's folder continue by themselves in the VS Code panel: Claude Code's setting is on
+// and Headroom's hook is in that folder's settings. For the Accounts tab.
+export function autoContinueIn(dir: string): boolean {
+    try {
+        return readAutoContinue(dir) === true && ourEntry(readSettings(dir)) !== null;
+    } catch {
+        return false;
+    }
+}
+
 export function hookStatus(): HookStatus {
     let entry: HookEntry | null;
     try {
@@ -193,6 +204,36 @@ export function installHook(source: string): void {
         addOurs(data, entry);
         return true;
     });
+    recordHookFolder();
+}
+
+// Every other account's Claude Code folder Headroom installed the hook in (the default one always counts), for the
+// uninstall script: it runs after VS Code has closed, so it can't read the accounts setting.
+export function hookFoldersFile(): string {
+    return path.join(defaultClaudeHome(), 'headroom', 'hook-folders.json');
+}
+
+export function hookFolders(): string[] {
+    try {
+        const list = JSON.parse(fs.readFileSync(hookFoldersFile(), 'utf8'));
+        return Array.isArray(list) ? list.filter((d) => typeof d === 'string') : [];
+    } catch {
+        return [];
+    }
+}
+
+function recordHookFolder(): void {
+    const home = path.resolve(claudeHome());
+    const same = (a: string, b: string) => (process.platform === 'win32' ? a.toLowerCase() === b.toLowerCase() : a === b);
+    if (same(home, path.resolve(defaultClaudeHome()))) return;
+    const list = hookFolders();
+    if (list.some((d) => same(path.resolve(d), home))) return;
+    try {
+        fs.mkdirSync(path.dirname(hookFoldersFile()), { recursive: true });
+        fs.writeFileSync(hookFoldersFile(), JSON.stringify([...list, home], null, 2));
+    } catch {
+        // The uninstall then leaves that account's hook: removing it by hand is in the README.
+    }
 }
 
 // Takes our entries out of the settings. The copied script stays, so a hook already waiting can finish.

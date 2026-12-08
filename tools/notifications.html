@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <!-- Draws Headroom's VS Code notifications and status bar items, with the texts the extension shows, in VS Code's Dark
-     Modern colours, for the README (tools/screenshot.ps1). ?shot=alert | reminder | statusbar. Not packaged.
-     Keep the texts in step with alertNotice (src/usageView.ts) and reminderText, pausedStatus (src/limitList.ts). -->
+     Modern colours, for the README (tools/screenshot.ps1). ?shot=alert | alert-switch | continued | reminder | statusbar. Not packaged.
+     Keep the texts in step with alertNotice (src/usageView.ts) and continuedText, reminderText, pausedStatus (src/limitList.ts). -->
 <html lang="en">
 <head>
 <meta charset="UTF-8">
@@ -13,7 +13,7 @@
   .row svg { flex: none; margin-top: 2px; }
   .msg { flex: 1; }
   .actions-top { flex: none; display: flex; gap: 6px; color: #9d9d9d; }
-  .foot { display: flex; align-items: center; justify-content: space-between; padding: 6px 10px 10px 34px; }
+  .foot { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; justify-content: space-between; padding: 6px 10px 10px 34px; }
   .source { color: #9d9d9d; font-size: 12px; }
   .buttons { display: flex; gap: 8px; }
   .btn { padding: 3px 10px; border-radius: 2px; font-size: 13px; white-space: nowrap; }
@@ -48,7 +48,13 @@
     html = toast('warning',
       'Your Claude 5-hour limit is 92% used: almost at the limit. At your current pace it runs out at about 3:05 PM, before it resets 4:00 PM. ' +
       'Your Claude weekly limit is 91% used: almost at the limit. It resets Sat 2:00 AM.',
-      ['Open Dashboard', 'Turn Off Alerts']);
+      ['Open Dashboard']);
+  } else if (shot === 'alert-switch') {
+    // With a second account: the alert at the set percentage (here 95%) offers to switch first.
+    html = toast('warning', 'Your Claude 5-hour limit is 96% used: almost at the limit. It resets 4:00 PM.', ['Switch Account', 'Open Dashboard']);
+  } else if (shot === 'continued') {
+    // continuedText: the hook continued a session after its reset.
+    html = toast('info', 'Your Claude 5-hour limit has reset, and "Add dark mode to the settings window" (WeatherApp) continued by itself.', ['Open Session']);
   } else if (shot === 'reminder') {
     html = toast('info', 'Your Claude 5-hour limit has reset, but "Add dark mode to the settings window" (WeatherApp) hasn\'t continued yet.', ['Continue', 'Dismiss']) +
       '<div style="height:10px"></div>' +

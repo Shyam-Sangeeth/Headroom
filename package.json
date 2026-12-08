@@ -66,6 +66,16 @@
         "command": "headroom.rescan",
         "title": "Rescan Sessions",
         "category": "Headroom"
+      },
+      {
+        "command": "headroom.switchAccount",
+        "title": "Switch Claude Account",
+        "category": "Headroom"
+      },
+      {
+        "command": "headroom.addAccount",
+        "title": "Add Claude Account",
+        "category": "Headroom"
       }
     ],
     "configuration": {
@@ -75,6 +85,11 @@
           "type": "boolean",
           "default": true,
           "description": "When a usage limit resets and a paused session hasn't continued by itself, show a notification with a button that opens the session with the continue message typed in. Only for a reset in the last 30 minutes; several sessions due at once share one notification."
+        },
+        "headroom.notifyContinued": {
+          "type": "boolean",
+          "default": true,
+          "description": "When a session a usage limit stopped continues by itself after the reset (through Headroom's hook, or Claude Code's own setting in the terminal), show a notification with a button that opens the session. Several at once share one notification."
         },
         "headroom.reminderDelaySeconds": {
           "type": "number",
@@ -100,7 +115,11 @@
         },
         "headroom.billing": {
           "type": "string",
-          "enum": ["auto", "plan", "api"],
+          "enum": [
+            "auto",
+            "plan",
+            "api"
+          ],
           "enumDescriptions": [
             "Work it out from Claude Code's sign-in: a Claude plan account, or else API billing.",
             "A Claude plan (Pro, Max, Team or Enterprise): usage limits, no charge per token.",
@@ -113,13 +132,48 @@
           "type": "number",
           "default": 0,
           "minimum": 0,
-          "description": "What your Claude plan costs a month, in US dollars, for the comparison in Models and API cost. 0 uses the plan's US monthly price: Pro $20, Max 5x $100, Max 20x $200. Set it if you pay a different price, for example in another currency's equivalent or with yearly billing."
+          "description": "What your Claude plan costs a month, in US dollars, for the comparison in Models and API cost; with several accounts, what all their plans cost together. 0 uses the plans' US monthly prices: Pro $20, Max 5x $100, Max 20x $200. Set it if you pay a different price, for example in another currency's equivalent or with yearly billing."
         },
         "headroom.historyDays": {
           "type": "number",
           "default": 7,
           "minimum": 1,
           "description": "How many days of usage limits the history shows."
+        },
+        "headroom.alertPercent": {
+          "type": "number",
+          "default": 90,
+          "minimum": 50,
+          "maximum": 100,
+          "description": "The percentage at which a limit alert says the limit is almost reached (and, with more than one account, offers to switch). The 75% alert stays when this is above 75."
+        },
+        "headroom.accounts": {
+          "type": "array",
+          "default": [],
+          "scope": "machine",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string",
+                "description": "The name shown in the Accounts tab."
+              },
+              "configDir": {
+                "type": "string",
+                "description": "The account's Claude Code folder (its CLAUDE_CONFIG_DIR)."
+              }
+            },
+            "required": [
+              "name",
+              "configDir"
+            ]
+          },
+          "description": "Your other Claude accounts, each with its own Claude Code folder. Added and managed in the Accounts tab; your default folder (~/.claude) is always the Main account."
+        },
+        "headroom.mainAccountName": {
+          "type": "string",
+          "default": "Main",
+          "description": "The name the Accounts tab gives your default Claude Code folder (~/.claude)."
         }
       }
     }

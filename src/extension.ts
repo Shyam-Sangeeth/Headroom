@@ -1,20 +1,22 @@
 // The VS Code side: the webview view, the status bar items, the dialogs, reminders and alerts, and the wiring
-// between them. What they show is worked out in modules that don't import vscode (limitList, usageView), so the
-// tests can run it; keep it there.
+// between them. What they show is worked out in modules that don't import vscode (limitList, usageView, accounts), so
+// the tests can run it; keep it there.
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import * as vscode from 'vscode';
-import { Scanner } from './scanner';
+import { Scanner, SessionFile } from './scanner';
 import { readAutoContinue, settingsPath, watchSettings, writeAutoContinue } from './claudeSettings';
 import { hookLogPath, hookScriptPath, hookStatus, installHook, refreshHook, removeHook } from './autoContinueHook';
-import { Billing, readAccount, readUsage, watchUsage } from './claudeUsage';
-import { UsageRefresher } from './usageRefresh';
+import { Billing, LimitWindow, readAccount, readUsage, watchUsage } from './claudeUsage';
+import { claudeExecutable, UsageRefresher } from './usageRefresh';
 import { readUsageReport, reportPath } from './usageReport';
 import { activeStops, cacheStates, DAY } from './usageMath';
-import { findLimit, limitHistory, pausedLimits, pausedStatus, REMIND_LATE_MS, reminderDueAt, reminderDueNow, reminderText, samePath, ViewLimit } from './limitList';
+import { autoContinued, continuedDueAt, continuedText, runningChats, switchBlockedText, findLimit, limitHistory, pausedLimits, pausedStatus, REMIND_LATE_MS, reminderDueAt, reminderDueNow, reminderText, samePath, ViewLimit } from './limitList';
 import { alertNotice, cacheWarning, lastReplyAt, limitAlerts, limitsView, usageView } from './usageView';
 import { OnceMarkers } from './onceMarkers';
+import { configFileOf, defaultClaudeHome, setActiveConfigDir } from './claudeDir';
+import { accountEntries, AccountEntry, accountId, activeConfigDir, AccountView, listAccounts, newAccountFolder, withConfigDir } from './accounts';
 
 // Alert and reminder markers older than this are deleted at startup: their limit windows are long over.
 const MARKER_MAX_AGE_MS = 30 * DAY;
@@ -30,7 +32,7 @@ function planPrice(): number {
     return Number.isFinite(v) && v > 0 ? v : 0;
 }
 
-// A Claude plan or API billing: the headroom.billing setting, or what ~/.claude.json says.
+// A Claude plan or API billing: the headroom.billing setting, or what the active account's ~/.claude.json says.
 function billing(): Billing {
     const s = config().get<string>('billing', 'auto');
     return s === 'plan' || s === 'api' ? s : readAccount().billing;
@@ -40,9 +42,50 @@ function historyDays(): number {
     return Math.max(1, Number(config().get<number>('historyDays', 7)) || 7);
 }
 
+// The "almost at the limit" alert's percentage (headroom.alertPercent): 50 to 100, 90 by default.
+function alertPercent(): number {
+    const v = Number(config().get<number>('alertPercent', 90));
+    return Number.isFinite(v) ? Math.min(100, Math.max(50, Math.round(v))) : 90;
+}
+
 function inThisWindow(cwd: string | null): boolean {
     if (!cwd) return false;
     return (vscode.workspace.workspaceFolders ?? []).some((f) => f.uri.scheme === 'file' && samePath(f.uri.fsPath, cwd));
+}
+
+// ---- Accounts ----
+// The chats Claude is working in on the active account; set by the Dashboard. Switching waits until they're done.
+let runningNow: () => { sessionId: string; title: string; project: string }[] = () => [];
+
+// The Claude Code panel's account is the folder its claudeCode.environmentVariables setting names (CLAUDE_CONFIG_DIR),
+// which it reads each time it starts a session. Headroom follows the same folder, and switching is changing that one
+// variable. See accounts.ts.
+
+function panelEnv(): unknown {
+    return vscode.workspace.getConfiguration('claudeCode').get('environmentVariables', []);
+}
+
+function currentAccountDir(): string | null {
+    return activeConfigDir(panelEnv());
+}
+
+function accounts(): AccountView[] {
+    return listAccounts(config().get('accounts', []), currentAccountDir(), config().get<string>('mainAccountName', 'Main') || 'Main');
+}
+
+// Each account's own report, lock and scan cache. The Main account keeps the folder Headroom always used.
+function storageFor(ctx: vscode.ExtensionContext, id: string): string {
+    return id === 'main' ? ctx.globalStorageUri.fsPath : path.join(ctx.globalStorageUri.fsPath, 'accounts', id);
+}
+
+// The account's usage in a few words, for pickers and messages: "5-hour 12%, weekly 30%".
+function usageWords(a: AccountView): string {
+    if (!a.signedIn) return 'not signed in yet';
+    if (!a.usage) return a.billing === 'api' ? 'API billing' : 'no usage figures yet';
+    const now = Date.now();
+    // A window whose reset has passed since the figures were saved is back at 0%.
+    const pct = (w: LimitWindow | null) => (w ? `${w.resetsAt !== null && w.resetsAt <= now ? 0 : w.percent}%` : '–');
+    return `5-hour ${pct(a.usage.fiveHour)}, weekly ${pct(a.usage.weekly)}`;
 }
 
 function webviewHtml(webview: vscode.Webview, media: vscode.Uri): string {
@@ -64,8 +107,145 @@ function webviewHtml(webview: vscode.Webview, media: vscode.Uri): string {
 </html>`;
 }
 
+// One scanner per account, each reading its own folder's session files with its own cache, kept while the account is
+// listed: the active account's feeds every tab, and the others' feed only their stopped sessions (the reminders, the
+// "continued" notice and the countdown), so a chat left open on an account the panel no longer uses isn't forgotten.
+// Kept across switches, so switching back doesn't read the files again.
+class Scanners {
+    private readonly map = new Map<string, Scanner>();
+
+    constructor(private readonly ctx: vscode.ExtensionContext) {}
+
+    get(id: string, home: string): Scanner {
+        let s = this.map.get(id);
+        if (s) return s;
+        // The scan cache lives in a file of its own: in globalState, VS Code would load its 0.5 MB into every window.
+        const cacheFile = path.join(storageFor(this.ctx, id), 'scan-cache.json');
+        s = new Scanner(
+            () => {
+                try {
+                    return JSON.parse(fs.readFileSync(cacheFile, 'utf8'));
+                } catch {
+                    return undefined;
+                }
+            },
+            (data) => {
+                try {
+                    if (data === undefined) {
+                        fs.rmSync(cacheFile, { force: true });
+                        return;
+                    }
+                    fs.mkdirSync(path.dirname(cacheFile), { recursive: true });
+                    const tmp = `${cacheFile}.${process.pid}.tmp`;
+                    fs.writeFileSync(tmp, JSON.stringify(data));
+                    fs.renameSync(tmp, cacheFile);
+                } catch {
+                    // The cache only speeds up the next start.
+                }
+            },
+            home,
+        );
+        this.map.set(id, s);
+        s.start();
+        return s;
+    }
+
+    // Stops the scanners of accounts no longer listed.
+    keep(ids: Set<string>): void {
+        for (const [id, s] of this.map) {
+            if (ids.has(id)) continue;
+            s.dispose();
+            this.map.delete(id);
+        }
+    }
+
+    dispose(): void {
+        this.keep(new Set());
+    }
+}
+
+// What follows the active account: its background /usage run, the watches on its files, and the hook refresh. Its
+// scanner comes from Scanners. Started for the active account, and started again for the new one when the panel's
+// account changes.
+class AccountRuntime {
+    readonly id: string;
+    readonly storageDir: string;
+    readonly scanner: Scanner;
+    readonly refresher: UsageRefresher;
+    private readonly disposables: { dispose(): void }[] = [];
+
+    constructor(ctx: vscode.ExtensionContext, dashboard: Dashboard, scanners: Scanners, readonly configDir: string | null) {
+        this.id = accountId(configDir);
+        this.storageDir = storageFor(ctx, this.id);
+        this.scanner = scanners.get(this.id, configDir ?? defaultClaudeHome());
+        const scanner = this.scanner;
+        // Every minute: if the plan-limit figures are too old, have Claude Code fetch them again.
+        this.refresher = new UsageRefresher(this.storageDir, () => dashboard.post(), () => billing() === 'api', configDir);
+        const refresher = this.refresher;
+        const checkUsage = () => refresher.maybeRun(readUsage()?.fetchedAt ?? null, lastReplyAt(scanner.all()));
+
+        // A new limit stop: fetch the figures now rather than at the next scheduled check.
+        let lastStopAt = 0;
+        const onChanged = () => {
+            dashboard.refresh();
+            const s = activeStops(scanner.all(), Date.now());
+            const hit = Math.max(s.fiveHour?.hitAt ?? 0, s.weekly?.hitAt ?? 0);
+            if (hit > lastStopAt) {
+                const first = lastStopAt === 0;
+                lastStopAt = hit;
+                if (!first || hit > (readUsage()?.fetchedAt ?? 0)) refresher.runNow();
+            }
+        };
+        // Through the same 300 ms wait as changes: every line Claude Code writes starts and ends a read, and building
+        // the view for each would rebuild it three times per line.
+        const onProgress = () => dashboard.refresh();
+        const onSwept = () => {
+            dashboard.post();
+            checkUsage();
+        };
+        scanner.on('changed', onChanged).on('progress', onProgress).on('swept', onSwept);
+
+        // A newer Headroom may bring a newer hook script, and a moved editor needs the hook pointed at its program again.
+        const hookTimer = setTimeout(() => {
+            try {
+                refreshHook(ctx.asAbsolutePath('hook/auto-continue.js'));
+            } catch {
+                // The settings file isn't plain JSON, or the folder can't be written: the Limits tab shows the state.
+            }
+            dashboard.post();
+        }, 3000);
+
+        this.disposables.push(
+            watchSettings(() => dashboard.post()),
+            watchUsage(() => dashboard.refresh()),
+            // Another window's /usage run writes a new report.
+            (() => {
+                const file = reportPath(this.storageDir);
+                const listener = () => dashboard.refresh();
+                fs.watchFile(file, { interval: 5000 }, listener);
+                return { dispose: () => fs.unwatchFile(file, listener) };
+            })(),
+            { dispose: () => clearTimeout(hookTimer) },
+            // The scanner stays (Scanners keeps it for the account's stopped sessions); only this runtime's listeners go.
+            { dispose: () => scanner.off('changed', onChanged).off('progress', onProgress).off('swept', onSwept) },
+            refresher,
+        );
+        checkUsage();
+    }
+
+    dispose(): void {
+        for (const d of this.disposables.splice(0)) {
+            try {
+                d.dispose();
+            } catch {
+                // Keep stopping the rest.
+            }
+        }
+    }
+}
+
 class Dashboard {
-    refresher: UsageRefresher | undefined;
+    private runtime!: AccountRuntime;
     private view: vscode.WebviewView | undefined;
     private readonly status = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Right, 100);
     private readonly cacheStatus = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Right, 99);
@@ -77,8 +257,16 @@ class Dashboard {
     private webviewReady = false;
     // Reminders and alerts already shown, by any window.
     private readonly shown: OnceMarkers;
+    // /usage runs for accounts that aren't active (the Accounts tab's "Check now"), and the watches on their files.
+    private readonly otherRefreshers = new Map<string, UsageRefresher>();
+    private readonly accountWatches = new Map<string, () => void>();
+    // Every account's scanner; the inactive ones' stopped sessions still get reminders and the countdown.
+    readonly scanners: Scanners;
+    private readonly listened = new WeakSet<Scanner>();
 
-    constructor(private readonly ctx: vscode.ExtensionContext, private readonly scanner: Scanner) {
+    constructor(private readonly ctx: vscode.ExtensionContext) {
+        this.scanners = new Scanners(ctx);
+        runningNow = () => (this.runtime ? runningChats(this.scanner.all(), Date.now()) : []);
         this.shown = new OnceMarkers(vscode.Uri.joinPath(ctx.globalStorageUri, 'reminded').fsPath);
         this.shown.prune(MARKER_MAX_AGE_MS);
         this.status.command = { command: 'headroom.show', title: 'Show Headroom', arguments: ['limits'] };
@@ -88,45 +276,140 @@ class Dashboard {
         ctx.subscriptions.push({ dispose: () => clearInterval(tick) }, { dispose: () => this.dispose() });
     }
 
+    private get scanner(): Scanner {
+        return this.runtime.scanner;
+    }
+
+    get refresher(): UsageRefresher {
+        return this.runtime.refresher;
+    }
+
+    // A new account's runtime: everything shown follows it from now on.
+    attach(runtime: AccountRuntime): void {
+        this.runtime = runtime;
+        for (const t of this.timers.values()) clearTimeout(t);
+        this.timers.clear();
+        this.refresh();
+    }
+
     private dispose(): void {
         for (const t of this.timers.values()) clearTimeout(t);
         this.timers.clear();
         if (this.refreshTimer) clearTimeout(this.refreshTimer);
+        for (const r of this.otherRefreshers.values()) r.dispose();
+        for (const stop of this.accountWatches.values()) stop();
+        this.scanners.dispose();
     }
 
+    // The signed-in accounts the panel doesn't use now, each with its scanner. Stops the scanners of accounts no
+    // longer listed.
+    private others(list = accounts()): { account: AccountView; scanner: Scanner }[] {
+        this.scanners.keep(new Set(list.map((a) => a.id)));
+        const out: { account: AccountView; scanner: Scanner }[] = [];
+        for (const a of list) {
+            if (a.active || !a.signedIn) continue;
+            const scanner = this.scanners.get(a.id, a.folder);
+            if (!this.listened.has(scanner)) {
+                scanner.on('changed', () => this.refresh());
+                this.listened.add(scanner);
+            }
+            out.push({ account: a, scanner });
+        }
+        return out;
+    }
+
+    // Stopped sessions waiting for a reset: the active account's, and those on the other accounts (named), since a
+    // chat left open on one keeps its account. The next reset first.
     private paused(): ViewLimit[] {
         const dismissed = new Set(this.ctx.globalState.get<string[]>('dismissed', []));
-        return pausedLimits(this.scanner.all(), dismissed, Date.now(), inThisWindow);
+        const now = Date.now();
+        const out = pausedLimits(this.scanner.all(), dismissed, now, inThisWindow);
+        for (const o of this.others()) {
+            out.push(...pausedLimits(o.scanner.all(), dismissed, now, inThisWindow).map((p) => ({ ...p, account: o.account.name })));
+        }
+        return out.sort((a, b) => (a.resetsAt ?? Infinity) - (b.resetsAt ?? Infinity));
+    }
+
+    // Every account's session files, for the activity sections: the active account's as they are, the others' as
+    // copies carrying the account's name. Limits and their estimates use only the active account's (this.scanner).
+    private allFiles(list = accounts()): SessionFile[] {
+        const out = this.scanner.all();
+        for (const o of this.others(list)) for (const f of o.scanner.all()) out.push({ ...f, account: o.account.name });
+        return out;
+    }
+
+    // The other accounts' limit history, named, with the active account's.
+    private history(list: AccountView[], since: number): ViewLimit[] {
+        const out = limitHistory(this.scanner.all(), since, inThisWindow);
+        for (const o of this.others(list)) out.push(...limitHistory(o.scanner.all(), since, inThisWindow).map((l) => ({ ...l, account: o.account.name })));
+        return out.sort((a, b) => b.hitAt - a.hitAt);
+    }
+
+    // A limit by id, on the active account or another one.
+    private findLimit(id: string): ViewLimit | undefined {
+        const here = findLimit(this.scanner.all(), id, inThisWindow);
+        if (here) return here;
+        for (const o of this.others()) {
+            const l = findLimit(o.scanner.all(), id, inThisWindow);
+            if (l) return { ...l, account: o.account.name };
+        }
+        return undefined;
+    }
+
+    // Watches every account's config file but the active one's (the runtime watches that), so the Accounts tab shows
+    // another account's sign-in or new figures as they come.
+    private watchAccounts(list: AccountView[]): void {
+        const want = new Map(list.filter((a) => !a.active).map((a) => [a.id, a]));
+        for (const [id, stop] of this.accountWatches) {
+            if (!want.has(id)) {
+                stop();
+                this.accountWatches.delete(id);
+            }
+        }
+        for (const [id, a] of want) {
+            if (this.accountWatches.has(id)) continue;
+            const file = configFileOf(a.configDir);
+            const listener = () => this.refresh();
+            fs.watchFile(file, { interval: 5000 }, listener);
+            this.accountWatches.set(id, () => fs.unwatchFile(file, listener));
+        }
     }
 
     state() {
         const c = config();
         const files = this.scanner.all();
         const snap = readUsage();
+        const list = accounts();
+        this.watchAccounts(list);
+        // The activity sections take every account's files; the other accounts' plans go into the plan comparison.
+        const others = this.others(list).map((o) => o.account);
         return {
             billing: billing(),
             billingSetting: c.get<string>('billing', 'auto'),
-            usage: usageView(files, snap, readUsageReport(this.ctx.globalStorageUri.fsPath), os.homedir(), Date.now(), planPrice()),
+            usage: usageView(this.allFiles(list), snap, readUsageReport(this.runtime.storageDir), os.homedir(), Date.now(), planPrice(), files, others.map((a) => a.plan)),
             paused: this.paused(),
-            history: limitHistory(files, Date.now() - historyDays() * DAY, inThisWindow),
+            history: this.history(list, Date.now() - historyDays() * DAY),
             historyDays: historyDays(),
             scanning: { ...this.scanner.progress, nextSweepAt: this.scanner.nextSweepAt },
-            refresh: this.refresher
-                ? {
-                      running: this.refresher.running,
-                      lastRunAt: this.refresher.lastRunAt,
-                      error: this.refresher.lastError,
-                      // When the next background /usage runs start, for the countdowns beside "Updated at".
-                      next: this.refresher.nextRuns(snap?.fetchedAt ?? null, lastReplyAt(files)),
-                  }
-                : null,
+            refresh: {
+                running: this.refresher.running,
+                lastRunAt: this.refresher.lastRunAt,
+                error: this.refresher.lastError,
+                // When the next background /usage runs start, for the countdowns beside "Updated at".
+                next: this.refresher.nextRuns(snap?.fetchedAt ?? null, lastReplyAt(files)),
+            },
+            accounts: list.map((a) => ({ ...a, checking: this.otherRefreshers.get(a.id)?.running === true })),
+            // Chats Claude is working in on the active account: the Accounts tab's Switch waits for them.
+            running: runningNow(),
             settings: {
                 autoContinue: readAutoContinue(),
                 settingsPath: settingsPath(),
                 hook: { ...hookStatus(), logExists: fs.existsSync(hookLogPath()) },
                 remindAtReset: c.get<boolean>('remindAtReset', true),
+                notifyContinued: c.get<boolean>('notifyContinued', true),
                 refreshUsageMinutes: c.get<number>('refreshUsageMinutes', 5),
                 limitAlerts: c.get<boolean>('limitAlerts', true),
+                alertPercent: alertPercent(),
                 planPrice: planPrice(),
                 reminderDelaySeconds: c.get<number>('reminderDelaySeconds', 120),
                 continueMessage: c.get<string>('continueMessage', 'Continue'),
@@ -147,7 +430,7 @@ class Dashboard {
 
     // Only to a view that's showing: a hidden view's page is unloaded, and it gets the state when it's shown again.
     post(): void {
-        if (!this.view?.visible) return;
+        if (!this.view?.visible || !this.runtime) return;
         void this.view.webview.postMessage({ type: 'state', state: this.state() });
     }
 
@@ -173,7 +456,7 @@ class Dashboard {
                 break;
             case 'continue':
             case 'open': {
-                const l = findLimit(this.scanner.all(), m.id, inThisWindow);
+                const l = this.findLimit(m.id);
                 if (l) await this.openSession(l, m.type === 'continue');
                 break;
             }
@@ -182,7 +465,7 @@ class Dashboard {
                 break;
             case 'openSession': {
                 // From "Biggest requests": opens the session without typing anything.
-                const s = this.scanner.all().find((f) => f.kind === 'session' && f.sessionId === m.sessionId);
+                const s = this.allFiles().find((f) => f.kind === 'session' && f.sessionId === m.sessionId);
                 if (s) {
                     await this.openSession(
                         {
@@ -191,6 +474,7 @@ class Dashboard {
                             title: s.customTitle || s.aiTitle || s.lastPrompt || 'Untitled session',
                             project: s.cwd ? path.basename(s.cwd) : 'its folder',
                             inThisWindow: inThisWindow(s.cwd),
+                            account: s.account ?? null,
                         },
                         false,
                     );
@@ -209,7 +493,7 @@ class Dashboard {
                 await vscode.window.showTextDocument(vscode.Uri.file(hookLogPath()));
                 break;
             case 'setOption':
-                if (['remindAtReset', 'reminderDelaySeconds', 'continueMessage', 'refreshUsageMinutes', 'limitAlerts', 'planPrice', 'billing'].includes(m.key)) {
+                if (['remindAtReset', 'notifyContinued', 'reminderDelaySeconds', 'continueMessage', 'refreshUsageMinutes', 'limitAlerts', 'alertPercent', 'planPrice', 'billing'].includes(m.key)) {
                     await config().update(m.key, m.value, vscode.ConfigurationTarget.Global);
                 }
                 break;
@@ -218,17 +502,60 @@ class Dashboard {
                 break;
             case 'checkUsage':
                 // The sign-in banner's "Check again".
-                if (this.refresher && !this.refresher.checkNow()) {
+                if (!this.refresher.checkNow()) {
                     vscode.window.setStatusBarMessage('Headroom checked /usage less than a minute ago: the banner shows that check.', 5000);
                 }
                 break;
             case 'openSettingsFile':
                 await vscode.window.showTextDocument(vscode.Uri.file(settingsPath()));
                 break;
+            case 'switchAccount': {
+                const a = accounts().find((x) => x.id === m.id);
+                if (a) await switchAccount(a);
+                break;
+            }
+            case 'addAccount':
+                await addAccount();
+                break;
+            case 'renameAccount': {
+                const a = accounts().find((x) => x.id === m.id);
+                if (a) await renameAccount(a);
+                break;
+            }
+            case 'removeAccount': {
+                const a = accounts().find((x) => x.id === m.id);
+                if (a) await removeAccount(a);
+                break;
+            }
+            case 'signInAccount': {
+                const a = accounts().find((x) => x.id === m.id);
+                if (a) openSignIn(a);
+                break;
+            }
+            case 'checkAccount': {
+                const a = accounts().find((x) => x.id === m.id);
+                if (a) this.checkAccount(a);
+                break;
+            }
         }
     }
 
-    // Opens a tab (usage, cache, tips, limits or settings) once the view is showing.
+    // Runs /usage for an account now (at most once a minute per account), so its figures in the Accounts tab are fresh
+    // even when it isn't the active one.
+    private checkAccount(a: AccountView): void {
+        const r = a.active
+            ? this.refresher
+            : this.otherRefreshers.get(a.id) ??
+              (() => {
+                  const made = new UsageRefresher(storageFor(this.ctx, a.id), () => this.post(), () => false, a.configDir);
+                  this.otherRefreshers.set(a.id, made);
+                  return made;
+              })();
+        if (!r.checkNow()) vscode.window.setStatusBarMessage(`Headroom checked ${a.name}'s usage less than a minute ago.`, 5000);
+        this.post();
+    }
+
+    // Opens a tab (usage, cache, tips, limits, accounts or settings) once the view is showing.
     showTab(tab: string | undefined): void {
         if (!tab) return;
         this.pendingTab = tab;
@@ -248,7 +575,7 @@ class Dashboard {
     }
 
     // On: sets Claude Code's autoContinueAtUsageLimit and installs the hook, after asking, since it changes Claude
-    // Code's settings file. Off: turns the setting off and removes the hook.
+    // Code's settings file. Off: turns the setting off and removes the hook. For the active account's folder.
     private async setAutoContinue(on: boolean): Promise<void> {
         try {
             if (!on) {
@@ -282,7 +609,19 @@ class Dashboard {
 
     // Claude Code only types a prompt into the session's input; it never sends one for another extension. If the
     // session is already open in a panel, Claude Code brings that panel forward and leaves its input alone.
-    async openSession(l: Pick<ViewLimit, 'sessionId' | 'cwd' | 'title' | 'project' | 'inThisWindow'>, withMessage: boolean): Promise<void> {
+    async openSession(l: Pick<ViewLimit, 'sessionId' | 'cwd' | 'title' | 'project' | 'inThisWindow'> & { account?: string | null }, withMessage: boolean): Promise<void> {
+        // A session on another account is in that account's folder: the panel finds it only after switching back.
+        if (l.account) {
+            const target = accounts().find((a) => !a.active && a.name === l.account);
+            if (!target) return;
+            const pick = await vscode.window.showInformationMessage(
+                `"${l.title}" is a session on your ${target.name} account, and the Claude Code panel uses another one now. Switch to ${target.name} to ${withMessage ? 'continue' : 'open'} it?`,
+                'Switch and Open',
+            );
+            if (pick !== 'Switch and Open') return;
+            if (!(await switchAccount(target))) return;
+            return this.openSession({ ...l, account: null }, withMessage);
+        }
         if (!l.inThisWindow && l.cwd) {
             const pick = await vscode.window.showInformationMessage(
                 `"${l.title}" is a session in ${l.project}. Open that folder to ${withMessage ? 'continue' : 'open'} it there.`,
@@ -304,28 +643,51 @@ class Dashboard {
     // While the session files are still being read (the first scan after installing takes a few seconds), the paused
     // sessions and the pace estimates are incomplete: alerts and reminders wait for the scan to finish.
     private scanning(): boolean {
-        return this.scanner.progress.total > 0;
+        return this.scanner.progress.total > 0 || this.others().some((o) => o.scanner.progress.total > 0);
     }
 
     private updateStatus(): void {
+        if (!this.runtime) return;
         const now = Date.now();
         const files = this.scanner.all();
-        show(this.cacheStatus, cacheWarning(cacheStates(files, now, DAY, os.homedir()), now));
+        // Every account's conversations, like the Cache tab.
+        show(this.cacheStatus, cacheWarning(cacheStates(this.allFiles(), now, DAY, os.homedir()), now));
         // Usage limits, their alerts and the paused-session countdown are a plan's: API billing has none.
         const plan = billing() === 'plan';
         if (plan && config().get<boolean>('limitAlerts', true) && !this.scanning()) {
             // Each alert shows once per limit window and kind, in one VS Code window only; the ones new now share one
-            // notification.
-            const fresh = limitAlerts(limitsView(readUsage(), files, now), now).filter((a) => this.shown.claim(`alert:${a.key}`));
+            // notification. Another account's limits are its own, so its keys name it (Main's keep their old form).
+            const prefix = this.runtime.id === 'main' ? '' : `${this.runtime.id}:`;
+            const fresh = limitAlerts(limitsView(readUsage(), files, now), now, alertPercent()).filter((a) => this.shown.claim(`alert:${prefix}${a.key}`));
             const text = alertNotice(fresh);
             if (text) {
-                void vscode.window.showWarningMessage(text, 'Open Dashboard', 'Turn Off Alerts').then(async (pick) => {
-                    if (pick === 'Open Dashboard') await vscode.commands.executeCommand('headroom.show', 'usage');
-                    else if (pick === 'Turn Off Alerts') await config().update('limitAlerts', false, vscode.ConfigurationTarget.Global);
+                // With another account to go to, the alert offers it; nothing switches unless you click.
+                const others = accounts().filter((a) => !a.active);
+                const buttons = others.length > 0 ? ['Switch Account', 'Open Dashboard'] : ['Open Dashboard'];
+                void vscode.window.showWarningMessage(text, ...buttons).then(async (pick) => {
+                    if (pick === 'Switch Account') await pickAndSwitch();
+                    else if (pick === 'Open Dashboard') await vscode.commands.executeCommand('headroom.show', 'usage');
                 });
             }
         }
+        if (plan && config().get<boolean>('notifyContinued', true) && !this.scanning()) this.notifyContinued(now);
         show(this.status, plan ? pausedStatus(this.paused(), now) : null);
+    }
+
+    // Tells when sessions a limit stopped went on by themselves after the reset, in one notification. Only one VS Code
+    // window shows each: the first to claim it.
+    private notifyContinued(now: number): void {
+        const all = [
+            ...autoContinued(this.scanner.all(), now, inThisWindow),
+            ...this.others().flatMap((o) => autoContinued(o.scanner.all(), now, inThisWindow).map((p) => ({ ...p, account: o.account.name }))),
+        ];
+        const fresh = all.filter((p) => now >= continuedDueAt(p) && this.shown.claim(`continued:${p.id}`));
+        if (fresh.length === 0) return;
+        const open = fresh.length === 1 ? 'Open Session' : 'Show Sessions';
+        void vscode.window.showInformationMessage(continuedText(fresh), open).then(async (pick) => {
+            if (pick === 'Open Session') await this.openSession(fresh[0], false);
+            else if (pick === 'Show Sessions') await vscode.commands.executeCommand('headroom.show', 'limits');
+        });
     }
 
     private dueAt(p: ViewLimit): number | null {
@@ -333,6 +695,7 @@ class Dashboard {
     }
 
     scheduleReminders(): void {
+        if (!this.runtime) return;
         const paused = new Map(this.paused().map((p) => [p.id, p]));
         for (const [id, t] of this.timers) {
             if (!paused.has(id)) {
@@ -394,95 +757,176 @@ function show(item: vscode.StatusBarItem, s: { text: string; tooltip: string } |
     item.show();
 }
 
-export function activate(ctx: vscode.ExtensionContext): void {
-    // The scan cache lives in a file of its own: in globalState, VS Code would load its 0.5 MB into every window.
-    const cacheFile = vscode.Uri.joinPath(ctx.globalStorageUri, 'scan-cache.json').fsPath;
-    if (ctx.globalState.get('scanCache') !== undefined) void ctx.globalState.update('scanCache', undefined); // before 0.4
-    const scanner = new Scanner(
-        () => {
-            try {
-                return JSON.parse(fs.readFileSync(cacheFile, 'utf8'));
-            } catch {
-                return undefined;
-            }
-        },
-        (data) => {
-            try {
-                if (data === undefined) {
-                    fs.rmSync(cacheFile, { force: true });
-                    return;
-                }
-                fs.mkdirSync(path.dirname(cacheFile), { recursive: true });
-                const tmp = `${cacheFile}.${process.pid}.tmp`;
-                fs.writeFileSync(tmp, JSON.stringify(data));
-                fs.renameSync(tmp, cacheFile);
-            } catch {
-                // The cache only speeds up the next start.
-            }
-        },
-    );
-    const dashboard = new Dashboard(ctx, scanner);
-    // Every minute: if the plan-limit figures are too old, have Claude Code fetch them again.
-    const refresher = new UsageRefresher(ctx.globalStorageUri.fsPath, () => dashboard.post(), () => billing() === 'api');
-    dashboard.refresher = refresher;
-    ctx.subscriptions.push(refresher);
-    const checkUsage = () => refresher.maybeRun(readUsage()?.fetchedAt ?? null, lastReplyAt(scanner.all()));
+// Points the Claude Code panel at an account's folder. Only that one variable in claudeCode.environmentVariables
+// changes; the panel reads it for each new or reopened session, and Headroom follows through its configuration event.
+async function switchAccount(a: AccountView): Promise<boolean> {
+    if (a.active) return true;
+    // Not while Claude is working in a chat on the account being left: the user asked for that (2026-12-08).
+    const busy = runningNow();
+    if (busy.length > 0) {
+        void vscode.window.showWarningMessage(switchBlockedText(busy));
+        return false;
+    }
+    const cc = vscode.workspace.getConfiguration('claudeCode');
+    try {
+        await cc.update('environmentVariables', withConfigDir(cc.get('environmentVariables', []), a.configDir), vscode.ConfigurationTarget.Global);
+    } catch (e) {
+        void vscode.window.showErrorMessage(`Couldn't switch the Claude Code panel's account: ${(e as Error).message}`);
+        return false;
+    }
+    const who = a.email ? `${a.name} (${a.email})` : a.name;
+    if (!a.signedIn) {
+        void vscode.window.showInformationMessage(`Switched to ${who}, which isn't signed in yet. Sign in from the Accounts tab before starting a session.`);
+        return true;
+    }
+    const text = `Switched to ${who}. New and reopened Claude Code sessions use it; sessions already open keep their account.`;
+    // Claude Code keeps the setting per account: one turned on for Main isn't on here.
+    if (a.autoContinue) {
+        void vscode.window.showInformationMessage(text);
+    } else {
+        void vscode.window
+            .showInformationMessage(`${text} Continue automatically at usage limit is off for this account.`, 'Open Limits Tab')
+            .then((pick) => (pick ? vscode.commands.executeCommand('headroom.show', 'limits') : undefined));
+    }
+    return true;
+}
 
-    // A new limit stop: fetch the figures now rather than at the next scheduled check.
-    let lastStopAt = 0;
-    scanner.on('changed', () => {
-        dashboard.refresh();
-        const s = activeStops(scanner.all(), Date.now());
-        const hit = Math.max(s.fiveHour?.hitAt ?? 0, s.weekly?.hitAt ?? 0);
-        if (hit > lastStopAt) {
-            const first = lastStopAt === 0;
-            lastStopAt = hit;
-            if (!first || hit > (readUsage()?.fetchedAt ?? 0)) refresher.runNow();
-        }
+// From the alert's Switch Account: the other account when there's one, else a list with each account's usage.
+async function pickAndSwitch(): Promise<void> {
+    const others = accounts().filter((a) => !a.active);
+    if (others.length === 0) return;
+    if (others.length === 1) {
+        await switchAccount(others[0]);
+        return;
+    }
+    const pick = await vscode.window.showQuickPick(
+        others.map((a) => ({ label: a.name, description: a.email ?? undefined, detail: [a.plan ? `${a.plan} plan` : null, usageWords(a)].filter(Boolean).join(' · '), account: a })),
+        { placeHolder: 'Switch the Claude Code panel to which account?' },
+    );
+    if (pick) await switchAccount(pick.account);
+}
+
+function addedAccounts(): AccountEntry[] {
+    return accountEntries(config().get('accounts', []));
+}
+
+// A name for an account, asked for; null when cancelled.
+async function askName(prompt: string, value?: string): Promise<string | null> {
+    const name = await vscode.window.showInputBox({
+        prompt,
+        value,
+        placeHolder: 'For example: Work',
+        validateInput: (v) => (v.trim() ? null : 'Give the account a name.'),
     });
-    // Through the same 300 ms wait as changes: every line Claude Code writes starts and ends a read, and building the
-    // view for each would rebuild it three times per line.
-    scanner.on('progress', () => dashboard.refresh());
-    scanner.on('swept', () => {
-        dashboard.post();
-        checkUsage();
+    return name ? name.trim() : null;
+}
+
+// Makes a folder for a new account, adds it to headroom.accounts, and opens the terminal to sign in there.
+async function addAccount(): Promise<void> {
+    const name = await askName('A name for the new Claude account');
+    if (!name) return;
+    const configDir = newAccountFolder(name);
+    try {
+        fs.mkdirSync(configDir, { recursive: true });
+    } catch (e) {
+        void vscode.window.showErrorMessage(`Couldn't make ${configDir}: ${(e as Error).message}`);
+        return;
+    }
+    await config().update('accounts', [...addedAccounts(), { name, configDir }], vscode.ConfigurationTarget.Global);
+    const added = accounts().find((a) => a.configDir !== null && samePath(a.configDir, configDir));
+    if (added) openSignIn(added);
+}
+
+async function renameAccount(a: AccountView): Promise<void> {
+    const name = await askName(`A new name for ${a.name}`, a.name);
+    if (!name || name === a.name) return;
+    if (a.configDir === null) await config().update('mainAccountName', name, vscode.ConfigurationTarget.Global);
+    else if (a.added) {
+        await config().update(
+            'accounts',
+            addedAccounts().map((e) => (samePath(e.configDir, a.configDir!) ? { ...e, name } : e)),
+            vscode.ConfigurationTarget.Global,
+        );
+    } else {
+        // A folder set in the panel's setting by hand: adding it names it.
+        await config().update('accounts', [...addedAccounts(), { name, configDir: a.configDir }], vscode.ConfigurationTarget.Global);
+    }
+}
+
+// Takes an account out of Headroom's list. Its folder (and the sign-in in it) stays: deleting that is the user's.
+async function removeAccount(a: AccountView): Promise<void> {
+    if (!a.added || a.configDir === null) return;
+    const pick = await vscode.window.showWarningMessage(
+        `Remove ${a.name} from Headroom?`,
+        {
+            modal: true,
+            detail:
+                `Headroom stops listing it${a.active ? ', and the Claude Code panel goes back to your Main account' : ''}. ` +
+                `Its folder, ${a.configDir}, and the sign-in and sessions in it stay on your computer: delete the folder yourself to remove them.`,
+        },
+        'Remove',
+    );
+    if (pick !== 'Remove') return;
+    if (a.active) {
+        const main = accounts().find((x) => x.configDir === null);
+        if (main && !(await switchAccount(main))) return;
+    }
+    await config().update(
+        'accounts',
+        addedAccounts().filter((e) => !samePath(e.configDir, a.configDir!)),
+        vscode.ConfigurationTarget.Global,
+    );
+}
+
+// A terminal running Claude Code in the account's folder, to sign in there. Claude Code keeps the login in that
+// folder itself; Headroom never sees it.
+function openSignIn(a: AccountView): void {
+    const terminal = vscode.window.createTerminal({
+        name: `Claude sign-in: ${a.name}`,
+        shellPath: claudeExecutable(),
+        cwd: os.homedir(),
+        env: a.configDir === null ? {} : { CLAUDE_CONFIG_DIR: a.configDir },
     });
+    terminal.show();
+    void vscode.window.showInformationMessage(
+        `Sign in to the account for ${a.name} in the terminal: Claude Code asks when it starts, or type /login. Then type /exit. Headroom shows the account as soon as Claude Code has saved the sign-in.`,
+    );
+}
+
+export function activate(ctx: vscode.ExtensionContext): void {
+    if (ctx.globalState.get('scanCache') !== undefined) void ctx.globalState.update('scanCache', undefined); // before 0.4
+    const dashboard = new Dashboard(ctx);
+
+    // The runtime for the active account, started again when the panel's account changes (from the Accounts tab, the
+    // alert, another window, or the setting edited by hand).
+    let runtime: AccountRuntime | undefined;
+    const start = () => {
+        const dir = currentAccountDir();
+        if (runtime && runtime.configDir === dir) return;
+        runtime?.dispose();
+        setActiveConfigDir(dir);
+        runtime = new AccountRuntime(ctx, dashboard, dashboard.scanners, dir);
+        dashboard.attach(runtime);
+    };
+    start();
 
     ctx.subscriptions.push(
+        { dispose: () => runtime?.dispose() },
         vscode.window.registerWebviewViewProvider('headroom.view', { resolveWebviewView: (v) => dashboard.resolve(v) }),
         // A status bar item passes the tab to open; the command palette passes nothing.
         vscode.commands.registerCommand('headroom.show', async (tab?: unknown) => {
             await vscode.commands.executeCommand('headroom.view.focus');
             dashboard.showTab(typeof tab === 'string' ? tab : undefined);
         }),
-        vscode.commands.registerCommand('headroom.rescan', () => scanner.rescan()),
-        vscode.workspace.onDidChangeConfiguration((e) => e.affectsConfiguration('headroom') && dashboard.refresh()),
+        vscode.commands.registerCommand('headroom.rescan', () => runtime?.scanner.rescan()),
+        vscode.commands.registerCommand('headroom.switchAccount', () => pickAndSwitch()),
+        vscode.commands.registerCommand('headroom.addAccount', () => addAccount()),
+        vscode.workspace.onDidChangeConfiguration((e) => {
+            if (e.affectsConfiguration('claudeCode.environmentVariables')) start();
+            if (e.affectsConfiguration('headroom') || e.affectsConfiguration('claudeCode.environmentVariables')) dashboard.refresh();
+        }),
         vscode.workspace.onDidChangeWorkspaceFolders(() => dashboard.refresh()),
-        watchSettings(() => dashboard.post()),
-        watchUsage(() => dashboard.refresh()),
-        // Another window's /usage run writes a new report.
-        (() => {
-            const file = reportPath(ctx.globalStorageUri.fsPath);
-            const listener = () => dashboard.refresh();
-            fs.watchFile(file, { interval: 5000 }, listener);
-            return { dispose: () => fs.unwatchFile(file, listener) };
-        })(),
-        { dispose: () => scanner.dispose() },
     );
-
-    // A newer Headroom may bring a newer hook script, and a moved editor needs the hook pointed at its program again.
-    setTimeout(() => {
-        try {
-            refreshHook(ctx.asAbsolutePath('hook/auto-continue.js'));
-        } catch {
-            // The settings file isn't plain JSON, or the folder can't be written: the Limits tab shows the state.
-        }
-        dashboard.post();
-    }, 3000);
-
-    scanner.start();
-    checkUsage();
-    dashboard.refresh();
 }
 
 export function deactivate(): void {}

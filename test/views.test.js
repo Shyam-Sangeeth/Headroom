@@ -7,7 +7,7 @@ const path = require('path');
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'headroom-test-'));
 process.env.CLAUDE_CONFIG_DIR = dir;
-const { pausedLimits, limitHistory, findLimit, pausedStatus, formatLeft, limitLabel, reminderText, reminderDueAt, reminderDueNow, REMIND_LATE_MS, PAUSED_WINDOW_MS } = require('../out/limitList');
+const { runningChats, switchBlockedText, RUNNING_QUIET_MS, autoContinued, continuedDueAt, continuedText, pausedLimits, limitHistory, findLimit, pausedStatus, formatLeft, limitLabel, reminderText, reminderDueAt, reminderDueNow, REMIND_LATE_MS, PAUSED_WINDOW_MS } = require('../out/limitList');
 const { limitAlerts, alertNotice, cacheWarning, latestReplyCost, lastSevenDays, usageView, biggestRequests, tokenBuckets, CACHE_WARN_MS } = require('../out/usageView');
 const { BUCKET_MS } = require('../out/scanner');
 const { OnceMarkers } = require('../out/onceMarkers');
@@ -90,6 +90,16 @@ test('alerts at 75% and 90%, keyed by window, not for a reached limit', () => {
     assert.deepEqual(limitAlerts(null, now), []);
 });
 
+test('the "almost at the limit" alert fires at the percentage you set', () => {
+    const keys = (percent, highAt) => limitAlerts(limits({ fiveHour: win({ percent }) }), now, highAt).map((a) => a.key.split(':').pop());
+    assert.deepEqual(keys(92, 90), ['90'], 'the default');
+    assert.deepEqual(keys(92, 95), ['75'], 'at 95%, 92% is only getting close');
+    assert.deepEqual(keys(96, 95), ['95']);
+    assert.match(limitAlerts(limits({ fiveHour: win({ percent: 96 }) }), now, 95)[0].message, /almost at the limit/);
+    assert.deepEqual(keys(72, 70), ['70'], 'at 70%, the 75% alert has nothing left to add');
+    assert.deepEqual(keys(80, 70), ['70']);
+});
+
 test('the run-out alert says which pace it uses', () => {
     const [current] = limitAlerts(limits({ fiveHour: win({ runsOutAt: now + 20 * MIN }) }), now);
     assert.match(current.message, /^At your current pace/);
@@ -130,6 +140,30 @@ test('reminders: due after the reset and delay, and none for a reset long past',
     assert.equal(reminderDueNow(here, now), false, 'not yet');
     assert.equal(reminderDueNow(here, here + MIN), true);
     assert.equal(reminderDueNow(here, here + REMIND_LATE_MS + MIN), false, 'a stop from before Headroom was installed');
+});
+
+test('continued notice: sessions that went on by themselves after a recent reset, oldest first', () => {
+    const reset = now - 10 * MIN;
+    const went = (id, o) => limit({ id, hitAt: reset - HOUR, resetsAt: reset, outcome: 'automatic', continuedVia: 'task-notification', continuedAt: reset + 90_000, ...o });
+    const files = [
+        session({ limits: [went('hook', { continuedAt: reset + 2 * MIN })] }),
+        session({ limits: [went('terminal', { continuedAt: reset + 30_000 })] }),
+        session({ limits: [went('you', { outcome: 'you' })] }),
+        session({ limits: [limit({ id: 'waiting' })] }),
+        session({ limits: [went('early', { continuedAt: reset - 20 * MIN })] }),
+        session({ limits: [went('long ago', { resetsAt: now - 3 * HOUR, continuedAt: now - 3 * HOUR + MIN })], mtimeMs: now - 2 * HOUR }),
+        session({ limits: [went('no reset', { resetsAt: null })] }),
+    ];
+    const list = autoContinued(files, now, nowhere);
+    assert.deepEqual(list.map((p) => p.id), ['terminal', 'hook'], 'not typed by you, still waiting, before the reset, long past or without a reset');
+    assert.equal(continuedDueAt({ continuedAt: now, inThisWindow: true }), now);
+    assert.equal(continuedDueAt({ continuedAt: now, inThisWindow: false }), now + 15_000, 'another folder: a little later');
+    const p = (title) => ({ title, project: 'proj', limitLabel: '5-hour limit' });
+    assert.equal(continuedText([p('Fix it')]), 'Your Claude 5-hour limit has reset, and "Fix it" (proj) continued by itself.');
+    assert.equal(continuedText([p('A'), p('B')]), 'Your Claude usage limits have reset, and 2 sessions continued by themselves: "A" (proj) and "B" (proj).');
+    // A session on an account the panel doesn't use now says which.
+    assert.equal(continuedText([{ ...p('Fix it'), account: 'Main' }]), 'Your Claude 5-hour limit has reset, and "Fix it" (proj, on Main) continued by itself.');
+    assert.equal(reminderText([{ ...p('Fix it'), account: 'Main' }]), 'Your Claude 5-hour limit has reset, but "Fix it" (proj, on Main) hasn\'t continued yet.');
 });
 
 test('cache warning: the conversation whose cache expires next, within 10 minutes', () => {
@@ -175,6 +209,35 @@ test('biggest requests: merged across files, with the session and the share of t
     ], 'the request from 9 days ago is outside the period');
     assert.equal(rows[0].share, 0.1);
     assert.equal(rows[0].gapMs, 2 * HOUR);
+});
+
+test("several accounts: activity from every account's files, limits only from the active account's", () => {
+    const bucket = Math.floor((now - HOUR) / BUCKET_MS) * BUCKET_MS;
+    const mine = session({ kind: 'session', sessionId: 'mine', aiTitle: 'Mine', cwds: {}, kinds: {}, models: {}, pending: null, tokens: { [bucket]: [0, 100, 900, 0, 1, 1] }, top: {}, mainAt: now - HOUR, recent: [] });
+    const theirs = session({ kind: 'session', sessionId: 'theirs', aiTitle: 'Theirs', account: 'Work', cwds: {}, kinds: {}, models: {}, pending: null, tokens: { [bucket]: [0, 300, 2700, 0, 3, 3] }, top: {}, mainAt: now - HOUR, recent: [], limits: [limit({ id: 'w', hitAt: now - 30 * MIN, resetsAt: now + HOUR })] });
+    const snap = { fetchedAt: now - MIN, plan: 'Pro', fiveHour: { label: '5-hour limit', percent: 10, precise: 10, resetsAt: now + 2 * HOUR }, weekly: null, modelWeekly: [], weeklyBreakdown: null, credits: null };
+    const v = usageView([mine, theirs], snap, null, os.homedir(), now, 0, [mine], ['Pro']);
+    const today = v.days[6].tokens;
+    assert.equal(today[1] + today[2], 4000, "tokens per day: both accounts' requests");
+    assert.deepEqual(v.contexts.map((c) => [c.title, c.account]).sort(), [['Mine', null], ['Theirs', 'Work']]);
+    assert.equal(v.snapshot.fiveHour.reachedAt, null, "another account's limit stop doesn't make this one reached");
+    assert.equal(v.models.plan.count, 2);
+    assert.equal(usageView([mine, theirs], snap, null, os.homedir(), now, 0, [theirs]).snapshot.fiveHour.reachedAt !== null, true, 'with that account active, it does');
+});
+
+test('running chats: mid-turn and written to lately; the switch waits for them', () => {
+    const files = [
+        session({ kind: 'session', sessionId: 'busy', aiTitle: 'Port the API', cwd: 'C:/w/app', turnOpen: true, mtimeMs: now - MIN }),
+        session({ kind: 'session', sessionId: 'idle', aiTitle: 'Done', cwd: 'C:/w/app', turnOpen: false, mtimeMs: now - MIN }),
+        session({ kind: 'session', sessionId: 'crashed', aiTitle: 'Left mid-turn', cwd: 'C:/w/app', turnOpen: true, mtimeMs: now - RUNNING_QUIET_MS - MIN }),
+        session({ kind: 'subagent', sessionId: 'busy', turnOpen: true, mtimeMs: now }),
+    ];
+    assert.deepEqual(runningChats(files, now), [{ sessionId: 'busy', title: 'Port the API', project: 'app' }]);
+    assert.equal(switchBlockedText(runningChats(files, now)), 'Claude is still working in "Port the API" (app). Switch accounts once it has finished.');
+    assert.equal(
+        switchBlockedText([{ title: 'A', project: 'p' }, { title: 'B', project: 'q' }]),
+        'Claude is still working in 2 chats: "A" (p), "B" (q). Switch accounts once they have finished.',
+    );
 });
 
 test('old markers are pruned, recent ones kept', () => {

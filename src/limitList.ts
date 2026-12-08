@@ -22,6 +22,7 @@ export interface ViewLimit {
     continuedVia: string | null;
     inThisWindow: boolean;
     hits: number;               // times this limit stopped the session before its reset (retries count)
+    account: string | null;     // the account's name when the session is on one the panel doesn't use now
 }
 
 // Whether a session's folder is open in this VS Code window.
@@ -63,6 +64,7 @@ export function toView(s: SessionFile, l: LimitEvent, inWindow: InWindow): ViewL
         continuedVia: l.continuedVia,
         inThisWindow: inWindow(l.cwd),
         hits: 1,
+        account: null,
     };
 }
 
@@ -133,19 +135,85 @@ export function pausedStatus(paused: ViewLimit[], now: number): { text: string; 
     };
 }
 
+// A chat whose turn is open but whose file hasn't changed for this long isn't running: VS Code closed or crashed
+// mid-turn. Long enough for a slow tool, such as a build, that writes nothing while it runs.
+export const RUNNING_QUIET_MS = 10 * 60_000;
+
+// The chats Claude is working in now: mid-turn, and written to in the last 10 minutes. Newest first.
+export function runningChats(files: SessionFile[], now: number): { sessionId: string; title: string; project: string }[] {
+    return files
+        .filter((s) => s.kind === 'session' && s.turnOpen === true && now - s.mtimeMs <= RUNNING_QUIET_MS)
+        .sort((a, b) => b.mtimeMs - a.mtimeMs)
+        .map((s) => {
+            const title = s.customTitle || s.aiTitle || s.lastPrompt || 'Untitled session';
+            return { sessionId: s.sessionId, title: title.length > 90 ? title.slice(0, 89) + '…' : title, project: path.basename(s.cwd ?? path.dirname(s.file)) };
+        });
+}
+
+// Why the account can't be switched now.
+export function switchBlockedText(running: { title: string; project: string }[]): string {
+    if (running.length === 1) return `Claude is still working in "${running[0].title}" (${running[0].project}). Switch accounts once it has finished.`;
+    return `Claude is still working in ${running.length} chats: ${running.map((r) => `"${r.title}" (${r.project})`).join(', ')}. Switch accounts once they have finished.`;
+}
+
 // A reminder is only for a reset this recent (counting from when it was due). An older one, such as a stop from days
 // before Headroom was installed, stays in the Limits tab without a notification.
 export const REMIND_LATE_MS = 30 * 60_000;
 
+type Named = Pick<ViewLimit, 'title' | 'project' | 'limitLabel'> & { account?: string | null };
+
+// A session by name: "Fix it" (proj), and the account when it's on one the panel doesn't use now.
+function named(p: Named): string {
+    return `"${p.title}" (${p.project}${p.account ? `, on ${p.account}` : ''})`;
+}
+
+// "A", "B" and "C", or the first three and how many more.
+function nameList(items: Named[]): string {
+    const names = items.map(named);
+    return names.length > 3 ? `${names.slice(0, 3).join(', ')} and ${names.length - 3} more` : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
+}
+
 // The reset reminder's text: one session by name, or several in one notification.
-export function reminderText(due: Pick<ViewLimit, 'title' | 'project' | 'limitLabel'>[]): string {
+export function reminderText(due: Named[]): string {
     if (due.length === 1) {
         const p = due[0];
-        return `Your Claude ${p.limitLabel.toLowerCase()} has reset, but "${p.title}" (${p.project}) hasn't continued yet.`;
+        return `Your Claude ${p.limitLabel.toLowerCase()} has reset, but ${named(p)} hasn't continued yet.`;
     }
-    const names = due.map((p) => `"${p.title}" (${p.project})`);
-    const list = names.length > 3 ? `${names.slice(0, 3).join(', ')} and ${names.length - 3} more` : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
-    return `Your Claude usage limits have reset, but ${due.length} sessions haven't continued yet: ${list}.`;
+    return `Your Claude usage limits have reset, but ${due.length} sessions haven't continued yet: ${nameList(due)}.`;
+}
+
+// A session that went on before its reset didn't wait for it (another model, extra usage): no "continued" notice.
+// The slack allows for the PC's clock being a little behind Anthropic's.
+const RESET_SLACK_MS = 60_000;
+
+// Sessions a limit stopped that went on by themselves after the reset (Headroom's hook in the panel, or Claude Code's
+// own setting in the terminal) in the last 30 minutes, for the "continued" notification. Oldest first.
+export function autoContinued(files: SessionFile[], now: number, inWindow: InWindow): ViewLimit[] {
+    const out: ViewLimit[] = [];
+    for (const s of files) {
+        if (now - s.mtimeMs > REMIND_LATE_MS) continue; // going on writes to the file
+        for (const l of s.limits) {
+            if (l.outcome !== 'automatic' || l.continuedAt === null || l.resetsAt === null) continue;
+            if (l.continuedAt < l.resetsAt - RESET_SLACK_MS || now - l.continuedAt > REMIND_LATE_MS) continue;
+            out.push(toView(s, l, inWindow));
+        }
+    }
+    return out.sort((a, b) => a.continuedAt! - b.continuedAt!);
+}
+
+// When to tell about a continued session: at once, or a little later for a session from another folder, so the
+// window that has that folder open shows it.
+export function continuedDueAt(p: Pick<ViewLimit, 'continuedAt' | 'inThisWindow'>): number {
+    return (p.continuedAt ?? 0) + (p.inThisWindow ? 0 : OTHER_WINDOW_DELAY_MS);
+}
+
+// The "continued" notification's text: one session by name, or several in one notification.
+export function continuedText(list: Named[]): string {
+    if (list.length === 1) {
+        const p = list[0];
+        return `Your Claude ${p.limitLabel.toLowerCase()} has reset, and ${named(p)} continued by itself.`;
+    }
+    return `Your Claude usage limits have reset, and ${list.length} sessions continued by themselves: ${nameList(list)}.`;
 }
 
 // A reminder for a session from another folder waits this long, so the window that has that folder open gets it.

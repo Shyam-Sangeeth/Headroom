@@ -93,6 +93,7 @@ export interface BigRequestView {
     tokens: Tokens;
     used: number;               // input, output and cache writes, as "Where tokens went" counts
     share: number;              // of all tokens used from `from` to `to`, 0-1
+    account: string | null;     // the account, when it isn't the active one (see SessionFile.account)
 }
 
 // The largest single requests from `from` to `to`, each with its share of all the tokens used then.
@@ -118,6 +119,7 @@ export function biggestRequests(files: SessionFile[], buckets: Map<number, Token
                 tokens: r.tokens,
                 used: used(r.tokens),
                 share: total > 0 ? used(r.tokens) / total : 0,
+                account: f.account ?? null,
             };
         });
 }
@@ -133,8 +135,9 @@ export interface ModelPeriod {
 }
 
 // "Models and API cost": which models did the work today, in the last 7 days and in the last 30, and what it would
-// cost on the Claude API; and what the plan costs, to compare.
-export function modelsView(files: SessionFile[], buckets: Map<number, Tokens>, snap: UsageSnapshot | null, planPriceSetting: number, now: number) {
+// cost on the Claude API; and what the plan costs, to compare. `otherPlans`: the plans of the other accounts whose
+// files are in `files`, so the cost of all of them is set against all their plans together.
+export function modelsView(files: SessionFile[], buckets: Map<number, Tokens>, snap: UsageSnapshot | null, planPriceSetting: number, now: number, otherPlans: (string | null)[] = []) {
     let dataFrom = now;
     for (const b of buckets.keys()) if (b < dataFrom) dataFrom = b;
     const midnight = (daysBack: number) => {
@@ -163,19 +166,35 @@ export function modelsView(files: SessionFile[], buckets: Map<number, Tokens>, s
             parts,
         };
     });
-    const planName = snap?.plan ?? null;
-    const defaultPrice = planName ? PLAN_PRICES[planName] ?? null : null;
+    const plans = [snap?.plan ?? null, ...otherPlans];
+    const known = plans.map((p) => (p ? PLAN_PRICES[p] ?? null : null));
+    // Several accounts: their plans' prices added up, and only when every one is known.
+    const defaultPrice = known.every((p) => p !== null) ? known.reduce((a, p) => a! + p!, 0) : null;
+    const planName = plans.length === 1 ? plans[0] : plans.every((p) => p) ? plans.join(' + ') : null;
     const price = planPriceSetting > 0 ? planPriceSetting : defaultPrice;
     return {
         periods,
-        plan: price ? { name: planName, price, fromSetting: planPriceSetting > 0, defaultPrice } : null,
+        plan: price ? { name: planName, count: plans.length, price, fromSetting: planPriceSetting > 0, defaultPrice } : null,
         pricesAsOf: PRICES_AS_OF,
     };
 }
 
 // Everything the Usage tab shows. `planPrice` is the headroom.planPrice setting: 0 for the plan's own price.
-export function usageView(files: SessionFile[], snap: UsageSnapshot | null, report: UsageReport | null, home: string, now = Date.now(), planPrice = 0) {
+// `files` feed the activity sections (tokens per day, where tokens went, models and cost, biggest requests, caches):
+// with several accounts, every account's files. The limits and their estimates come from `limitFiles` alone, the
+// active account's: another account's use doesn't count against this one's limits. `otherPlans` as modelsView.
+export function usageView(
+    files: SessionFile[],
+    snap: UsageSnapshot | null,
+    report: UsageReport | null,
+    home: string,
+    now = Date.now(),
+    planPrice = 0,
+    limitFiles: SessionFile[] = files,
+    otherPlans: (string | null)[] = [],
+) {
     const buckets = tokenBuckets(files);
+    const limitBuckets = limitFiles === files ? buckets : tokenBuckets(limitFiles);
     const starts = lastSevenDays(now);
     const days = starts.map((start) => {
         const end = new Date(start);
@@ -183,9 +202,9 @@ export function usageView(files: SessionFile[], snap: UsageSnapshot | null, repo
         return { start, tokens: sumTokens(buckets, start, end.getTime()) };
     });
     return {
-        snapshot: limitsView(snap, files, now, buckets),
+        snapshot: limitsView(snap, limitFiles, now, limitBuckets),
         days,
-        lastReplyAt: lastReplyAt(files),
+        lastReplyAt: lastReplyAt(limitFiles),
         // The conversations used in the last day, with when their cache expires.
         caches: cacheStates(files, now, DAY, home),
         // The conversations used in the last 7 days, with how full their context window is.
@@ -199,7 +218,7 @@ export function usageView(files: SessionFile[], snap: UsageSnapshot | null, repo
             // The sessions used in these 7 days, each with its own breakdown.
             sessions: spendBySession(files, starts[0], now, starts, DAY, home),
         },
-        models: modelsView(files, buckets, snap, planPrice, now),
+        models: modelsView(files, buckets, snap, planPrice, now, otherPlans),
         // The largest single requests of the 7 days.
         biggest: biggestRequests(files, buckets, starts[0], now + 1, home),
     };
@@ -212,10 +231,10 @@ export interface LimitAlert {
     summary: string;
 }
 
-// Limit alerts: at 75% and 90% of a limit (the percentage Anthropic reports, not the estimate), and when the
-// projection runs it out within 30 minutes. A limit already reached needs none: Claude Code has said so in the
-// session.
-export function limitAlerts(limits: LimitsView | null, now: number): LimitAlert[] {
+// Limit alerts: at 75% and at `highAt` (the headroom.alertPercent setting, 90 by default) of a limit (the percentage
+// Anthropic reports, not the estimate), and when the projection runs it out within 30 minutes. A limit already
+// reached needs none: Claude Code has said so in the session. With `highAt` at 75 or below, only the high alert is left.
+export function limitAlerts(limits: LimitsView | null, now: number, highAt = 90): LimitAlert[] {
     if (!limits) return [];
     const out: LimitAlert[] = [];
     for (const w of [limits.fiveHour, limits.weekly, ...limits.modelWeekly]) {
@@ -223,7 +242,8 @@ export function limitAlerts(limits: LimitsView | null, now: number): LimitAlert[
         const name = w.label.charAt(0).toLowerCase() + w.label.slice(1);
         const resets = `resets ${new Date(w.resetsAt).toLocaleString(undefined, { weekday: w.label.startsWith('5-hour') ? undefined : 'short', hour: 'numeric', minute: '2-digit' })}`;
         const windowKey = `${w.label}:${limitWindowKey(w.resetsAt)}`;
-        const used = w.percent >= 90 ? `Your Claude ${name} is ${w.percent}% used: almost at the limit.` : w.percent >= 75 ? `Your Claude ${name} is ${w.percent}% used.` : null;
+        const high = w.percent >= highAt;
+        const used = high ? `Your Claude ${name} is ${w.percent}% used: almost at the limit.` : w.percent >= 75 && highAt > 75 ? `Your Claude ${name} is ${w.percent}% used.` : null;
         const runsOut = w.runsOutAt !== null && w.runsOutAt - now <= 30 * 60_000 && w.runsOutAt > now;
         const at = runsOut ? new Date(w.runsOutAt!).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' }) : '';
         const pace = w.forecast ? 'At your usual pace' : 'At your current pace';
@@ -233,7 +253,7 @@ export function limitAlerts(limits: LimitsView | null, now: number): LimitAlert[
         ]
             .filter((x) => x)
             .join(' ');
-        if (used) out.push({ key: `${windowKey}:${w.percent >= 90 ? 90 : 75}`, message: `${used} It ${resets}.`, summary });
+        if (used) out.push({ key: `${windowKey}:${high ? highAt : 75}`, message: `${used} It ${resets}.`, summary });
         if (runsOut) out.push({ key: `${windowKey}:runout`, message: `${pace}, your Claude ${name} runs out at about ${at}, before it ${resets}.`, summary });
     }
     return out;

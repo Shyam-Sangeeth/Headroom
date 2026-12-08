@@ -119,6 +119,47 @@ test("the conversation's model comes from its own replies, not a subagent's in t
     assert.equal(f.context, 3010, 'the context is the main reply\'s too');
 });
 
+test("a scanner made for another account's folder reads that folder, not the one Headroom follows", async () => {
+    const other = path.join(dir, 'other-account');
+    const file = path.join(other, 'projects', 'C--proj', 'elsewhere.jsonl');
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, [typed(0, 'hi'), limitStop(1, 60)].map((r) => JSON.stringify(r)).join(String.fromCharCode(10)) + String.fromCharCode(10));
+    const all = await new Promise((resolve) => {
+        const s = new Scanner(() => undefined, () => {}, other);
+        const done = () => {
+            if (s.progress.total !== 0 || s.all().length === 0) return;
+            s.dispose();
+            resolve(s.all());
+        };
+        s.on('progress', done);
+        s.on('changed', done);
+        s.start();
+    });
+    assert.deepEqual(all.map((f) => path.basename(f.file)), ['elsewhere.jsonl']);
+    assert.equal(all[0].limits.length, 1);
+});
+
+test("an open turn: Claude's reply called a tool, or a prompt or tool result has no answer yet", async () => {
+    const u = usage(10, 10, 0, 0);
+    const stop = (min, reason, content = [{ type: 'text', text: 'ok' }]) => ({ ...reply(min, `m${min}`, content, u), message: { ...reply(min, `m${min}`, content, u).message, stop_reason: reason } });
+    const result = (min) => ({ type: 'user', uuid: `t${min}`, timestamp: at(min), message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'x', content: 'done' }] } });
+    const say = (min, text) => ({ ...typed(min, text), uuid: `s${min}` });
+    // Each case in a file of its own; the folder holds the other tests' files too.
+    let cases = 0;
+    const open = async (records) => {
+        const name = `turn-${++cases}`;
+        const all = await scan({ [name]: records });
+        return all.find((f) => path.basename(f.file) === `${name}.jsonl`).turnOpen;
+    };
+    assert.equal(await open([typed(0, 'Fix it')]), true, 'a prompt Claude has yet to answer');
+    assert.equal(await open([typed(0, 'Fix it'), stop(1, 'tool_use', [{ type: 'tool_use', name: 'Bash', input: {} }])]), true, 'a tool running');
+    assert.equal(await open([typed(0, 'Fix it'), stop(1, 'tool_use'), result(2)]), true, "a tool's result, before Claude's next reply");
+    assert.equal(await open([typed(0, 'Fix it'), stop(1, 'tool_use'), result(2), stop(3, 'end_turn')]), false, 'the turn ended');
+    assert.equal(await open([typed(0, 'Fix it'), stop(1, 'tool_use'), say(2, '[Request interrupted by user for tool use]')]), false, 'Esc');
+    assert.equal(await open([typed(0, 'Fix it'), stop(1, 'end_turn'), say(2, '<command-name>/usage</command-name>')]), false, 'a slash command');
+    assert.equal(await open([typed(0, 'Fix it'), limitStop(1, 60)]), false, 'a limit stopped it');
+});
+
 test('sorts tools into kinds', () => {
     assert.equal(kindOfTool('Read', {}), 'read');
     assert.equal(kindOfTool('Grep', {}), 'read');

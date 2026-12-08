@@ -1,6 +1,5 @@
 import * as fs from 'fs';
-import * as os from 'os';
-import * as path from 'path';
+import { claudeConfigFile } from './claudeDir';
 
 // The plan-limit figures Claude Code itself keeps in its config file (~/.claude.json, "cachedUsageUtilization"):
 // what /usage shows, saved by Claude Code each time it asks Anthropic (about every half hour while it runs). The
@@ -30,23 +29,24 @@ export interface UsageSnapshot {
     };
 }
 
-function configPath(): string {
-    const dir = process.env.CLAUDE_CONFIG_DIR;
-    return dir ? path.join(dir, '.claude.json') : path.join(os.homedir(), '.claude.json');
+// The config file of the account Headroom follows (claudeDir.ts), unless a caller names another account's.
+function configPath(file?: string): string {
+    return file ?? claudeConfigFile();
 }
 
-// The parsed file, parsed again only when its text changes: it's about 200 KB, and every update of the view, the
-// status bar and the refresher's check reads it. Reading it takes a fraction of a millisecond; parsing is what costs.
-// Comparing the text is exact, where the file's times weren't: on Windows two quick rewrites of the same size could
-// keep the same change time (found on 2026-12-08 by a test that failed every other run). Callers must not change the
-// object.
-let cache: { file: string; text: string; cfg: any } | undefined;
-function readConfig(): any {
-    const file = configPath();
-    const text = fs.readFileSync(file, 'utf8');
-    if (cache?.file === file && cache.text === text) return cache.cfg;
+// Each config file parsed, parsed again only when its text changes: it's about 200 KB, and every update of the view,
+// the status bar and the refresher's check reads it. Reading it takes a fraction of a millisecond; parsing is what
+// costs. Comparing the text is exact, where the file's times weren't: on Windows two quick rewrites of the same size
+// could keep the same change time (found on 2026-12-08 by a test that failed every other run). One entry per file, so
+// the Accounts tab reading several accounts doesn't throw the others away. Callers must not change the object.
+const cache = new Map<string, { text: string; cfg: any }>();
+function readConfig(file?: string): any {
+    const f = configPath(file);
+    const text = fs.readFileSync(f, 'utf8');
+    const hit = cache.get(f);
+    if (hit && hit.text === text) return hit.cfg;
     const cfg = JSON.parse(text);
-    cache = { file, text, cfg };
+    cache.set(f, { text, cfg });
     return cfg;
 }
 
@@ -77,21 +77,28 @@ export type Billing = 'plan' | 'api';
 export interface Account {
     billing: Billing;
     plan: string | null;
+    // The signed-in Claude account's email (oauthAccount.emailAddress), shown in the Accounts tab; null with an API key
+    // or before signing in.
+    email: string | null;
+    signedIn: boolean;          // a Claude sign-in (oauthAccount) is in the file
 }
 
-// From ~/.claude.json: signed in with a Claude plan when its organization is one of the plan types, or when Claude
-// Code has saved plan-limit figures (which only plans have). Otherwise API billing. Without the file at all (Claude
-// Code not set up yet), a plan, so nothing is hidden.
-export function readAccount(): Account {
+// From ~/.claude.json (or `file`, another account's): signed in with a Claude plan when its organization is one of
+// the plan types, or when Claude Code has saved plan-limit figures (which only plans have). Otherwise API billing.
+// Without the file at all (Claude Code not set up yet), a plan, so nothing is hidden.
+export function readAccount(file?: string): Account {
     let cfg: any;
     try {
-        cfg = readConfig();
+        cfg = readConfig(file);
     } catch {
-        return { billing: 'plan', plan: null };
+        return { billing: 'plan', plan: null, email: null, signedIn: false };
     }
+    const o = cfg?.oauthAccount;
+    const email = typeof o?.emailAddress === 'string' ? o.emailAddress : null;
+    const signedIn = !!o && typeof o === 'object';
     const plan = planOf(cfg);
-    if (plan || cfg?.cachedUsageUtilization) return { billing: 'plan', plan };
-    return { billing: 'api', plan: null };
+    if (plan || cfg?.cachedUsageUtilization) return { billing: 'plan', plan, email, signedIn };
+    return { billing: 'api', plan: null, email, signedIn };
 }
 
 function windowOf(label: string, w: any): LimitWindow | null {
@@ -109,10 +116,10 @@ function money(m: any): number | null {
     return m.amount_minor / Math.pow(10, typeof m.exponent === 'number' ? m.exponent : 2);
 }
 
-export function readUsage(): UsageSnapshot | null {
+export function readUsage(file?: string): UsageSnapshot | null {
     let cfg: any;
     try {
-        cfg = readConfig();
+        cfg = readConfig(file);
     } catch {
         return null;
     }
@@ -163,9 +170,9 @@ export function readUsage(): UsageSnapshot | null {
 }
 
 // When ~/.claude.json last changed (ms), or 0 without one.
-export function configChangedAt(): number {
+export function configChangedAt(file?: string): number {
     try {
-        return fs.statSync(configPath()).mtimeMs;
+        return fs.statSync(configPath(file)).mtimeMs;
     } catch {
         return 0;
     }

@@ -3,6 +3,7 @@ import * as os from 'os';
 import * as path from 'path';
 import { EventEmitter } from 'events';
 import { dollars, FALLBACK_PRICE, priceOf } from './prices';
+import { claudeHome } from './claudeDir';
 
 // One usage limit that stopped a session: the record Claude Code writes when a request is refused with a
 // rate_limit error (a synthetic assistant message with quotaLimits.resetsAt in Unix seconds).
@@ -61,6 +62,9 @@ function localDay(t: number): number {
 
 export interface SessionFile {
     file: string;
+    // The account's name, on copies the extension makes of another account's files for the combined sections. The
+    // scanner never sets it, so it's never in the cache.
+    account?: string | null;
     // A session's own file, or one of its subagents' files (only their tokens are read).
     kind: 'session' | 'subagent';
     sessionId: string;
@@ -98,6 +102,9 @@ export interface SessionFile {
     models: Record<string, Record<string, ModelTokens>>;
     feed: string;
     lastAt: number;             // the latest reply's time (ms)
+    // Claude is in the middle of a turn: its last reply called a tool, or a prompt or tool result has no answer yet.
+    // With the file's time, whether the chat is running now (runningChats in limitList.ts).
+    turnOpen?: boolean;
     mainAt: number;             // the latest main-conversation request's time (ms)
     context: number;            // that request's context: input, cache writes and cache reads
     cacheTtlMs: number;         // how long its cache lives without use
@@ -118,12 +125,11 @@ const SAVE_EVERY_MS = 2 * 60_000;
 // How often every session file is checked, in case the file watcher missed a change.
 const SWEEP_MS = 60_000;
 
-export function claudeHome(): string {
-    return process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude');
-}
+// The Claude Code folder Headroom follows (see claudeDir.ts): the active account's.
+export { claudeHome };
 
-export function projectsDir(): string {
-    return path.join(claudeHome(), 'projects');
+export function projectsDir(home: string = claudeHome()): string {
+    return path.join(home, 'projects');
 }
 
 // Byte patterns checked on each raw line before any JSON parsing: session files run to hundreds of MB.
@@ -136,6 +142,12 @@ const TYPE_ASSISTANT = Buffer.from('"type":"assistant"');
 const USAGE = Buffer.from('"usage":{');
 const TOOL_RESULT = Buffer.from('"tool_result"');
 const IS_META = Buffer.from('"isMeta":true');
+// A user record that doesn't start a turn: Esc pressed, or a slash command and its output.
+const INTERRUPTED = Buffer.from('[Request interrupted by user');
+const COMMAND = Buffer.from('<command-name>');
+const LOCAL_COMMAND = Buffer.from('<local-command');
+// The stop reasons that end Claude's turn. A reply that stopped for a tool (or is still streaming) leaves it open.
+const TURN_ENDED = new Set(['end_turn', 'stop_sequence', 'max_tokens', 'refusal']);
 
 // Per-kind tokens are kept in 15-minute blocks: every timezone's midnight falls on one, so a day never shares a block.
 export const KIND_BUCKET_MS = 15 * 60_000;
@@ -369,6 +381,12 @@ function handleLine(s: SessionFile, line: Buffer): void {
     }
     // A message of the user's (not a tool's result, not a hidden reminder) feeds the next request.
     if (!isUsage && line.indexOf(TYPE_USER) !== -1 && line.indexOf(TOOL_RESULT) === -1 && line.indexOf(IS_META) === -1) s.feed = 'prompt';
+    // A tool's result or a prompt opens Claude's turn; Esc and slash commands don't. Claude's replies are read below.
+    if (!isUsage && line.indexOf(TYPE_USER) !== -1 && line.indexOf(IS_META) === -1) {
+        s.turnOpen =
+            line.indexOf(TOOL_RESULT) !== -1 ||
+            (line.indexOf(INTERRUPTED) === -1 && line.indexOf(COMMAND) === -1 && line.indexOf(LOCAL_COMMAND) === -1);
+    }
     const isLimit = line.indexOf(RATE_LIMIT) !== -1;
     const isTitle = line.indexOf(AI_TITLE) !== -1 || line.indexOf(CUSTOM_TITLE) !== -1 || line.indexOf(LAST_PROMPT) !== -1;
     const open = openLimit(s);
@@ -396,6 +414,7 @@ function handleLine(s: SessionFile, line: Buffer): void {
     }
     if (r.type === 'assistant') countTokens(s, r);
     if (r.isSidechain) return;
+    if (r.type === 'assistant') s.turnOpen = r.message?.model !== '<synthetic>' && !TURN_ENDED.has(r.message?.stop_reason);
     const at = Date.parse(r.timestamp) || 0;
 
     if (r.type === 'assistant' && r.error === 'rate_limit') {
@@ -486,13 +505,18 @@ export class Scanner extends EventEmitter {
     private running = false;
     private watcher: fs.FSWatcher | undefined;
     private poll: NodeJS.Timeout | undefined;
+    private disposed = false;
+    // The projects folder this scanner reads: the active account's, or the account's it was made for.
+    private readonly root: string;
     private saveTimer: NodeJS.Timeout | undefined;
     progress: ScanProgress = { done: 0, total: 0 };
     // When the next full check of every file is due (ms). Changes the watcher sees are read at once anyway.
     nextSweepAt = 0;
 
-    constructor(private readonly load: () => unknown, private readonly save: (data: unknown) => void) {
+    // `home`: an account's Claude Code folder, when it isn't the one Headroom follows (claudeDir.ts).
+    constructor(private readonly load: () => unknown, private readonly save: (data: unknown) => void, home?: string) {
         super();
+        this.root = projectsDir(home);
         const cached = load() as { v?: number; sessions?: SessionFile[] } | undefined;
         if (cached?.v === CACHE_VERSION && Array.isArray(cached.sessions)) {
             for (const s of cached.sessions) this.sessions.set(s.file, s);
@@ -505,18 +529,6 @@ export class Scanner extends EventEmitter {
 
     start(): void {
         this.sweep();
-        try {
-            this.watcher = fs.watch(projectsDir(), { recursive: true }, (_ev, name) => {
-                if (!name) return;
-                const rel = name.toString();
-                if (!rel.endsWith('.jsonl')) return;
-                // A session's own file (<project>/<session>.jsonl) or a subagent's (<project>/<session>/subagents/x.jsonl).
-                const parts = rel.split(/[\\/]/);
-                if (parts.length === 2 || (parts.length === 4 && parts[2] === 'subagents')) this.enqueue(path.join(projectsDir(), rel));
-            });
-        } catch {
-            // No projects folder yet: the sweep picks it up later.
-        }
         // A sweep every minute catches anything the watcher missed.
         this.nextSweepAt = Date.now() + SWEEP_MS;
         this.poll = setInterval(() => {
@@ -526,7 +538,32 @@ export class Scanner extends EventEmitter {
         }, SWEEP_MS);
     }
 
+    // Watches the projects folder for new lines. A new account's folder has none until its first session, so each
+    // sweep tries again until there is one: without the watch, its files would be read only once a minute.
+    private watch(): void {
+        if (this.watcher || this.disposed) return;
+        const dir = this.root;
+        try {
+            this.watcher = fs.watch(dir, { recursive: true }, (_ev, name) => {
+                if (!name) return;
+                const rel = name.toString();
+                if (!rel.endsWith('.jsonl')) return;
+                // A session's own file (<project>/<session>.jsonl) or a subagent's (<project>/<session>/subagents/x.jsonl).
+                const parts = rel.split(/[\\/]/);
+                if (parts.length === 2 || (parts.length === 4 && parts[2] === 'subagents')) this.enqueue(path.join(dir, rel));
+            });
+            // The folder deleted, for instance: drop the watch, and the next sweep makes a new one.
+            this.watcher.on('error', () => {
+                this.watcher?.close();
+                this.watcher = undefined;
+            });
+        } catch {
+            // No projects folder yet.
+        }
+    }
+
     dispose(): void {
+        this.disposed = true;
         this.watcher?.close();
         if (this.poll) clearInterval(this.poll);
         this.flushSave();
@@ -540,9 +577,10 @@ export class Scanner extends EventEmitter {
     }
 
     private sweep(): void {
+        this.watch();
         let dirs: string[] = [];
         try {
-            dirs = fs.readdirSync(projectsDir());
+            dirs = fs.readdirSync(this.root);
         } catch {
             return;
         }
@@ -550,23 +588,23 @@ export class Scanner extends EventEmitter {
         for (const d of dirs) {
             let names: string[] = [];
             try {
-                names = fs.readdirSync(path.join(projectsDir(), d));
+                names = fs.readdirSync(path.join(this.root, d));
             } catch {
                 continue;
             }
             const files: string[] = [];
             for (const n of names) {
                 if (n.endsWith('.jsonl')) {
-                    files.push(path.join(projectsDir(), d, n));
+                    files.push(path.join(this.root, d, n));
                     continue;
                 }
                 let subs: string[] = [];
                 try {
-                    subs = fs.readdirSync(path.join(projectsDir(), d, n, 'subagents'));
+                    subs = fs.readdirSync(path.join(this.root, d, n, 'subagents'));
                 } catch {
                     continue;
                 }
-                for (const x of subs) if (x.endsWith('.jsonl')) files.push(path.join(projectsDir(), d, n, 'subagents', x));
+                for (const x of subs) if (x.endsWith('.jsonl')) files.push(path.join(this.root, d, n, 'subagents', x));
             }
             for (const f of files) {
                 seen.add(f);
@@ -661,7 +699,8 @@ export class Scanner extends EventEmitter {
             };
             this.sessions.set(file, s);
         }
-        const before = JSON.stringify([s.limits, s.aiTitle, s.customTitle]);
+        // turnOpen too: Esc or a tool's result changes whether the chat is running without a reply's tokens.
+        const before = JSON.stringify([s.limits, s.aiTitle, s.customTitle, s.turnOpen]);
         const tokensBefore = tokenRecords;
         const session = s;
         const read = await readLines(file, s.offset, (line) => handleLine(session, line));
@@ -671,14 +710,15 @@ export class Scanner extends EventEmitter {
             s.size = st.size;
             s.mtimeMs = st.mtimeMs;
         }
-        return tokenRecords !== tokensBefore || JSON.stringify([s.limits, s.aiTitle, s.customTitle]) !== before;
+        return tokenRecords !== tokensBefore || JSON.stringify([s.limits, s.aiTitle, s.customTitle, s.turnOpen]) !== before;
     }
 
     // At most every 2 minutes, and when the scanner stops. The cache only spares a full read at the next start, so a
     // crash costs re-reading at most 2 minutes of new lines, while saving after every reply would rewrite it (about
     // 0.5 MB here) every few seconds.
     private scheduleSave(): void {
-        if (this.saveTimer) return;
+        // A read that ends after dispose (which saved already) mustn't start a timer that outlives the scanner.
+        if (this.saveTimer || this.disposed) return;
         this.saveTimer = setTimeout(() => this.flushSave(), SAVE_EVERY_MS);
     }
 

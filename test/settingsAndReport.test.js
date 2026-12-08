@@ -105,7 +105,8 @@ test('the account: each Claude plan, or API billing', () => {
     const config = (data) => fs.writeFileSync(path.join(dir, '.claude.json'), JSON.stringify(data));
     const account = (o, extra = {}) => {
         config({ oauthAccount: o, ...extra });
-        return readAccount();
+        const { billing, plan } = readAccount();
+        return { billing, plan };
     };
     assert.deepEqual(account({ organizationType: 'claude_pro', organizationRateLimitTier: 'default_claude_ai' }), { billing: 'plan', plan: 'Pro' });
     assert.deepEqual(account({ organizationType: 'claude_max', organizationRateLimitTier: 'default_claude_max_20x' }), { billing: 'plan', plan: 'Max 20x' });
@@ -115,7 +116,7 @@ test('the account: each Claude plan, or API billing', () => {
     // An Anthropic Console organization, or no Claude sign-in at all (an API key): charged per token.
     assert.deepEqual(account({ organizationType: 'console_org' }), { billing: 'api', plan: null });
     config({ numStartups: 3 });
-    assert.deepEqual(readAccount(), { billing: 'api', plan: null });
+    assert.deepEqual((({ billing, plan }) => ({ billing, plan }))(readAccount()), { billing: 'api', plan: null });
     // Plan-limit figures are a plan's, even when the organization's type isn't one Headroom knows.
     assert.deepEqual(account({ organizationType: 'claude_new_plan' }, { cachedUsageUtilization: { fetchedAtMs: 1, utilization: {} } }), { billing: 'plan', plan: null });
     // The parsed file is kept until it changes, even a change of the same size with the modified time put back.
@@ -130,7 +131,7 @@ test('the account: each Claude plan, or API billing', () => {
     assert.equal(readAccount().plan, 'Pro');
     // No config file at all: Claude Code isn't set up yet, so nothing is hidden.
     fs.rmSync(path.join(dir, '.claude.json'));
-    assert.deepEqual(readAccount(), { billing: 'plan', plan: null });
+    assert.deepEqual((({ billing, plan }) => ({ billing, plan }))(readAccount()), { billing: 'plan', plan: null });
 });
 
 test('a sign-in warning is checked again once ~/.claude.json has changed since the report', () => {

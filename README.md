@@ -12,7 +12,7 @@ Headroom is an independent extension. It isn't made or supported by Anthropic.
 <img src="docs/screenshots/overview.png" width="340" alt="The Usage tab: the 5-hour and weekly limits, each with a chart of the window and an estimate of how long it lasts">
 
 Open it from the Headroom icon in the activity bar (a line rising toward a limit), or with **Headroom: Show**. It
-has five tabs:
+has six tabs:
 
 - **[Usage](#usage):** your plan limits with estimates, tokens per day, where they went, what they'd cost on the
   API, and your biggest requests.
@@ -20,7 +20,8 @@ has five tabs:
 - **[Tips](#tips):** Claude Code's own tips from `/usage`.
 - **[Limits](#limits):** sessions a limit stopped, a countdown to the reset, continuing automatically, and the limit
   history.
-- **[Settings](#settings):** billing, the usage refresh and your plan's price.
+- **[Accounts](#accounts):** your Claude accounts side by side, and which one the Claude Code panel uses.
+- **[Settings](#settings)** (the ⚙ at the end of the tab bar): billing, the usage refresh and your plan's price.
 
 The panel remembers the open tab and the choices you make in it (periods, the session you narrowed to, the table
 view, a collapsed history), also when you switch the sidebar to another view and back.
@@ -49,7 +50,7 @@ Headroom works out from Claude Code's sign-in how your use is paid for, and show
   compares your use with your plan's price: Pro $20, Max 5x $100, Max 20x $200. Team and Enterprise have no fixed
   price, so the comparison shows once you set yours in **Settings**.
 - **API billing** (an Anthropic Console account or an API key) charges per token and has no usage limits. The plan
-  limits, usage credits and the Limits tab are hidden, and so are the alerts, reminders and the status bar countdown.
+  limits, usage credits and the Limits tab are hidden, and so are the alerts, reminders, the "continued" notification and the status bar countdown.
   The cost section is called **Cost** and shows about what Anthropic bills, at its list prices (your invoice can
   differ with discounts, the Batch API, fast mode or a cloud provider's prices). **Biggest requests** shows each
   request's cost too. The background `/usage` run only fetches the Tips tab's tips, once an hour.
@@ -282,12 +283,21 @@ On the Limits tab, between the waiting sessions and the limit history.
   whether the hook is installed, with a link to its log. If the setting is on but the hook is missing, for example
   because you turned it on in the terminal's `/config`, the line says so and has an **Install the hook** button.
   Headroom won't change a settings file that isn't plain JSON.
+- **Tell me when a session continues** (`headroom.notifyContinued`). When a session a limit stopped continues by
+  itself after the reset, through the hook or Claude Code's own setting in the terminal, a notification names it,
+  with an **Open Session** button. Several at once share one notification, with **Show Sessions**.
+  It's only for a session that went on in the last 30 minutes, and only one VS Code window shows it.
+
+  <img src="docs/screenshots/notification-continued.png" width="480" alt="The notification after a session continued by itself">
+
 - **Limit alerts** (`headroom.limitAlerts`). A notification when the 5-hour or weekly limit reaches 75% and
-  90% (the percentage Anthropic reports, as in `/usage`), and when the projection says it will run out within 30
-  minutes, before it resets. Each alert shows once per limit window, in one VS Code window. Alerts due at the same
-  time, for example when you install Headroom with both limits already over 90%, come as one notification with a
-  sentence per limit. It has **Open Dashboard** and **Turn Off Alerts** buttons. Alerts wait until Headroom has
-  read your session files, so a first scan's half-read figures can't trigger one.
+  the percentage set in **Almost at the limit at** (`headroom.alertPercent`, 90% by default; the percentage
+  Anthropic reports, as in `/usage`), and when the projection says it will run out within 30 minutes, before it
+  resets. Each alert shows once per limit window, in one VS Code window. Alerts due at the same time, for example
+  when you install Headroom with both limits already over 90%, come as one notification with a sentence per limit.
+  It has an **Open Dashboard** button, and **Switch Account** when you have more than one account (see
+  [Accounts](#accounts)). Alerts wait until Headroom has read your session files, so a first scan's half-read
+  figures can't trigger one. To stop them, turn this switch off.
 
   <img src="docs/screenshots/notification-alert.png" width="480" alt="A limit alert: the 5-hour limit at 92% and running out, the weekly limit at 91%">
 
@@ -328,7 +338,8 @@ The script:
    doesn't count), or if another run of the hook already woke it for this limit.
 5. Otherwise wakes Claude with "Your Claude usage limit has reset. Continue the task you were working on…".
 
-It logs each step to `~/.claude/headroom/auto-continue.log`. Each continue uses your plan like any other message.
+It logs each step to `~/.claude/headroom/auto-continue.log`. Each continue uses your plan like any other message,
+and **Tell me when a session continues** tells you when one has gone on.
 If VS Code was closed at the reset and the session isn't open, nothing can wake it: **Remind me at reset** asks you
 instead.
 
@@ -370,6 +381,58 @@ go on with nobody at the PC, turn on **Continue automatically at usage limit**.
 A session that ran in another folder opens in a new window for that folder, because Claude Code opens sessions per
 workspace.
 
+## Accounts
+
+<img src="docs/screenshots/accounts.png" width="340" alt="Accounts tab: the active Main account, a Work account, and one not signed in yet">
+
+For more than one Claude account, for example a personal and a work one. Claude Code keeps each account's sign-in,
+sessions and settings in a folder of its own: `~/.claude` by default, or the folder the `CLAUDE_CONFIG_DIR`
+environment variable names. The Claude Code panel uses the folder that its own **Environment Variables** setting
+(`claudeCode.environmentVariables`) names, and reads that setting each time it starts a session.
+
+Each account has a card with its email, plan and folder, whether **Continue automatically at usage limit** is on
+there, and its 5-hour and weekly use from the figures saved in its folder, with when they were saved. **Check now** runs `/usage` for that account (no tokens), so an account you aren't
+using shows fresh figures too.
+
+- **Main** is your default folder, `~/.claude`. Nothing changes until you add another account.
+- **Add account** asks for a name, makes a folder for it (`~/.claude-<name>`) and opens a terminal running Claude
+  Code there. Sign in in that terminal (Claude Code asks, or type `/login`), then type `/exit`. Claude Code keeps the
+  sign-in in that folder itself: Headroom never reads, copies or moves a login.
+- **Switch** sets `CLAUDE_CONFIG_DIR` in the panel's **Environment Variables** setting to that account's folder, and
+  changes nothing else there. New and reopened Claude Code sessions use that account; a session already open keeps
+  its own, and goes on where it is. No reload is needed. Switching back to Main takes the variable out again.
+- **Not while Claude is working.** While Claude is in the middle of a reply in a chat on the active account
+  (writing, or running a tool), Switch is greyed out and a note names the chat; the alert's **Switch Account** and
+  the command palette say so instead of switching. It's free again once the reply ends or you press Esc. A chat
+  that stopped mid-reply without a word for 10 minutes (VS Code closed, for example) no longer counts.
+- **Limits follow the active account.** Each account has its own limits, so the plan-limit bars, their estimates
+  and the weekly forecast, usage credits, the tips, the limit alerts and the auto-continue switch are the active
+  account's. Another account's use doesn't count against this one's limit, so its chats never go into these
+  estimates. The auto-continue switch is per account, since each folder has its own `settings.json`: turning it on
+  for Main doesn't turn it on for another account. When you switch to an account where it's off, the "Switched"
+  message says so, with **Open Limits Tab**.
+- **Activity covers every account.** Tokens per day, **Where tokens went**, **Models and API cost**, **Biggest
+  requests**, the Cache tab (and its status bar countdown) and the limit history add up the chats of every
+  signed-in account on this PC. A chat on an account the panel doesn't use now says which, for example "WeatherApp
+  · on Main". **Models and API cost** then compares the total with all the accounts' plans together (Pro + Pro is
+  $40). Only chats on this PC count: an account's use on other devices shows in its percentages, not in these.
+- **Sessions on the other accounts aren't forgotten.** A chat left open after a switch keeps its account, so the
+  status bar countdown, the reset reminder and the "continued" notification cover every account's stopped
+  sessions, and the Limits tab lists them with the account they're on. **Continue** or **Open** on one (or clicking
+  another account's chat anywhere in the panel) asks to switch the panel back to its account first, since the panel
+  finds a session only in the account it ran in.
+- **Rename** changes the name Headroom shows. **Remove** takes an account out of Headroom's list; its folder, with
+  its sign-in and sessions, stays on your computer until you delete it.
+- **From the limit alert:** with more than one account, the alert at the **Almost at the limit at** percentage has a
+  **Switch Account** button. With one other account it switches to it; with more, it lists them with their use.
+  Nothing switches unless you click. **Headroom: Switch Claude Account** in the command palette does the same.
+
+<img src="docs/screenshots/notification-switch.png" width="480" alt="The limit alert at 96% with a Switch Account button">
+
+Sessions belong to the account they ran in, so each account has its own session history, and the terminal's
+`claude` keeps using whatever folder the terminal has. How you use several accounts is up to you and Anthropic's
+terms for them; Headroom only switches when you choose to.
+
 ## Settings
 
 <img src="docs/screenshots/settings.png" width="340" alt="Settings tab">
@@ -391,7 +454,10 @@ workspace.
   - while the sign-in banner shows, soon after `~/.claude.json` changes (at most every 5 minutes), so the banner goes
     once you've signed in again.
 - **Plan price per month** (`headroom.planPrice`). What your plan costs a month in US dollars, for the comparison
-  in **Models and API cost**. Empty (0) uses your plan's US monthly price.
+  in **Models and API cost**; with several accounts, what all their plans cost together. Empty (0) uses the plans'
+  US monthly prices.
+- `headroom.accounts` and `headroom.mainAccountName` hold the accounts you added and Main's name. The Accounts tab
+  manages them.
 
 ## How it works
 
@@ -414,12 +480,15 @@ check, which Headroom asks Claude Code to run (see **Refresh usage figures**). C
 figures from Anthropic itself, as it does when you type `/usage`.
 
 What the extension touches:
-- It reads the session files, `~/.claude.json` (the usage figures Claude Code saved, and your account's type, to
-  tell a plan from API billing) and `~/.claude/settings.json`. It never writes the session files or
-  `~/.claude.json`.
+- It reads the session files, `~/.claude.json` (the usage figures Claude Code saved, and your account's type and
+  email, to tell a plan from API billing and to name the account in the Accounts tab) and `~/.claude/settings.json`,
+  in each account's folder. It never writes the session files or `~/.claude.json`.
 - In `~/.claude/settings.json` it writes only `autoContinueAtUsageLimit` and its own two hook entries, and only when
   you use the switch (or when VS Code starts, to keep an installed hook working). It keeps the hook's script, its log
-  and a marker for each limit it woke a session for in `~/.claude/headroom`.
+  and a marker for each limit it woke a session for in `~/.claude/headroom`, with a list of the other accounts'
+  folders it installed the hook in, so uninstalling removes it from all of them.
+- With more than one account: **Add account** makes the account's folder, and **Switch** writes only the
+  `CLAUDE_CONFIG_DIR` entry of the Claude Code panel's **Environment Variables** setting.
 - It doesn't use your Claude login itself, and sends nothing anywhere. To refresh the plan-limit figures it runs
   Claude Code's own `/usage` (see Settings), and Claude Code does the asking.
 
@@ -446,9 +515,10 @@ To try it without installing, open this folder in VS Code and press F5.
 
 `npm test` compiles and runs the tests in `test/` with Node's built-in test runner. They cover the hook's
 installer and script (including a reopened session and a Claude Code process that closed), the session-file scanner,
-the limit estimates and the weekly forecast, the prices and the cost per model, the Limits tab's lists, the alerts
-and reminders and their texts, the settings edits, the account's billing, the `/usage` parser and the sign-in
-recheck.
+the limit estimates and the weekly forecast, the prices and the cost per model, the Limits tab's lists, the alerts,
+reminders and "continued" notifications and their texts, the settings edits, the account's billing, the `/usage` parser, the sign-in
+recheck, and several accounts (the folder followed, the panel setting's edits, the Accounts list, uninstalling from
+every account).
 Each test file works in its own temporary folder (through `CLAUDE_CONFIG_DIR`), so the tests never touch your real
 Claude Code files.
 
@@ -462,7 +532,8 @@ Helper scripts in `tools/`. The two that read your Claude Code files only read t
 - `screenshot.ps1` redraws the screenshots in `docs/screenshots/`, one per section of this README, from the sample
   data in `tools/preview.html`. It needs Chrome or Edge. The preview takes `?tab=`, `?section=` (which sections of the
   tab to show), `&banner=on`, `?billing=api` and `?theme=light`. The notifications and the status bar are VS Code's
-  own, so `tools/notifications.html` draws them with Headroom's texts (`?shot=alert`, `reminder` or `statusbar`).
+  own, so `tools/notifications.html` draws them with Headroom's texts (`?shot=alert`, `alert-switch`, `continued`,
+  `reminder` or `statusbar`).
 - `readme-preview.js` renders this README to a local page with the screenshots in place, to check the layout before
   packaging. It prints the page's path.
 - `icon.ps1` draws `media/icon.png` again from `docs/logo.svg`.

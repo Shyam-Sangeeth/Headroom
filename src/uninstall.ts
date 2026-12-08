@@ -1,16 +1,28 @@
 import * as fs from 'fs';
-import { hookDir, removeHook } from './autoContinueHook';
+import { hookDir, hookFolders, removeHook } from './autoContinueHook';
+import { setActiveConfigDir } from './claudeDir';
 
 // VS Code runs this (package.json "vscode:uninstall") once the extension is fully uninstalled, after a restart.
 // It takes Headroom's auto-continue hook out of Claude Code's settings.json and deletes the copied script and its
-// log. Claude Code's own autoContinueAtUsageLimit setting stays: it still works in the terminal.
-try {
-    removeHook();
-} catch {
-    // A settings file that isn't plain JSON is left alone.
+// log, in every account's Claude Code folder it installed them in (hookFolders), the default one last, since that's
+// where the list of the others is kept. Claude Code's own autoContinueAtUsageLimit setting stays: it still works in
+// the terminal.
+function clean(): void {
+    try {
+        removeHook();
+    } catch {
+        // A settings file that isn't plain JSON is left alone.
+    }
+    try {
+        fs.rmSync(hookDir(), { recursive: true, force: true });
+    } catch {
+        // Best effort.
+    }
 }
-try {
-    fs.rmSync(hookDir(), { recursive: true, force: true });
-} catch {
-    // Best effort.
+
+for (const dir of hookFolders()) {
+    setActiveConfigDir(dir);
+    clean();
 }
+setActiveConfigDir(null);
+clean();

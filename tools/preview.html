@@ -47,7 +47,7 @@
   const now = Date.now(), min = 60000, hr = 60 * min;
   const tabParam = new URLSearchParams(location.search).get('tab') || 'usage';
   window.acquireVsCodeApi = () => ({ postMessage() {}, getState: () => ({ tab: tabParam }), setState() {} });
-  const lim = (o) => ({ cwd: null, message: '', continuedVia: null, inThisWindow: true, hits: 1, ...o });
+  const lim = (o) => ({ cwd: null, message: '', continuedVia: null, inThisWindow: true, hits: 1, account: null, ...o });
   const sampleState = {
     scanning: { done: 0, total: 0, nextSweepAt: now + 42000 },
     historyDays: 7,
@@ -154,9 +154,17 @@
     // ?billing=api: an Anthropic Console account, charged per token.
     billing: new URLSearchParams(location.search).get('billing') === 'api' ? 'api' : 'plan',
     billingSetting: 'auto',
+    // Three accounts: the active Main one, a Work one on Max 5x, and one added but not signed in yet.
+    accounts: [
+      { id: 'main', name: 'Main', configDir: null, folder: 'C:\\Users\\you\\.claude', active: true, added: false, email: 'you@example.com', plan: 'Pro', billing: 'plan', signedIn: true, autoContinue: true, checking: false,
+        usage: { fetchedAt: now - 3 * min, fiveHour: { label: '5-hour limit', percent: 63, precise: 62.4, resetsAt: now + 2 * hr + 7 * min }, weekly: { label: 'Weekly limit', percent: 81, precise: 80.6, resetsAt: now + 2 * 24 * hr + 5 * hr } } },
+      { id: 'a1', name: 'Work', configDir: 'C:\\Users\\you\\.claude-work', folder: 'C:\\Users\\you\\.claude-work', active: false, added: true, email: 'you@work.example', plan: 'Max 5x', billing: 'plan', signedIn: true, autoContinue: false, checking: false,
+        usage: { fetchedAt: now - 2 * hr, fiveHour: { label: '5-hour limit', percent: 12, precise: 11.2, resetsAt: now - 30 * min }, weekly: { label: 'Weekly limit', percent: 30, precise: 29.5, resetsAt: now + 4 * 24 * hr } } },
+      { id: 'a2', name: 'Side project', configDir: 'C:\\Users\\you\\.claude-side-project', folder: 'C:\\Users\\you\\.claude-side-project', active: false, added: true, email: null, plan: null, billing: 'plan', signedIn: false, autoContinue: false, checking: false, usage: null },
+    ],
     // The next background /usage runs: the figures in 4 minutes, the tips' report with them.
     refresh: { running: false, lastRunAt: now - min, error: null, next: { figures: now + 4 * min + 10000, report: now + 4 * min + 10000 } },
-    settings: { autoContinue: true, settingsPath: '', hook: { installed: true, logExists: true }, remindAtReset: true, refreshUsageMinutes: 5, limitAlerts: true, planPrice: 0, reminderDelaySeconds: 120, continueMessage: 'Continue' },
+    settings: { autoContinue: true, settingsPath: '', hook: { installed: true, logExists: true }, remindAtReset: true, notifyContinued: true, refreshUsageMinutes: 5, limitAlerts: true, alertPercent: 95, planPrice: 0, reminderDelaySeconds: 120, continueMessage: 'Continue' },
     paused: [
       lim({ id: 'a', sessionId: 'a', title: 'Add dark mode to the settings window', project: 'WeatherApp', hitAt: now - 2 * hr, resetsAt: now + 1 * hr + 23 * min + 41000, limitLabel: '5-hour limit', outcome: 'waiting', continuedAt: null }),
     ],
