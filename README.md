@@ -38,7 +38,8 @@ countdown when a conversation's cache expires within 10 minutes. Each opens its 
 - VS Code 1.95 or later.
 - Claude Code, with a Claude plan (Pro, Max, Team or Enterprise) or API billing (see below). Headroom reads what
   Claude Code saves on your computer.
-- Windows. Headroom is written to work on macOS and Linux too, but hasn't been tested there yet.
+- Windows. Headroom is written to work on macOS and Linux too, and its tests pass on both, but nobody has used it
+  there yet. In particular, continuing automatically at a usage limit hasn't been tried there.
 - Node.js isn't needed. If **Continue automatically at usage limit** says it can't run its hook, install Node.js
   from [nodejs.org](https://nodejs.org) and turn the switch on again.
 
@@ -557,7 +558,8 @@ the limit estimates and the weekly forecast, the prices and the cost per model, 
 reminders and "continued" notifications and their texts, the settings edits, the account's billing, the `/usage`
 parser, the sign-in recheck, context sizes after a compaction, and several accounts (the folder followed, the panel
 setting's edits, the Accounts list, linking chat folders, whose account each reply is, waiting while a chat is busy,
-uninstalling from every account).
+uninstalling from every account), and starting the whole extension.
+GitHub Actions runs them on Windows, macOS and Linux for every push and pull request (`.github/workflows/test.yml`).
 Each test file works in its own temporary folder (through `CLAUDE_CONFIG_DIR`), so the tests never touch your real
 Claude Code files.
 

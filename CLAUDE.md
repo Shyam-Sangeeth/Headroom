@@ -108,7 +108,11 @@ Layout:
 Build: `npm run compile`. Package: `npm run package`. Install: `code --install-extension headroom-<version>.vsix`.
 The package step rewrites the README's relative links (the screenshots) to the GitHub repository in package.json,
 so the Marketplace page shows them only once the repository is pushed. Release notes go in CHANGELOG.md. Only
-Windows has been tested; the README says so. The Marketplace icon is `media/icon.png` (128 px), rendered from
+Windows has been used by hand; the README says so. `.github/workflows/test.yml` runs `npm test` on Windows, macOS
+and Linux (Node 22) for every push and pull request: all 105 tests passed on all three on 2026-12-09, the first
+run on macOS and Linux, including the folder linking and the settings-link test that Windows skips without
+Developer Mode. A test that can't run on one system must skip there with a reason, not fail. The hook waking a real
+session on macOS or Linux is still untried. The Marketplace icon is `media/icon.png` (128 px), rendered from
 `docs/logo.svg` (since 2026-12-07: a usage line rising toward a limit line, with room left under it; it was a
 stopwatch). The activity bar uses `media/icon.svg`, a one-colour version.
 `tools/preview.html` takes `?theme=light` for VS Code's Light Modern colours: check both themes when colours change.
