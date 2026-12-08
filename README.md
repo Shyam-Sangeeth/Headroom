@@ -3,9 +3,11 @@
 <img src="media/icon.png" width="64" align="right" alt="">
 
 A VS Code extension for your Claude Code use. It shows how much of your plan's 5-hour and weekly limits is left, how
-long it lasts at your pace, and where your tokens go. It also tracks sessions that a usage limit stopped, counts
-down to each reset, and can have Claude continue the task by itself once the limit resets, in the VS Code panel as
-well as the terminal.
+long it lasts at your pace, where your tokens go, and what they'd cost on the API. It shows when each conversation's
+cache expires and how full its context window is. It also tracks sessions that a usage limit stopped, counts down to
+each reset, and can have Claude continue the task by itself once the limit resets, in the VS Code panel as well as
+the terminal. If you have several Claude accounts, it shows them side by side, switches the Claude Code panel between
+them, and keeps one list of chats for all of them.
 
 Headroom is an independent extension. It isn't made or supported by Anthropic.
 
@@ -50,8 +52,8 @@ Headroom works out from Claude Code's sign-in how your use is paid for, and show
   compares your use with your plan's price: Pro $20, Max 5x $100, Max 20x $200. Team and Enterprise have no fixed
   price, so the comparison shows once you set yours in **Settings**.
 - **API billing** (an Anthropic Console account or an API key) charges per token and has no usage limits. The plan
-  limits, usage credits and the Limits tab are hidden, and so are the alerts, reminders, the "continued" notification and the status bar countdown.
-  The cost section is called **Cost** and shows about what Anthropic bills, at its list prices (your invoice can
+  limits, usage credits and the Limits tab are hidden, and so are the alerts, reminders, the "continued"
+  notification and the status bar countdown. The cost section is called **Cost** and shows about what Anthropic bills, at its list prices (your invoice can
   differ with discounts, the Batch API, fast mode or a cloud provider's prices). **Biggest requests** shows each
   request's cost too. The background `/usage` run only fetches the Tips tab's tips, once an hour.
 
@@ -234,7 +236,8 @@ Below the caches, **Context windows** lists each conversation used in the last 7
 its context window is: what its latest request sent, out of what its model can hold, for example "481K of 1M
 tokens · 48%". The bar turns amber at 50% and red at 80%. A conversation's context is everything Claude reads again on
 each reply, so a fuller one costs more per reply, and near the limit Claude Code compacts it. `/compact` summarizes
-it now; `/clear` starts fresh. Each row also shows the model and when the conversation was last used.
+it now; `/clear` starts fresh. After a compaction the row shows the compacted size at once, without waiting for the
+next reply. Each row also shows the model and when the conversation was last used.
 
 ## Tips
 
@@ -493,7 +496,14 @@ Claude Code writes every session to `~/.claude/projects/<project>/<session>.json
 - **How a session went on.** The next prompt in the file shows this. Its `origin.kind` is `human` when you typed it,
   and something else when Claude Code started it.
 - **Tokens.** Each reply's assistant record carries its token usage. A streamed reply is written as several records
-  with the same message ID, so each reply is counted once.
+  with the same message ID, so each reply is counted once. The latest reply's input, cache writes and cache reads are
+  the conversation's context.
+- **Compaction.** `/compact`, or Claude Code's own compaction near the limit, writes a record with the context's new
+  size (`compactMetadata.postTokens`).
+- **Accounts.** Every few replies Claude Code writes a `session-owner` record naming the signed-in account, so each
+  reply counts towards the account that made it.
+- **Whether Claude is working.** Your message or a tool's result starts Claude's turn; a reply that ends without
+  calling a tool ends it. Esc and slash commands don't start one.
 
 ### Privacy
 
@@ -511,7 +521,10 @@ What the extension touches:
   and a marker for each limit it woke a session for in `~/.claude/headroom`, with a list of the other accounts'
   folders it installed the hook in, so uninstalling removes it from all of them.
 - With more than one account: **Add account** makes the account's folder, and **Switch** writes only the
-  `CLAUDE_CONFIG_DIR` entry of the Claude Code panel's **Environment Variables** setting.
+  `CLAUDE_CONFIG_DIR` entry of the Claude Code panel's **Environment Variables** setting. In an added account with no
+  chats of its own, Headroom replaces the empty `projects` and `file-history` folders with links to Main's (see
+  [One list of chats](#one-list-of-chats)); removing the account takes the links away again. It never moves or
+  deletes a chat.
 - It doesn't use your Claude login itself, and sends nothing anywhere. To refresh the plan-limit figures it runs
   Claude Code's own `/usage` (see Settings), and Claude Code does the asking.
 
@@ -539,9 +552,10 @@ To try it without installing, open this folder in VS Code and press F5.
 `npm test` compiles and runs the tests in `test/` with Node's built-in test runner. They cover the hook's
 installer and script (including a reopened session and a Claude Code process that closed), the session-file scanner,
 the limit estimates and the weekly forecast, the prices and the cost per model, the Limits tab's lists, the alerts,
-reminders and "continued" notifications and their texts, the settings edits, the account's billing, the `/usage` parser, the sign-in
-recheck, and several accounts (the folder followed, the panel setting's edits, the Accounts list, uninstalling from
-every account).
+reminders and "continued" notifications and their texts, the settings edits, the account's billing, the `/usage`
+parser, the sign-in recheck, context sizes after a compaction, and several accounts (the folder followed, the panel
+setting's edits, the Accounts list, linking chat folders, whose account each reply is, waiting while a chat is busy,
+uninstalling from every account).
 Each test file works in its own temporary folder (through `CLAUDE_CONFIG_DIR`), so the tests never touch your real
 Claude Code files.
 

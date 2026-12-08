@@ -36,7 +36,8 @@ every picture's clocks: commit only the pictures whose view changed.
 
 Layout:
 - `src/scanner.ts` reads `~/.claude/projects/*/*.jsonl` and `*/<session>/subagents/*.jsonl`: limit records, titles,
-  how each limit was followed, and tokens per 10-minute bucket.
+  how each limit was followed, tokens per 10-minute bucket, each chat's context (from its latest reply or
+  compaction), which account wrote each reply (`owners`) and whether Claude is mid-turn (`turnOpen`).
 - `src/claudeDir.ts` says which Claude Code folder Headroom follows (`claudeHome`, `claudeConfigFile`): the active
   account's, set by `setActiveConfigDir`. Everything that reads Claude Code's files asks it; never build
   `~/.claude` or `~/.claude.json` paths anywhere else.
