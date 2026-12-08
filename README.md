@@ -43,6 +43,19 @@ countdown when a conversation's cache expires within 10 minutes. Each opens its 
 - Node.js isn't needed. If **Continue automatically at usage limit** says it can't run its hook, install Node.js
   from [nodejs.org](https://nodejs.org) and turn the switch on again.
 
+## Installing
+
+Headroom isn't on the VS Code Marketplace yet. To install it:
+
+1. Download `headroom-<version>.vsix` from the latest release on the
+   [Releases page](https://github.com/Shyam-Sangeeth/Headroom/releases/latest).
+2. In VS Code, open the Extensions view, click **⋯** at its top and choose **Install from VSIX…**, then pick the file.
+   Or run `code --install-extension headroom-<version>.vsix` in a terminal.
+3. Reload the window if VS Code asks. The Headroom icon appears in the activity bar.
+
+To update, install the newer `.vsix` the same way. To remove Headroom, uninstall it from the Extensions view: see
+[Keeping it working](#the-auto-continue-hook) for what its cleanup removes.
+
 ## Plans and API billing
 
 Headroom works out from Claude Code's sign-in how your use is paid for, and shows what fits:

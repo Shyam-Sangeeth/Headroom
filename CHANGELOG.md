@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+### For developers
+
+- The tests run on Windows, macOS and Linux with GitHub Actions for every push and pull request. All of them pass on
+  macOS and Linux, the first time they ran there.
+
 ## 0.4.1
 
 ### Fixed

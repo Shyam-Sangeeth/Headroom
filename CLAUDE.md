@@ -1,8 +1,9 @@
 # Headroom
 
-A VS Code extension (TypeScript, no runtime dependencies), MIT-licensed and prepared for the Marketplace, named
+A VS Code extension (TypeScript, no runtime dependencies), MIT-licensed, named
 Headroom since 2026-12-07 (it was "Claude Dashboard", extension ID `shyam-sangeeth.claude-dashboard`). It is public
-on GitHub (Shyam-Sangeeth/Headroom) since 2026-12-07. It has six tabs:
+on GitHub (Shyam-Sangeeth/Headroom) since 2026-12-07, and released there as a `.vsix` since 0.4.0 (2026-12-09);
+it isn't on the Marketplace yet (see "Releasing"). It has six tabs:
 - **Usage:** plan-limit meters with charts and estimates (the weekly one from your usual week), usage credits, tokens
   per day, where tokens went (by kind and by session), models and API cost, and the biggest requests.
 - **Cache:** each conversation's cache expiry (since 2026-12-07; it was the last Usage section), and below it each
@@ -116,6 +117,24 @@ session on macOS or Linux is still untried. The Marketplace icon is `media/icon.
 `docs/logo.svg` (since 2026-12-07: a usage line rising toward a limit line, with room left under it; it was a
 stopwatch). The activity bar uses `media/icon.svg`, a one-colour version.
 `tools/preview.html` takes `?theme=light` for VS Code's Light Modern colours: check both themes when colours change.
+
+## Releasing
+
+Only when the user asks: a release is public. The steps, as for 0.4.0 and 0.4.1 on 2026-12-09:
+1. `npm test` passes, and the latest GitHub Actions run is green.
+2. `npm version <x.y.z> --no-git-tag-version` (package.json and package-lock.json), and the CHANGELOG's
+   "Unreleased" heading becomes `## <x.y.z>`.
+3. `npm run package`, then `code --install-extension headroom-<x.y.z>.vsix --force`, and the user reloads VS Code to
+   check that the panel loads. 0.4.0 was released without that check and didn't start; its `.vsix` was taken off
+   its release (the release and its notes stay) and 0.4.1 fixed it.
+4. Commit "Release <x.y.z>", tag `v<x.y.z>` (annotated), push master and the tag.
+5. `gh release create v<x.y.z> headroom-<x.y.z>.vsix --title "Headroom <x.y.z>" --notes-file <notes>`, the notes being
+   that version's CHANGELOG section. Check them for personal details first.
+
+The Marketplace (publisher `shyam-sangeeth`, the `publisher` in package.json) needs the user to create the publisher
+and a Personal Access Token and run `npx vsce login shyam-sangeeth` once; no one is logged in on this PC yet. Then
+`npx vsce publish` publishes the version in package.json. The README is the Marketplace page too, so its
+"Installing" section (which says Headroom isn't on the Marketplace yet) changes in the same release.
 
 ## Several accounts (since 2026-12-08)
 
