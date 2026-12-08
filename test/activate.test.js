@@ -1,0 +1,96 @@
+// Starting the extension: activate() with a stand-in for VS Code's API, in a temporary home folder. The other tests
+// can't load extension.ts (it imports vscode), so this is what catches a crash on start: on 2026-12-09 0.4.0 failed
+// to activate because the account runtime asked the dashboard for its scanner before the dashboard had it.
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const Module = require('module');
+
+const home = fs.mkdtempSync(path.join(os.tmpdir(), 'headroom-test-'));
+process.env.USERPROFILE = home;
+process.env.HOME = home;
+process.env.CLAUDE_CONFIG_DIR = path.join(home, '.claude');
+const chat = path.join(home, '.claude', 'projects', 'C--x', 'chat.jsonl');
+fs.mkdirSync(path.dirname(chat), { recursive: true });
+fs.writeFileSync(chat, JSON.stringify({ type: 'user', timestamp: new Date().toISOString(), message: { role: 'user', content: 'hi' } }) + String.fromCharCode(10));
+
+// Anything the extension asks for that the stand-in doesn't define: a callable object that answers anything.
+const any = () =>
+    new Proxy(function () {}, {
+        get: (t, k) => (k === 'then' ? undefined : k === Symbol.toPrimitive ? () => 0 : any()),
+        apply: () => any(),
+        construct: () => any(),
+    });
+const orAny = (o) => new Proxy(o, { get: (t, k) => (k in t ? t[k] : any()) });
+const disposable = { dispose() {} };
+const vscode = orAny({
+    workspace: orAny({
+        // Every setting at its default; refreshUsageMinutes 0 so no /usage runs.
+        getConfiguration: () => ({ get: (k, d) => (k === 'refreshUsageMinutes' ? 0 : d), update: async () => {}, inspect: () => undefined }),
+        workspaceFolders: [],
+        onDidChangeConfiguration: () => disposable,
+    }),
+    window: orAny({
+        createStatusBarItem: () => ({ show() {}, hide() {}, dispose() {} }),
+        registerWebviewViewProvider: () => disposable,
+        showInformationMessage: async () => undefined,
+        showWarningMessage: async () => undefined,
+        showErrorMessage: async () => undefined,
+    }),
+    extensions: { getExtension: () => ({ extensionPath: home, packageJSON: { version: '0' } }), all: [] },
+    commands: { registerCommand: () => disposable, executeCommand: async () => undefined },
+    Uri: { file: (p) => ({ fsPath: p, path: p }), joinPath: (u, ...p) => ({ fsPath: path.join(u.fsPath, ...p) }) },
+    StatusBarAlignment: { Left: 1, Right: 2 },
+    ConfigurationTarget: { Global: 1 },
+});
+const resolve = Module._resolveFilename;
+Module._resolveFilename = function (request, ...rest) {
+    return request === 'vscode' ? 'vscode' : resolve.call(this, request, ...rest);
+};
+require.cache.vscode = { id: 'vscode', filename: 'vscode', loaded: true, exports: vscode };
+
+// An extension that fails halfway through starting leaves its file watchers running, and the test would never end:
+// once it has reported, this file's process ends anyway, failed or not.
+test.after(() => setTimeout(() => process.exit(), 200).unref());
+
+test('the extension starts, and runs its first seconds without an error', async () => {
+    const errors = [];
+    const onError = (e) => errors.push(e);
+    process.on('uncaughtException', onError);
+    process.on('unhandledRejection', onError);
+    const root = path.join(__dirname, '..');
+    const memento = () => {
+        const m = new Map();
+        return { get: (k, d) => (m.has(k) ? m.get(k) : d), update: async (k, v) => void m.set(k, v), keys: () => [...m.keys()] };
+    };
+    const ctx = {
+        subscriptions: [],
+        globalState: memento(),
+        workspaceState: memento(),
+        globalStorageUri: { fsPath: path.join(home, 'storage') },
+        extensionPath: root,
+        extensionUri: { fsPath: root },
+        asAbsolutePath: (p) => path.join(root, p),
+    };
+    try {
+        require('../out/extension').activate(ctx);
+        // The scan, its first refresh and the hook refresh (3 s) all run in this time.
+        await new Promise((r) => setTimeout(r, 4000));
+    } catch (e) {
+        errors.push(e);
+    } finally {
+        for (const d of ctx.subscriptions.splice(0)) {
+            try {
+                d.dispose();
+            } catch {
+                // Keep stopping the rest.
+            }
+        }
+        process.off('uncaughtException', onError);
+        process.off('unhandledRejection', onError);
+        fs.rmSync(home, { recursive: true, force: true });
+    }
+    assert.deepEqual(errors.map((e) => String(e && e.stack ? e.stack : e)), []);
+});

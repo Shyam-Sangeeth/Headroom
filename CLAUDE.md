@@ -94,7 +94,11 @@ Layout:
   `CLAUDE_CONFIG_DIR` to a temporary folder before requiring anything, so tests never touch the real files. Only
   modules that don't import vscode can be tested; keep logic out of `extension.ts` and `usageRefresh.ts` for that
   reason (`limitWindowKey` moved to `usageMath.ts` so its jitter test could run, and the lists, alerts and status
-  texts moved out of `extension.ts` on 2026-12-07). Run `npm test` before packaging.
+  texts moved out of `extension.ts` on 2026-12-07). The one exception is `activate.test.js`: it starts the whole
+  extension with a stand-in `vscode` module in a temporary home folder, and fails on any error in its first seconds
+  (added on 2026-12-09, after 0.4.0 failed to start because the account runtime asked the dashboard for its scanner
+  before the dashboard had it). Give the stand-in whatever new API the extension starts to use. Run `npm test`
+  before packaging.
 - `tools/` holds `scan-test.js` (the scanner on the real files, read-only), `real-check.js` (what every tab would
   show from the real files, read-only, with timings: use it to check a change on real data), `preview.html` with
   sample data, `notifications.html` (VS Code's notifications and status bar items, drawn with Headroom's texts),

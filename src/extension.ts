@@ -212,14 +212,14 @@ class AccountRuntime {
         this.refresher = new UsageRefresher(this.storageDir, () => dashboard.post(), () => billing() === 'api', configDir);
         const refresher = this.refresher;
         // The active account's own replies, as the timer beside "Updated at" counts them (nextRuns in state()).
-        const checkUsage = () => refresher.maybeRun(readUsage()?.fetchedAt ?? null, lastReplyAt(dashboard.limitFiles()));
+        const checkUsage = () => refresher.maybeRun(readUsage()?.fetchedAt ?? null, lastReplyAt(dashboard.limitFiles(undefined, scanner)));
 
         // A new limit stop: fetch the figures now rather than at the next scheduled check.
         let lastStopAt = 0;
         const onChanged = () => {
             dashboard.refresh();
             // Only the active account's own stops: another account's in a shared chat isn't this one's limit.
-            const s = activeStops(dashboard.limitFiles(), Date.now());
+            const s = activeStops(dashboard.limitFiles(undefined, scanner), Date.now());
             const hit = Math.max(s.fiveHour?.hitAt ?? 0, s.weekly?.hitAt ?? 0);
             if (hit > lastStopAt) {
                 const first = lastStopAt === 0;
@@ -353,11 +353,13 @@ class Dashboard {
     }
 
     // The active account's own part of its chats: what its limits, estimates and alerts count. With Main's chats
-    // shared, the others' replies in them are left out (session files name their owner).
-    limitFiles(list = accounts()): SessionFile[] {
+    // shared, the others' replies in them are left out (session files name their owner). The runtime passes its own
+    // scanner: it calls this while it is being made, before the dashboard has it (on 2026-12-09 that stopped Headroom
+    // from starting).
+    limitFiles(list = accounts(), scanner = this.scanner): SessionFile[] {
         const active = list.find((a) => a.active);
-        if (!active?.accountUuid) return this.scanner.all();
-        return ownedBy(this.scanner.all(), active.accountUuid, fallbackOwner(list, active));
+        if (!active?.accountUuid) return scanner.all();
+        return ownedBy(scanner.all(), active.accountUuid, fallbackOwner(list, active));
     }
 
     // Every account's session files, for the activity sections, the stopped sessions and the notifications. A file

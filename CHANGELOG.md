@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.4.1
+
+### Fixed
+
+- Headroom 0.4.0 didn't start: its panel stayed empty. A new test starts the whole extension, so a crash on start
+  fails the tests before a release.
+
 ## 0.4.0
 
 ### New
