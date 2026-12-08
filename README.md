@@ -1,5 +1,7 @@
 # Headroom
 
+[![Tests](https://github.com/Shyam-Sangeeth/Headroom/actions/workflows/test.yml/badge.svg)](https://github.com/Shyam-Sangeeth/Headroom/actions/workflows/test.yml)
+
 <img src="media/icon.png" width="64" align="right" alt="">
 
 A VS Code extension for your Claude Code use. It shows how much of your plan's 5-hour and weekly limits is left, how
@@ -573,6 +575,8 @@ parser, the sign-in recheck, context sizes after a compaction, and several accou
 setting's edits, the Accounts list, linking chat folders, whose account each reply is, waiting while a chat is busy,
 uninstalling from every account), and starting the whole extension.
 GitHub Actions runs them on Windows, macOS and Linux for every push and pull request (`.github/workflows/test.yml`).
+It also builds the `.vsix` and starts the extension from the unpacked package, so a file left out of the package
+fails the run; each run keeps that package as a download for 30 days.
 Each test file works in its own temporary folder (through `CLAUDE_CONFIG_DIR`), so the tests never touch your real
 Claude Code files.
 

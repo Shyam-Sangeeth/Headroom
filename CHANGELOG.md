@@ -5,7 +5,8 @@
 ### For developers
 
 - The tests run on Windows, macOS and Linux with GitHub Actions for every push and pull request. All of them pass on
-  macOS and Linux, the first time they ran there.
+  macOS and Linux, the first time they ran there. Each run also builds the `.vsix`, starts the extension from the
+  unpacked package, and keeps the package as a download. The README shows a tests badge.
 
 ## 0.4.1
 

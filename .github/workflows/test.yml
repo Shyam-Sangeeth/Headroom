@@ -25,3 +25,18 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm test
+      # The package, once (it's the same on every system): build it, start the extension from the unpacked .vsix (a file
+      # .vscodeignore leaves out would break it there), and keep it as a download on the run's page.
+      - name: Package
+        if: matrix.os == 'ubuntu-latest'
+        run: |
+          npm run package
+          unzip -q headroom-*.vsix -d unpacked
+          HEADROOM_EXTENSION_DIR=unpacked/extension node --test test/activate.test.js
+      - name: Keep the package
+        if: matrix.os == 'ubuntu-latest'
+        uses: actions/upload-artifact@v4
+        with:
+          name: headroom-vsix
+          path: headroom-*.vsix
+          retention-days: 30

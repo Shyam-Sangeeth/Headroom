@@ -112,7 +112,10 @@ so the Marketplace page shows them only once the repository is pushed. Release n
 Windows has been used by hand; the README says so. `.github/workflows/test.yml` runs `npm test` on Windows, macOS
 and Linux (Node 22) for every push and pull request: all 105 tests passed on all three on 2026-12-09, the first
 run on macOS and Linux, including the folder linking and the settings-link test that Windows skips without
-Developer Mode. A test that can't run on one system must skip there with a reason, not fail. The hook waking a real
+Developer Mode. A test that can't run on one system must skip there with a reason, not fail. On Linux the workflow also
+builds the `.vsix`, starts the extension from the unpacked package (`HEADROOM_EXTENSION_DIR` in `activate.test.js`),
+so a file `.vscodeignore` leaves out fails the run, and keeps the package as a download on the run's page for 30
+days. The README's badge shows the latest run. The hook waking a real
 session on macOS or Linux is still untried. The Marketplace icon is `media/icon.png` (128 px), rendered from
 `docs/logo.svg` (since 2026-12-07: a usage line rising toward a limit line, with room left under it; it was a
 stopwatch). The activity bar uses `media/icon.svg`, a one-colour version.

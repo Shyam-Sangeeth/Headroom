@@ -1,6 +1,8 @@
 // Starting the extension: activate() with a stand-in for VS Code's API, in a temporary home folder. The other tests
 // can't load extension.ts (it imports vscode), so this is what catches a crash on start: on 2026-12-09 0.4.0 failed
 // to activate because the account runtime asked the dashboard for its scanner before the dashboard had it.
+// HEADROOM_EXTENSION_DIR starts another copy instead of this folder's: the workflow points it at the unpacked .vsix, so
+// a file the package leaves out shows up too.
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
@@ -60,7 +62,7 @@ test('the extension starts, and runs its first seconds without an error', async 
     const onError = (e) => errors.push(e);
     process.on('uncaughtException', onError);
     process.on('unhandledRejection', onError);
-    const root = path.join(__dirname, '..');
+    const root = path.resolve(process.env.HEADROOM_EXTENSION_DIR || path.join(__dirname, '..'));
     const memento = () => {
         const m = new Map();
         return { get: (k, d) => (m.has(k) ? m.get(k) : d), update: async (k, v) => void m.set(k, v), keys: () => [...m.keys()] };
@@ -75,7 +77,7 @@ test('the extension starts, and runs its first seconds without an error', async 
         asAbsolutePath: (p) => path.join(root, p),
     };
     try {
-        require('../out/extension').activate(ctx);
+        require(path.join(root, 'out', 'extension.js')).activate(ctx);
         // The scan, its first refresh and the hook refresh (3 s) all run in this time.
         await new Promise((r) => setTimeout(r, 4000));
     } catch (e) {
