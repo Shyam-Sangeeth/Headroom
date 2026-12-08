@@ -1,0 +1,27 @@
+# Runs the tests on Windows, macOS and Linux for every push and pull request. Only Windows has been tried by hand, so
+# this is what shows whether the folder linking, the settings writes and starting the extension work elsewhere.
+name: Tests
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false # one system failing still shows how the others did
+      matrix:
+        os: [windows-latest, macos-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm test
