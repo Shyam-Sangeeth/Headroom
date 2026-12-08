@@ -147,6 +147,9 @@ const LAST_PROMPT = Buffer.from('"type":"last-prompt"');
 const TYPE_USER = Buffer.from('"type":"user"');
 const TYPE_ASSISTANT = Buffer.from('"type":"assistant"');
 const SESSION_OWNER = Buffer.from('"type":"session-owner"');
+// /compact (or Claude Code's own compaction) writes this record with the context's new size, but no reply until the
+// next message: `compactMetadata.postTokens`.
+const COMPACT_BOUNDARY = Buffer.from('"subtype":"compact_boundary"');
 const USAGE = Buffer.from('"usage":{');
 const TOOL_RESULT = Buffer.from('"tool_result"');
 const IS_META = Buffer.from('"isMeta":true');
@@ -395,6 +398,17 @@ function handleLine(s: SessionFile, line: Buffer): void {
                 const owners = s.owners ?? (s.owners = []);
                 if (owners[owners.length - 1]?.[1] !== r.accountUuid) owners.push([s.lastAt + 1, r.accountUuid]);
             }
+        } catch {
+            // A broken line: skip it.
+        }
+        return;
+    }
+    // A compaction: the context is its new size from now on, not the last reply's (which showed the size before it).
+    if (line.indexOf(COMPACT_BOUNDARY) !== -1) {
+        try {
+            const r = JSON.parse(line.toString('utf8'));
+            const post = r?.compactMetadata?.postTokens;
+            if (r?.subtype === 'compact_boundary' && !r.isSidechain && typeof post === 'number' && post > 0) s.context = post;
         } catch {
             // A broken line: skip it.
         }
@@ -731,7 +745,7 @@ export class Scanner extends EventEmitter {
             this.sessions.set(file, s);
         }
         // turnOpen too: Esc or a tool's result changes whether the chat is running without a reply's tokens.
-        const before = JSON.stringify([s.limits, s.aiTitle, s.customTitle, s.turnOpen, s.owners?.length]);
+        const before = JSON.stringify([s.limits, s.aiTitle, s.customTitle, s.turnOpen, s.owners?.length, s.context]);
         const tokensBefore = tokenRecords;
         const session = s;
         const read = await readLines(file, s.offset, (line) => handleLine(session, line));
@@ -741,7 +755,7 @@ export class Scanner extends EventEmitter {
             s.size = st.size;
             s.mtimeMs = st.mtimeMs;
         }
-        return tokenRecords !== tokensBefore || JSON.stringify([s.limits, s.aiTitle, s.customTitle, s.turnOpen, s.owners?.length]) !== before;
+        return tokenRecords !== tokensBefore || JSON.stringify([s.limits, s.aiTitle, s.customTitle, s.turnOpen, s.owners?.length, s.context]) !== before;
     }
 
     // At most every 2 minutes, and when the scanner stops. The cache only spares a full read at the next start, so a

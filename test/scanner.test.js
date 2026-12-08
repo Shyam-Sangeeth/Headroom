@@ -170,6 +170,16 @@ test('owners: a shared chat reopened on another account changes owner from then 
     assert.equal(f.limits[0].owner, 'main-id');
 });
 
+test("a compaction sets the context to its new size until the next reply", async () => {
+    const boundary = (min, post) => ({ type: 'system', subtype: 'compact_boundary', timestamp: at(min), compactMetadata: { trigger: 'manual', preTokens: 700000, postTokens: post } });
+    const big = usage(700000, 10, 0, 0);
+    const small = usage(30000, 10, 0, 0);
+    const get = async (name, records) => (await scan({ [name]: records })).find((f) => path.basename(f.file) === `${name}.jsonl`).context;
+    assert.equal(await get('compact-1', [typed(0, 'hi'), reply(1, 'c1', [{ type: 'text', text: 'ok' }], big)]), 700000, 'before');
+    assert.equal(await get('compact-2', [typed(0, 'hi'), reply(1, 'c1', [{ type: 'text', text: 'ok' }], big), boundary(2, 25000)]), 25000, 'after /compact');
+    assert.equal(await get('compact-3', [typed(0, 'hi'), reply(1, 'c1', [{ type: 'text', text: 'ok' }], big), boundary(2, 25000), typed(3, 'go on'), reply(4, 'c2', [{ type: 'text', text: 'ok' }], small)]), 30000, 'the next reply');
+});
+
 test('sorts tools into kinds', () => {
     assert.equal(kindOfTool('Read', {}), 'read');
     assert.equal(kindOfTool('Grep', {}), 'read');

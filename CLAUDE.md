@@ -229,6 +229,9 @@ Facts it relies on, checked on 2026-12-07 against Claude Code 2.1.337:
   `ephemeral_5m_input_tokens`. Claude Code's sessions write the 1-hour cache (seen in the panel). A conversation's
   cache expires that long after its last request (`cacheStates` in `usageMath.ts`), and its context is the last
   request's input + cache writes + cache reads.
+- **Compaction.** /compact (or an automatic compaction) writes a `system` record with `subtype: "compact_boundary"`
+  and `compactMetadata` (`preTokens`, `postTokens`), and no reply until the next message (seen on 2026-12-09). The
+  scanner sets the context to `postTokens` there, or the Cache tab showed the old size until the next reply.
 - **The setting.** `autoContinueAtUsageLimit` is a documented Claude Code setting, offered in the terminal's
   `/config` but not in the VS Code panel's. It does nothing in the panel: on 2026-12-07 a panel session hit its
   5-hour limit with the setting on, and nothing happened at the reset (no records until the user typed).

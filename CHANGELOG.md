@@ -77,6 +77,8 @@
 
 ### Fixed
 
+- **Context windows after /compact:** a compacted conversation kept showing its size from before the compaction
+  until its next reply. It now shows the new size as soon as the compaction ends.
 - **Continuing automatically after a VS Code restart:** a session stopped by a usage limit didn't continue at the
   reset if VS Code restarted or reloaded while waiting, because the hook could only wake the session through the
   Claude Code process that was gone. The hook now also runs when the panel opens a session again and takes the wait
