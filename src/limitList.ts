@@ -64,7 +64,7 @@ export function toView(s: SessionFile, l: LimitEvent, inWindow: InWindow): ViewL
         continuedVia: l.continuedVia,
         inThisWindow: inWindow(l.cwd),
         hits: 1,
-        account: null,
+        account: s.account ?? null,
     };
 }
 

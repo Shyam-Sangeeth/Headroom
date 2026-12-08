@@ -19,6 +19,9 @@ export interface LimitEvent {
     outcome: 'waiting' | 'you' | 'automatic' | 'superseded';
     continuedAt: number | null;
     continuedVia: string | null; // the next prompt's origin kind, when it wasn't typed by the user
+    // The Claude account signed in when the limit stopped the session (its accountUuid), from the session's latest
+    // session-owner record; null in a file without one.
+    owner?: string | null;
 }
 
 // Token counts: input, output, cache writes, cache reads, the number of replies they came from, and what they would
@@ -105,6 +108,10 @@ export interface SessionFile {
     // Claude is in the middle of a turn: its last reply called a tool, or a prompt or tool result has no answer yet.
     // With the file's time, whether the chat is running now (runningChats in limitList.ts).
     turnOpen?: boolean;
+    // Which Claude account wrote the file, and from when: [from (ms), accountUuid], from the session-owner records
+    // Claude Code writes every few replies. Chats shared between accounts (a linked projects folder) change owner when
+    // reopened on another account, so each reply counts towards the account that made it (ownerAt in usageMath.ts).
+    owners?: [number, string][];
     mainAt: number;             // the latest main-conversation request's time (ms)
     context: number;            // that request's context: input, cache writes and cache reads
     cacheTtlMs: number;         // how long its cache lives without use
@@ -117,7 +124,7 @@ export interface SessionFile {
     cwds: Record<string, [number, string]>;
 }
 
-const CACHE_VERSION = 12;
+const CACHE_VERSION = 13;
 
 // How often the scan cache is saved at most.
 const SAVE_EVERY_MS = 2 * 60_000;
@@ -139,6 +146,7 @@ const CUSTOM_TITLE = Buffer.from('"type":"custom-title"');
 const LAST_PROMPT = Buffer.from('"type":"last-prompt"');
 const TYPE_USER = Buffer.from('"type":"user"');
 const TYPE_ASSISTANT = Buffer.from('"type":"assistant"');
+const SESSION_OWNER = Buffer.from('"type":"session-owner"');
 const USAGE = Buffer.from('"usage":{');
 const TOOL_RESULT = Buffer.from('"tool_result"');
 const IS_META = Buffer.from('"isMeta":true');
@@ -379,6 +387,19 @@ function handleLine(s: SessionFile, line: Buffer): void {
         }
         return;
     }
+    // The signed-in account, every few replies. A change starts a new owner just after the last reply so far.
+    if (line.indexOf(SESSION_OWNER) !== -1) {
+        try {
+            const r = JSON.parse(line.toString('utf8'));
+            if (r?.type === 'session-owner' && typeof r.accountUuid === 'string') {
+                const owners = s.owners ?? (s.owners = []);
+                if (owners[owners.length - 1]?.[1] !== r.accountUuid) owners.push([s.lastAt + 1, r.accountUuid]);
+            }
+        } catch {
+            // A broken line: skip it.
+        }
+        return;
+    }
     // A message of the user's (not a tool's result, not a hidden reminder) feeds the next request.
     if (!isUsage && line.indexOf(TYPE_USER) !== -1 && line.indexOf(TOOL_RESULT) === -1 && line.indexOf(IS_META) === -1) s.feed = 'prompt';
     // A tool's result or a prompt opens Claude's turn; Esc and slash commands don't. Claude's replies are read below.
@@ -436,6 +457,7 @@ function handleLine(s: SessionFile, line: Buffer): void {
             outcome: 'waiting',
             continuedAt: null,
             continuedVia: null,
+            owner: s.owners?.[s.owners.length - 1]?.[1] ?? null,
         });
         return;
     }
@@ -516,7 +538,16 @@ export class Scanner extends EventEmitter {
     // `home`: an account's Claude Code folder, when it isn't the one Headroom follows (claudeDir.ts).
     constructor(private readonly load: () => unknown, private readonly save: (data: unknown) => void, home?: string) {
         super();
-        this.root = projectsDir(home);
+        // The real folder, a linked one (an account sharing Main's chats) resolved: the same chat has the same path
+        // whichever account's folder it's read through.
+        const dir = projectsDir(home);
+        let root = dir;
+        try {
+            root = fs.realpathSync.native(dir);
+        } catch {
+            // Not there yet: the sweep watches for it.
+        }
+        this.root = root;
         const cached = load() as { v?: number; sessions?: SessionFile[] } | undefined;
         if (cached?.v === CACHE_VERSION && Array.isArray(cached.sessions)) {
             for (const s of cached.sessions) this.sessions.set(s.file, s);
@@ -700,7 +731,7 @@ export class Scanner extends EventEmitter {
             this.sessions.set(file, s);
         }
         // turnOpen too: Esc or a tool's result changes whether the chat is running without a reply's tokens.
-        const before = JSON.stringify([s.limits, s.aiTitle, s.customTitle, s.turnOpen]);
+        const before = JSON.stringify([s.limits, s.aiTitle, s.customTitle, s.turnOpen, s.owners?.length]);
         const tokensBefore = tokenRecords;
         const session = s;
         const read = await readLines(file, s.offset, (line) => handleLine(session, line));
@@ -710,7 +741,7 @@ export class Scanner extends EventEmitter {
             s.size = st.size;
             s.mtimeMs = st.mtimeMs;
         }
-        return tokenRecords !== tokensBefore || JSON.stringify([s.limits, s.aiTitle, s.customTitle, s.turnOpen]) !== before;
+        return tokenRecords !== tokensBefore || JSON.stringify([s.limits, s.aiTitle, s.customTitle, s.turnOpen, s.owners?.length]) !== before;
     }
 
     // At most every 2 minutes, and when the scanner stops. The cache only spares a full read at the next start, so a

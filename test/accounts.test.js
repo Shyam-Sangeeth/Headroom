@@ -11,7 +11,7 @@ const main = path.join(dir, 'main');
 const work = path.join(dir, 'work');
 process.env.CLAUDE_CONFIG_DIR = main;
 const { claudeHome, claudeConfigFile, setActiveConfigDir, configFileOf } = require('../out/claudeDir');
-const { configDirOf, activeConfigDir, withConfigDir, accountEntries, listAccounts, newAccountFolder, accountId } = require('../out/accounts');
+const { configDirOf, activeConfigDir, withConfigDir, accountEntries, listAccounts, newAccountFolder, accountId, historyState, shareHistory, unshareHistory, isLinked } = require('../out/accounts');
 const { readUsage } = require('../out/claudeUsage');
 
 test.after(() => {
@@ -101,6 +101,51 @@ test("each account's Continue automatically: Claude Code's setting and Headroom'
     assert.deepEqual(list(), [true, true]);
     fs.rmSync(path.join(main, 'settings.json'));
     fs.rmSync(path.join(work, 'settings.json'));
+});
+
+test("sharing Main's chats: links an empty account's chat folders, refuses one with chats, and unlinking keeps Main's", () => {
+    const nl = String.fromCharCode(10);
+    const chat = path.join(main, 'projects', 'C--proj', 'abc.jsonl');
+    fs.mkdirSync(path.dirname(chat), { recursive: true });
+    fs.writeFileSync(chat, '{}' + nl);
+    const fresh = path.join(dir, 'fresh');
+    fs.mkdirSync(path.join(fresh, 'projects', 'C--Users-me', 'memory'), { recursive: true }); // what Claude Code makes
+    assert.equal(historyState(fresh, main), 'empty');
+    shareHistory(fresh, main);
+    assert.equal(historyState(fresh, main), 'shared');
+    assert.ok(isLinked(path.join(fresh, 'projects')) && isLinked(path.join(fresh, 'file-history')));
+    assert.ok(fs.existsSync(path.join(fresh, 'projects', 'C--proj', 'abc.jsonl')), "Main's chat is seen through the link");
+    shareHistory(fresh, main); // again: nothing changes
+    unshareHistory(fresh);
+    assert.equal(historyState(fresh, main), 'empty');
+    assert.ok(fs.existsSync(chat), "unlinking leaves Main's chats where they are");
+    // An account with a chat of its own isn't touched.
+    const busy = path.join(dir, 'busy');
+    fs.mkdirSync(path.join(busy, 'projects', 'C--x'), { recursive: true });
+    fs.writeFileSync(path.join(busy, 'projects', 'C--x', 'own.jsonl'), '{}' + nl);
+    assert.equal(historyState(busy, main), 'own');
+    assert.throws(() => shareHistory(busy, main), /holds chats of its own/);
+    assert.ok(fs.existsSync(path.join(busy, 'projects', 'C--x', 'own.jsonl')));
+    assert.equal(isLinked(path.join(busy, 'file-history')), false, 'nothing linked when it refuses');
+});
+
+test('sharing works while the folder is being watched, and never leaves it missing', () => {
+    // On 2026-12-09 a watcher on the folder left the old way (delete, then link) with neither folder nor link.
+    const watched = path.join(dir, 'watched');
+    fs.mkdirSync(path.join(watched, 'projects', 'C--Users-me', 'memory'), { recursive: true });
+    const watcher = fs.watch(path.join(watched, 'projects'), { recursive: true }, () => {});
+    try {
+        shareHistory(watched, main);
+    } finally {
+        watcher.close();
+    }
+    assert.equal(historyState(watched, main), 'shared');
+    // A folder missing altogether (what the old way left) is linked too.
+    const missing = path.join(dir, 'missing');
+    fs.mkdirSync(missing);
+    shareHistory(missing, main);
+    assert.equal(historyState(missing, main), 'shared');
+    assert.throws(() => shareHistory(main, path.join(main, 'inner')), /inside/, "Main's folder can't be inside the account's");
 });
 
 test("a new account's folder is ~/.claude-<name>, never one that exists", () => {

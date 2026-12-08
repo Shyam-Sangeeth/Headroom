@@ -43,6 +43,12 @@ export interface WindowView extends LimitWindow {
     // the same days and hours of past weeks. Then the time estimates above come from its typical week, and there is
     // no projection.
     forecast: Forecast | null;
+    // None of the window's use is in this PC's session files (the account was used on another device, or before it was
+    // added here): no chart or estimates can be worked out, and the panel says so instead of leaving a gap.
+    noLocalUse: boolean;
+    // The weekly limit only: when the forecast can start (2 weeks after the account's first chat here), while it can't
+    // yet; null otherwise.
+    forecastFrom: number | null;
 }
 
 export const WEEK = 7 * DAY;
@@ -197,6 +203,7 @@ export function windowView(
         curve: view.curve ? [...view.curve.filter(([t]) => t < stop.hitAt), [stop.hitAt, 100], [now, 100]] : null,
         reachedAt: stop.hitAt,
         forecast: null,
+        forecastFrom: null,
     };
 }
 
@@ -235,6 +242,8 @@ function figuresView(
         projection: null,
         reachedAt: null,
         forecast: null,
+        noLocalUse: false,
+        forecastFrom: null,
     };
     // The precise figure (9.1 where /usage shows 10) gives the better pace.
     const p = w.precise ?? w.percent;
@@ -242,7 +251,10 @@ function figuresView(
     // The window's use when Claude Code saved the percentage gives the cost (and the tokens) of 1% of the limit.
     const atFetch = sumTokens(buckets, start, fetchedAt);
     const costPerPercent = costOf(atFetch) / p;
-    if (costPerPercent <= 0) return view;
+    if (costPerPercent <= 0) {
+        view.noLocalUse = true;
+        return view;
+    }
     const tokensPerPercent = used(atFetch) / p;
 
     // % used over time: points every 10 minutes for the 5-hour window, every hour for the week. Its last point is
@@ -285,9 +297,58 @@ function figuresView(
             view.projection = null;
             view.runsOutAt = f.midRunsOutAt;
             view.lastsUntilReset = f.midRunsOutAt === null;
+        } else if (dataFrom + 2 * WEEK > now) {
+            view.forecastFrom = dataFrom + 2 * WEEK;
         }
     }
     return view;
+}
+
+// The account that wrote a file at time `t`: the last owner from before `t`, or `fallback` before the first one (a file
+// written before Claude Code recorded owners, or in a folder only one account uses).
+export function ownerAt(owners: [number, string][] | undefined, t: number, fallback: string | null): string | null {
+    let owner = fallback;
+    for (const [from, id] of owners ?? []) {
+        if (from > t) break;
+        owner = id;
+    }
+    return owner;
+}
+
+// The part of each file `account` wrote: its tokens, recent replies, unfinished reply and limit stops from while that
+// account owned it. A subagent's file goes by its session's owners. With chats shared between accounts, this keeps
+// each account's limits and estimates to its own replies. `fallback`: the owner of anything written before a file
+// names one (the account whose folder the files really are in).
+export function ownedBy(files: SessionFile[], account: string | null, fallback: string | null): SessionFile[] {
+    if (account === null) return [];
+    const sessionOwners = new Map<string, [number, string][]>();
+    for (const f of files) if (f.kind === 'session' && f.owners) sessionOwners.set(f.sessionId, f.owners);
+    const out: SessionFile[] = [];
+    for (const f of files) {
+        const owners = f.kind === 'session' ? f.owners : sessionOwners.get(f.sessionId);
+        const ids = new Set((owners ?? []).map(([, id]) => id));
+        if (owners?.[0]?.[0] !== undefined && owners[0][0] <= 1) {
+            // Owned from the start: the fallback never applies.
+        } else {
+            ids.add(fallback ?? '');
+        }
+        if (!ids.has(account)) continue;
+        if (ids.size === 1) {
+            out.push(f);
+            continue;
+        }
+        const mine = (t: number) => ownerAt(owners, t, fallback) === account;
+        const tokens: Record<string, Tokens> = {};
+        for (const [b, t] of Object.entries(f.tokens)) if (mine(Number(b))) tokens[b] = t;
+        out.push({
+            ...f,
+            tokens,
+            recent: f.recent.filter((r) => mine(r.at)),
+            pending: f.pending && mine(f.pending.at) ? f.pending : null,
+            limits: f.limits.filter((l) => (l.owner ?? ownerAt(owners, l.hitAt, fallback)) === account),
+        });
+    }
+    return out;
 }
 
 // The latest limit stop of each kind that is still in force: its reset is ahead, and its session hasn't gone on

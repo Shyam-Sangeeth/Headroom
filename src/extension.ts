@@ -11,12 +11,12 @@ import { hookLogPath, hookScriptPath, hookStatus, installHook, refreshHook, remo
 import { Billing, LimitWindow, readAccount, readUsage, watchUsage } from './claudeUsage';
 import { claudeExecutable, UsageRefresher } from './usageRefresh';
 import { readUsageReport, reportPath } from './usageReport';
-import { activeStops, cacheStates, DAY } from './usageMath';
+import { activeStops, cacheStates, DAY, ownedBy } from './usageMath';
 import { autoContinued, continuedDueAt, continuedText, RunningChat, runningChats, switchBlockedText, findLimit, limitHistory, pausedLimits, pausedStatus, REMIND_LATE_MS, reminderDueAt, reminderDueNow, reminderText, samePath, ViewLimit } from './limitList';
 import { alertNotice, cacheWarning, lastReplyAt, limitAlerts, limitsView, usageView } from './usageView';
 import { OnceMarkers } from './onceMarkers';
 import { configFileOf, defaultClaudeHome, setActiveConfigDir } from './claudeDir';
-import { accountEntries, AccountEntry, accountId, activeConfigDir, AccountView, listAccounts, newAccountFolder, withConfigDir } from './accounts';
+import { accountEntries, AccountEntry, accountId, activeConfigDir, AccountView, listAccounts, newAccountFolder, shareHistory, unshareHistory, withConfigDir } from './accounts';
 
 // Alert and reminder markers older than this are deleted at startup: their limit windows are long over.
 const MARKER_MAX_AGE_MS = 30 * DAY;
@@ -54,6 +54,10 @@ function inThisWindow(cwd: string | null): boolean {
 }
 
 // ---- Accounts ----
+// Starts the active account's runtime again (set in activate): after its chat folders are linked or unlinked, its
+// scanner reads another folder.
+let restartRuntime: () => void = () => {};
+
 // The chats Claude is working in, on any account; set by the Dashboard. Switching waits until they're done.
 let runningNow: () => RunningChat[] = () => [];
 
@@ -119,15 +123,30 @@ function webviewHtml(webview: vscode.Webview, media: vscode.Uri): string {
 // "continued" notice and the countdown), so a chat left open on an account the panel no longer uses isn't forgotten.
 // Kept across switches, so switching back doesn't read the files again.
 class Scanners {
+    // By the real chat folder: accounts that share Main's chats (a linked projects folder) share one scanner, so a chat
+    // is read, and counted, once.
     private readonly map = new Map<string, Scanner>();
 
     constructor(private readonly ctx: vscode.ExtensionContext) {}
 
+    // The real folder an account's chats are in.
+    static keyOf(home: string): string {
+        const projects = path.join(home, 'projects');
+        try {
+            return fs.realpathSync.native(projects).toLowerCase();
+        } catch {
+            return path.resolve(projects).toLowerCase();
+        }
+    }
+
+    // `id`: the account asking, whose storage keeps the scan cache (Main's when the folder is Main's).
     get(id: string, home: string): Scanner {
-        let s = this.map.get(id);
+        const key = Scanners.keyOf(home);
+        let s = this.map.get(key);
         if (s) return s;
+        const owner = key === Scanners.keyOf(defaultClaudeHome()) ? 'main' : id;
         // The scan cache lives in a file of its own: in globalState, VS Code would load its 0.5 MB into every window.
-        const cacheFile = path.join(storageFor(this.ctx, id), 'scan-cache.json');
+        const cacheFile = path.join(storageFor(this.ctx, owner), 'scan-cache.json');
         s = new Scanner(
             () => {
                 try {
@@ -152,27 +171,30 @@ class Scanners {
             },
             home,
         );
-        this.map.set(id, s);
+        this.map.set(key, s);
         s.start();
         return s;
     }
 
-    drop(id: string): void {
-        this.map.get(id)?.dispose();
-        this.map.delete(id);
+    // Stops the scanner reading an account's own chat folder, before that folder becomes a link.
+    release(home: string): void {
+        const key = Scanners.keyOf(home);
+        this.map.get(key)?.dispose();
+        this.map.delete(key);
     }
 
-    // Stops the scanners of accounts no longer listed.
-    keep(ids: Set<string>): void {
-        for (const [id, s] of this.map) {
-            if (ids.has(id)) continue;
+    // Stops the scanners no listed account's chats are in (an account removed, or now sharing Main's).
+    keep(homes: string[]): void {
+        const keys = new Set(homes.map((h) => Scanners.keyOf(h)));
+        for (const [key, s] of this.map) {
+            if (keys.has(key)) continue;
             s.dispose();
-            this.map.delete(id);
+            this.map.delete(key);
         }
     }
 
     dispose(): void {
-        this.keep(new Set());
+        this.keep([]);
     }
 }
 
@@ -200,7 +222,8 @@ class AccountRuntime {
         let lastStopAt = 0;
         const onChanged = () => {
             dashboard.refresh();
-            const s = activeStops(scanner.all(), Date.now());
+            // Only the active account's own stops: another account's in a shared chat isn't this one's limit.
+            const s = activeStops(dashboard.limitFiles(), Date.now());
             const hit = Math.max(s.fiveHour?.hitAt ?? 0, s.weekly?.hitAt ?? 0);
             if (hit > lastStopAt) {
                 const first = lastStopAt === 0;
@@ -314,14 +337,15 @@ class Dashboard {
         this.scanners.dispose();
     }
 
-    // The signed-in accounts the panel doesn't use now, each with its scanner. Stops the scanners of accounts no
-    // longer listed.
+    // The scanners of the signed-in accounts the panel doesn't use now, besides the active one's: one per real chat
+    // folder, so an account sharing Main's chats adds none. Stops the scanners no listed account needs.
     private others(list = accounts()): { account: AccountView; scanner: Scanner }[] {
-        this.scanners.keep(new Set(list.map((a) => a.id)));
+        this.scanners.keep(list.filter((a) => a.active || a.signedIn).map((a) => a.folder));
         const out: { account: AccountView; scanner: Scanner }[] = [];
         for (const a of list) {
             if (a.active || !a.signedIn) continue;
             const scanner = this.scanners.get(a.id, a.folder);
+            if (scanner === this.scanner || out.some((o) => o.scanner === scanner)) continue;
             if (!this.listened.has(scanner)) {
                 // Its first read ending matters too: reminders wait until every account's files are read.
                 scanner.on('changed', () => this.refresh()).on('progress', () => scanner.progress.total === 0 && this.refresh());
@@ -332,49 +356,83 @@ class Dashboard {
         return out;
     }
 
-    // Stopped sessions waiting for a reset: the active account's, and those on the other accounts (named), since a
-    // chat left open on one keeps its account. The next reset first.
-    private paused(): ViewLimit[] {
-        const dismissed = new Set(this.ctx.globalState.get<string[]>('dismissed', []));
-        const now = Date.now();
-        const out = pausedLimits(this.scanner.all(), dismissed, now, inThisWindow);
-        for (const o of this.others()) {
-            out.push(...pausedLimits(o.scanner.all(), dismissed, now, inThisWindow).map((p) => ({ ...p, account: o.account.name })));
-        }
-        return out.sort((a, b) => (a.resetsAt ?? Infinity) - (b.resetsAt ?? Infinity));
+    // Who wrote a folder's files before they name an owner: Main for Main's own folder (shared or not), else the
+    // account whose folder it is.
+    private fallbackOwner(list: AccountView[], folderOf: AccountView | undefined): string | null {
+        const main = list.find((a) => a.configDir === null);
+        if (!folderOf) return null;
+        return Scanners.keyOf(folderOf.folder) === Scanners.keyOf(main?.folder ?? defaultClaudeHome()) ? main?.accountUuid ?? null : folderOf.accountUuid;
     }
 
-    // Every account's session files, for the activity sections: the active account's as they are, the others' as
-    // copies carrying the account's name. Limits and their estimates use only the active account's (this.scanner).
+    // The active account's own part of its chats: what its limits, estimates and alerts count. With Main's chats
+    // shared, the others' replies in them are left out (session files name their owner).
+    limitFiles(list = accounts()): SessionFile[] {
+        const active = list.find((a) => a.active);
+        if (!active?.accountUuid) return this.scanner.all();
+        return ownedBy(this.scanner.all(), active.accountUuid, this.fallbackOwner(list, active));
+    }
+
+    // Every account's session files, for the activity sections, the stopped sessions and the notifications. A file
+    // last written by an account the panel doesn't use now carries that account's name (SessionFile.account).
     private allFiles(list = accounts()): SessionFile[] {
-        const out = this.scanner.all();
-        for (const o of this.others(list)) for (const f of o.scanner.all()) out.push({ ...f, account: o.account.name });
+        const active = list.find((a) => a.active);
+        const names = new Map(list.filter((a) => a.accountUuid).map((a) => [a.accountUuid!, a.name]));
+        const name = (files: SessionFile[], fallback: string | null, fallbackName: string | null) => {
+            const sessionOwner = new Map(files.filter((x) => x.kind === 'session').map((x) => [x.sessionId, x.owners?.[x.owners.length - 1]?.[1]]));
+            return files.map((x) => {
+                const owner = (x.kind === 'session' ? x.owners?.[x.owners.length - 1]?.[1] : sessionOwner.get(x.sessionId)) ?? fallback;
+                const label = owner === null ? fallbackName : owner === active?.accountUuid ? null : names.get(owner) ?? fallbackName;
+                return label ? { ...x, account: label } : x;
+            });
+        };
+        const out = name(this.scanner.all(), this.fallbackOwner(list, active), null);
+        for (const o of this.others(list)) out.push(...name(o.scanner.all(), this.fallbackOwner(list, o.account), o.account.name));
         return out;
     }
 
-    // The other accounts' limit history, named, with the active account's.
+    // Stopped sessions waiting for a reset, on every account (a chat left open on one keeps its account). The next
+    // reset first.
+    private paused(): ViewLimit[] {
+        const dismissed = new Set(this.ctx.globalState.get<string[]>('dismissed', []));
+        return pausedLimits(this.allFiles(), dismissed, Date.now(), inThisWindow);
+    }
+
     private history(list: AccountView[], since: number): ViewLimit[] {
-        const out = limitHistory(this.scanner.all(), since, inThisWindow);
-        for (const o of this.others(list)) out.push(...limitHistory(o.scanner.all(), since, inThisWindow).map((l) => ({ ...l, account: o.account.name })));
-        return out.sort((a, b) => b.hitAt - a.hitAt);
+        return limitHistory(this.allFiles(list), since, inThisWindow);
     }
 
-    // A limit by id, on the active account or another one.
     private findLimit(id: string): ViewLimit | undefined {
-        const here = findLimit(this.scanner.all(), id, inThisWindow);
-        if (here) return here;
-        for (const o of this.others()) {
-            const l = findLimit(o.scanner.all(), id, inThisWindow);
-            if (l) return { ...l, account: o.account.name };
-        }
-        return undefined;
+        return findLimit(this.allFiles(), id, inThisWindow);
     }
 
-    // A removed account: stops its scanner and /usage run, and deletes what Headroom kept for it (its scan cache and
-    // report). Its Claude Code folder is the user's and stays.
+    // Every added account with no chats of its own shares Main's (asked for on 2026-12-09: by default, no button):
+    // its chat folders become links to Main's. One that fails is tried again 10 minutes later, and its card says why.
+    readonly shareErrors = new Map<string, { at: number; message: string }>();
+    private shareChats(): void {
+        for (const a of accounts()) {
+            if (a.configDir === null || a.history !== 'empty') continue;
+            const failed = this.shareErrors.get(a.id);
+            if (failed && Date.now() - failed.at < 10 * 60_000) continue;
+            this.scanners.release(a.folder); // Headroom's own watcher on the folder goes first
+            try {
+                shareHistory(a.configDir);
+                this.shareErrors.delete(a.id);
+            } catch (e) {
+                this.shareErrors.set(a.id, { at: Date.now(), message: (e as Error).message });
+                continue;
+            }
+            accountsMemo = undefined;
+            // The active account's scanner read the old folder: start it again on Main's.
+            if (a.active) restartRuntime();
+        }
+    }
+
+    // A removed account: stops its /usage run and deletes what Headroom kept for it (its report, and its scan cache if
+    // it had its own chats). Its Claude Code folder is the user's and stays.
     private forget(id: string): void {
         if (id === 'main') return;
-        this.scanners.drop(id);
+        accountsMemo = undefined;
+        this.others(); // stops the scanner it no longer needs
         this.otherRefreshers.get(id)?.dispose();
         this.otherRefreshers.delete(id);
         try {
@@ -405,9 +463,10 @@ class Dashboard {
 
     state() {
         const c = config();
-        const files = this.scanner.all();
         const snap = readUsage();
         const list = accounts();
+        // The active account's own replies: what its limits and estimates count.
+        const files = this.limitFiles(list);
         this.watchAccounts(list);
         // The activity sections take every account's files; the other accounts' plans go into the plan comparison.
         const others = this.others(list).map((o) => o.account);
@@ -426,7 +485,7 @@ class Dashboard {
                 // When the next background /usage runs start, for the countdowns beside "Updated at".
                 next: this.refresher.nextRuns(snap?.fetchedAt ?? null, lastReplyAt(files)),
             },
-            accounts: list.map((a) => ({ ...a, checking: this.otherRefreshers.get(a.id)?.running === true })),
+            accounts: list.map((a) => ({ ...a, checking: this.otherRefreshers.get(a.id)?.running === true, shareError: this.shareErrors.get(a.id)?.message ?? null })),
             // Chats Claude is working in, on any account: the Accounts tab's Switch waits for them.
             running: runningNow(),
             settings: {
@@ -450,6 +509,7 @@ class Dashboard {
         if (this.refreshTimer) return;
         this.refreshTimer = setTimeout(() => {
             this.refreshTimer = undefined;
+            this.shareChats();
             this.post();
             this.updateStatus();
             this.scheduleReminders();
@@ -638,8 +698,11 @@ class Dashboard {
     // Claude Code only types a prompt into the session's input; it never sends one for another extension. If the
     // session is already open in a panel, Claude Code brings that panel forward and leaves its input alone.
     async openSession(l: Pick<ViewLimit, 'sessionId' | 'cwd' | 'title' | 'project' | 'inThisWindow'> & { account?: string | null }, withMessage: boolean): Promise<void> {
-        // A session on another account is in that account's folder: the panel finds it only after switching back.
-        if (l.account) {
+        // A session on another account that doesn't share Main's chats is in that account's folder: the panel finds it
+        // only after switching back. One in the active account's chat folder (shared) opens as it is, and goes on with
+        // the active account.
+        const reachable = this.scanner.all().some((f) => f.kind === 'session' && f.sessionId === l.sessionId);
+        if (l.account && !reachable) {
             const target = accounts().find((a) => !a.active && a.name === l.account);
             if (!target) return;
             const pick = await vscode.window.showInformationMessage(
@@ -677,7 +740,7 @@ class Dashboard {
     private updateStatus(): void {
         if (!this.runtime) return;
         const now = Date.now();
-        const files = this.scanner.all();
+        const files = this.limitFiles();
         // Every account's conversations, like the Cache tab.
         show(this.cacheStatus, cacheWarning(cacheStates(this.allFiles(), now, DAY, os.homedir()), now));
         // Usage limits, their alerts and the paused-session countdown are a plan's: API billing has none.
@@ -705,11 +768,7 @@ class Dashboard {
     // Tells when sessions a limit stopped went on by themselves after the reset, in one notification. Only one VS Code
     // window shows each: the first to claim it.
     private notifyContinued(now: number): void {
-        const all = [
-            ...autoContinued(this.scanner.all(), now, inThisWindow),
-            ...this.others().flatMap((o) => autoContinued(o.scanner.all(), now, inThisWindow).map((p) => ({ ...p, account: o.account.name }))),
-        ];
-        const fresh = all.filter((p) => now >= continuedDueAt(p) && this.shown.claim(`continued:${p.id}`));
+        const fresh = autoContinued(this.allFiles(), now, inThisWindow).filter((p) => now >= continuedDueAt(p) && this.shown.claim(`continued:${p.id}`));
         if (fresh.length === 0) return;
         const open = fresh.length === 1 ? 'Open Session' : 'Show Sessions';
         void vscode.window.showInformationMessage(continuedText(fresh), open).then(async (pick) => {
@@ -866,6 +925,12 @@ async function addAccount(): Promise<void> {
         void vscode.window.showErrorMessage(`Couldn't make ${configDir}: ${(e as Error).message}`);
         return;
     }
+    // A new account shares Main's chats from the start: every chat shows and reopens whichever account is active.
+    try {
+        shareHistory(configDir);
+    } catch {
+        // It keeps chats of its own; the Accounts tab offers sharing later.
+    }
     await config().update('accounts', [...addedAccounts(), { name, configDir }], vscode.ConfigurationTarget.Global);
     const added = accounts().find((a) => a.configDir !== null && samePath(a.configDir, configDir));
     if (added) openSignIn(added);
@@ -906,6 +971,14 @@ async function removeAccount(a: AccountView): Promise<boolean> {
         const main = accounts().find((x) => x.configDir === null);
         if (main && !(await switchAccount(main))) return false;
     }
+    // Its links to Main's chats go, so deleting its folder later can't reach them.
+    if (a.history === 'shared') {
+        try {
+            unshareHistory(a.configDir);
+        } catch {
+            // Its folder stays as it was; Main's chats are untouched either way.
+        }
+    }
     await config().update(
         'accounts',
         addedAccounts().filter((e) => !samePath(e.configDir, a.configDir!)),
@@ -936,15 +1009,16 @@ export function activate(ctx: vscode.ExtensionContext): void {
     // The runtime for the active account, started again when the panel's account changes (from the Accounts tab, the
     // alert, another window, or the setting edited by hand).
     let runtime: AccountRuntime | undefined;
-    const start = () => {
+    const start = (force = false) => {
         const dir = currentAccountDir();
-        if (runtime && runtime.configDir === dir) return;
+        if (!force && runtime && runtime.configDir === dir) return;
         runtime?.dispose();
         setActiveConfigDir(dir);
         runtime = new AccountRuntime(ctx, dashboard, dashboard.scanners, dir);
         dashboard.attach(runtime);
     };
     start();
+    restartRuntime = () => start(true);
 
     ctx.subscriptions.push(
         { dispose: () => runtime?.dispose() },

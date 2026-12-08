@@ -1,7 +1,7 @@
 // The Usage tab's estimates, the limit-reached view, the stops in force, and the alert keys.
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { windowView, activeStops, limitWindowKey, weeklyForecast, HOUR, DAY, WEEK } = require('../out/usageMath');
+const { windowView, activeStops, limitWindowKey, weeklyForecast, ownedBy, ownerAt, HOUR, DAY, WEEK } = require('../out/usageMath');
 const { BUCKET_MS, costOf } = require('../out/scanner');
 
 const MIN = 60_000;
@@ -36,6 +36,53 @@ test('figures only: a fast pace runs out before the reset', () => {
     assert.ok(v.runsOutAt !== null && v.runsOutAt < v.end, 'runs out before the reset');
     assert.ok(Math.abs(v.runsOutAt - (now + HOUR)) < 15 * MIN, 'about an hour from now at 50% an hour');
     assert.equal(v.projection[1][1], 100);
+});
+
+test("no chart when none of the window's use is on this PC, and when the weekly forecast can start", () => {
+    const now = Date.now();
+    // An account used on another device: 54% used, no chats here.
+    const week = { label: 'Weekly limit', percent: 54, precise: 54.1, resetsAt: now + 3 * DAY };
+    const away = windowView(week, 7 * DAY, DAY, now, new Map(), null, null, true);
+    assert.equal(away.noLocalUse, true);
+    assert.equal(away.curve, null);
+    assert.equal(away.forecastFrom, null, 'nothing to count from');
+    // Chats here for the last 3 days only: a chart, but the forecast needs 2 weeks, so it starts 11 days from now.
+    const b = steadyBuckets(now, 3 * DAY, 0);
+    const recent = windowView(week, 7 * DAY, DAY, now, b, null, null, true);
+    assert.equal(recent.noLocalUse, false);
+    assert.ok(recent.curve);
+    assert.equal(recent.forecast, null);
+    const first = Math.min(...b.keys());
+    assert.equal(recent.forecastFrom, first + 2 * WEEK);
+    // The 5-hour limit never has a forecast, so no date either.
+    assert.equal(windowView({ ...week, label: '5-hour limit', resetsAt: now + HOUR }, 5 * HOUR, HOUR, now, b, null).forecastFrom, null);
+});
+
+test("ownedBy: each account gets its own part of a shared chat; files without owners go to the folder's account", () => {
+    const now = Date.now();
+    const switchAt = now - HOUR;
+    const t = [1, 1, 1, 1, 1, 1];
+    const file = (o) => ({ kind: 'session', sessionId: 's', tokens: {}, recent: [], pending: null, limits: [], ...o });
+    const shared = file({
+        owners: [[1, 'main'], [switchAt, 'work']],
+        tokens: { [now - 2 * HOUR]: t, [now - 10 * MIN]: t },
+        recent: [{ id: 'a', at: now - 2 * HOUR, cost: 1 }, { id: 'b', at: now - 10 * MIN, cost: 1 }],
+        limits: [{ id: 'l', owner: 'main', hitAt: now - 90 * MIN }],
+    });
+    const old = file({ sessionId: 'old', tokens: { [now - DAY]: t } }); // written before owners were recorded
+    const sub = { ...file({ kind: 'subagent' }), tokens: { [now - 5 * MIN]: t } }; // goes by its session's owners
+    const mine = ownedBy([shared, old, sub], 'work', 'main');
+    assert.deepEqual(mine.map((f) => f.sessionId), ['s', 's'], "Work: its part of the shared chat and its subagent, not Main's old chat");
+    assert.deepEqual(Object.keys(mine[0].tokens).map(Number), [now - 10 * MIN]);
+    assert.deepEqual(mine[0].recent.map((r) => r.id), ['b']);
+    assert.deepEqual(mine[0].limits, [], "Main's limit stop isn't Work's");
+    const main = ownedBy([shared, old, sub], 'main', 'main');
+    assert.deepEqual(main.map((f) => f.sessionId), ['s', 'old', 's']);
+    assert.deepEqual(main[2].tokens, {}, "the subagent's replies came after the switch: none are Main's");
+    assert.deepEqual(Object.keys(main[0].tokens).map(Number), [now - 2 * HOUR]);
+    assert.equal(main[0].limits.length, 1);
+    assert.deepEqual(ownedBy([shared], null, 'main'), [], 'no account, nothing');
+    assert.equal(ownerAt(undefined, now, 'main'), 'main');
 });
 
 test('figures only: a reset that has passed shows 0%', () => {

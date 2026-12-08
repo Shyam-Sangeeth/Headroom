@@ -133,10 +133,18 @@ the account's id. The uninstall script can't read VS Code settings, so `installH
 folder in `<default folder>/headroom/hook-folders.json` (`hookFolders`). Facts behind it, read in the Claude Code
 extension's `extension.js` (2.1.337) on 2026-12-08: the panel builds each session's environment from
 `claudeCode.environmentVariables` when it starts the session (`uo()`), watches that setting and re-reads the account
-from the new folder, and the setting is machine-scoped (write it to the user settings). Seen live on 2026-12-08:
-switching to a second account in the real panel started a session in its folder. Headroom only switches when the user
-clicks; don't add automatic switching at a limit (declined on 2026-12-08: it would make Headroom a tool for getting
-around usage limits).
+from the new folder, and the setting is machine-scoped (write it to the user settings). Sharing Main's chats (asked
+for on 2026-12-09): an account's `projects` and `file-history` become directory junctions to Main's (`shareHistory` in
+accounts.ts, only when they hold no file; done by itself for every added account in that state, `Dashboard.shareChats`
+on each refresh, no button: asked for on 2026-12-09; removing an account unlinks them first). Claude Code writes a
+`session-owner` record (`accountUuid`, no timestamp) every few replies; the scanner keeps the changes as
+`SessionFile.owners` ([from, accountUuid], from = just after the last reply) and each limit stop's `owner`, and
+`ownedBy` gives the active account only its own replies for limits, estimates, alerts and stops
+(`Dashboard.limitFiles`). Anything written before a file names an owner belongs to the account whose folder it really
+is (Main for Main's). `Scanners` is keyed by the real chat folder and the scanner's root is resolved, so a shared
+folder is read once with one set of paths. Seen live on 2026-12-08: switching to a second account in the real panel
+started a session in its folder. Headroom only switches when the user clicks; don't add automatic switching at a limit
+(declined on 2026-12-08: it would make Headroom a tool for getting around usage limits).
 
 Facts it relies on, checked on 2026-12-07 against Claude Code 2.1.337:
 - **Limit records.** A limit stop is an assistant record with `error: "rate_limit"`, `isApiErrorMessage: true`,

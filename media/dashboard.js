@@ -231,7 +231,7 @@ function limitSettingsSection() {
             'div',
             { class: 'group settings-group' },
         toggle(
-            'Continue automatically at usage limit',
+            h('span', {}, 'Continue automatically at usage limit', accountPill()),
             s.autoContinue === true,
             (v) => vscode.postMessage({ type: 'setAutoContinue', value: v }),
             [
@@ -422,6 +422,15 @@ function historySection() {
     );
 }
 
+// The active account's name in a pill, for what belongs to one account (its limits, credits, tips, sign-in and
+// auto-continue), with the name from the Accounts tab. Only with more than one account.
+function accountPill() {
+    const list = state.accounts || [];
+    const active = list.find((/** @type {any} */ a) => a.active);
+    if (list.length < 2 || !active) return null;
+    return h('span', { class: 'account-pill', title: `These figures are ${active.name}'s, the account the Claude Code panel uses now.` }, active.name);
+}
+
 // A section heading with, on the right, when its figures last changed, and for figures the background /usage run
 // updates, a countdown to its next run ("next in 4m 10s"; tick() keeps it current).
 /**
@@ -429,8 +438,9 @@ function historySection() {
  * @param {number | null | undefined} t
  * @param {string} tip
  * @param {number | null} [next] when the next background run starts (ms)
+ * @param {boolean} [ofAccount] the section is the active account's alone: its name goes beside the title
  */
-function sectionHead(title, t, tip, next = null) {
+function sectionHead(title, t, tip, next = null, ofAccount = false) {
     const running = state.refresh && state.refresh.running;
     // A small pill beside the time: "↻ 4:08" counting down, "↻ updating…" while the run is going.
     const countdown =
@@ -442,7 +452,7 @@ function sectionHead(title, t, tip, next = null) {
                   h('span', { class: 'next-icon', 'aria-hidden': 'true' }, '↻'),
                   running ? h('span', {}, 'updating…') : h('span', { class: 'next-time', 'data-due': next }, nextIn(next - Date.now())),
               );
-    return h('h2', { class: 'section-head' }, h('span', {}, title), t ? h('span', { class: 'updated' }, h('span', { title: tip }, `Updated ${at(t)}`), countdown) : null);
+    return h('h2', { class: 'section-head' }, h('span', {}, title, ofAccount ? accountPill() : null), t ? h('span', { class: 'updated' }, h('span', { title: tip }, `Updated ${at(t)}`), countdown) : null);
 }
 
 // When the next background run for the figures or the report (tips) starts: null when the refresh is off.
@@ -580,7 +590,16 @@ function meterRow(w, ...extra) {
         detail,
         // The chart first, then the text that explains it.
         !w.hasReset && w.curve && limitChart(w),
+        // Nothing of this window's use is in this PC's chats: say why there's no chart rather than leave a gap.
+        !w.hasReset && w.noLocalUse
+            ? h(
+                  'div',
+                  { class: 'meter-detail' },
+                  "No chart or estimates for this window yet: Headroom works them out from this account's chats on this PC, and none of this window's use happened here (it was used on another device, or before you added the account here). They appear once you use it on this PC.",
+              )
+            : null,
         !w.hasReset &&
+            !w.noLocalUse &&
             h(
                 'div',
                 {
@@ -595,6 +614,14 @@ function meterRow(w, ...extra) {
                 w.leftAtPace !== null ? ` · about ${compact(w.leftAtPace)} left at this rate` : '',
             ),
         !w.hasReset && lastsLine(w),
+        // The weekly forecast needs 2 weeks of this account's chats here; until then the estimate uses the last day.
+        !w.hasReset && !w.noLocalUse && w.forecastFrom
+            ? h(
+                  'div',
+                  { class: 'meter-detail', title: 'The forecast compares the rest of this week with the same days and hours of your past weeks, so it needs at least 2 of them.' },
+                  `The usual-week forecast starts ${at(w.forecastFrom)}, once there are 2 weeks of this account's chats on this PC. Until then the estimate uses the last day's pace.`,
+              )
+            : null,
         ...extra,
     );
 }
@@ -832,7 +859,7 @@ function limitsSection(snap) {
     return h(
         'section',
         {},
-        sectionHead('Plan limits', snap.fetchedAt, FETCH_TIP, nextRun('figures')),
+        sectionHead('Plan limits', snap.fetchedAt, FETCH_TIP, nextRun('figures'), true),
         h(
             'p',
             { class: 'desc as-of', title: 'Claude Code saves these figures each time it checks your usage, roughly every half hour while it\'s running.' },
@@ -885,7 +912,7 @@ function creditsSection(c) {
     return h(
         'section',
         {},
-        sectionHead('Usage credits', state.usage.snapshot && state.usage.snapshot.fetchedAt, FETCH_TIP, nextRun('figures')),
+        sectionHead('Usage credits', state.usage.snapshot && state.usage.snapshot.fetchedAt, FETCH_TIP, nextRun('figures'), true),
         h(
             'div',
             { class: 'meter-row group' },
@@ -1579,7 +1606,7 @@ function tipsSection(report) {
     return h(
         'section',
         {},
-        sectionHead('Claude Code' + "'" + 's tips', report.at, 'From Claude Code' + "'" + 's /usage, which the dashboard runs in the background.', nextRun('report')),
+        sectionHead('Claude Code' + "'" + 's tips', report.at, 'From Claude Code' + "'" + 's /usage, which the dashboard runs in the background.', nextRun('report'), true),
         h(
             'div',
             { class: 'group' },
@@ -1620,7 +1647,9 @@ function signInBanner() {
     return h(
         'div',
         { class: 'banner', role: 'alert', title: `Claude Code: ${r.signInWarning}` },
-        h('strong', {}, '⚠ Claude Code sign-in ends soon. '),
+        h('strong', {}, '⚠ Claude Code sign-in ends soon.'),
+        accountPill(),
+        ' ',
         when ? `It ends ${when}. ` : `${r.signInWarning.replace(/[.\s]*$/, '')}. `,
         'Sign in again before then: run ',
         h('code', {}, 'claude auth login'),
@@ -1643,7 +1672,7 @@ function usageTab() {
             : h(
                   'section',
                   {},
-                  h('h2', {}, 'Plan limits'),
+                  h('h2', {}, 'Plan limits', accountPill()),
                   h('p', { class: 'empty' }, 'No usage figures yet. Claude Code saves them when it checks your usage, which it does while it\'s running.'),
               ),
         snap && creditsSection(snap.credits),
@@ -1745,7 +1774,7 @@ function render() {
                 h(
                     'section',
                     {},
-                    h('h2', {}, 'Claude Code' + "'" + 's tips'),
+                    h('h2', {}, 'Claude Code' + "'" + 's tips', accountPill()),
                     h('p', { class: 'empty' }, `No tips yet. The dashboard gets them from Claude Code's /usage, which it runs in the background when ${apiBilling() ? 'Refresh usage tips' : 'Refresh usage figures'} is on (Settings tab).`),
                 ),
         ];
@@ -1805,6 +1834,20 @@ function accountMeter(label, w) {
     );
 }
 
+// Whose chats an account lists. Accounts share Main's chats by default; one with chats of its own keeps them.
+/** @param {any} a */
+function historyLine(a) {
+    if (a.history === 'main' || !a.history) return null;
+    if (a.history === 'shared') {
+        return h('div', { class: 'meta', title: "Its chat folders link to Main's: the Claude Code panel lists every chat whichever account is active, and each reply counts towards the account that made it." }, "Chats: shared with Main");
+    }
+    if (a.shareError) return h('div', { class: 'meta warn', title: a.shareError }, `Chats: not shared yet (${a.shareError}). Headroom tries again in a few minutes.`);
+    if (a.history === 'own') {
+        return h('div', { class: 'meta', title: "It had chats of its own before sharing, so Headroom leaves its folders alone: sharing would mean moving those chats." }, 'Chats: its own');
+    }
+    return null;
+}
+
 /** @param {any} a */
 function accountCard(a) {
     const u = a.usage;
@@ -1846,6 +1889,7 @@ function accountCard(a) {
                   `Continue automatically at usage limit: ${a.autoContinue ? 'on' : 'off'}`,
               )
             : null,
+        historyLine(a),
         figures,
         h(
             'div',

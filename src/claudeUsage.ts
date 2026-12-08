@@ -81,6 +81,8 @@ export interface Account {
     // or before signing in.
     email: string | null;
     signedIn: boolean;          // a Claude sign-in (oauthAccount) is in the file
+    // The signed-in account's id (oauthAccount.accountUuid): session files name their account by it.
+    accountUuid: string | null;
 }
 
 // From ~/.claude.json (or `file`, another account's): signed in with a Claude plan when its organization is one of
@@ -91,14 +93,15 @@ export function readAccount(file?: string): Account {
     try {
         cfg = readConfig(file);
     } catch {
-        return { billing: 'plan', plan: null, email: null, signedIn: false };
+        return { billing: 'plan', plan: null, email: null, signedIn: false, accountUuid: null };
     }
     const o = cfg?.oauthAccount;
     const email = typeof o?.emailAddress === 'string' ? o.emailAddress : null;
     const signedIn = !!o && typeof o === 'object';
+    const accountUuid = typeof o?.accountUuid === 'string' ? o.accountUuid : null;
     const plan = planOf(cfg);
-    if (plan || cfg?.cachedUsageUtilization) return { billing: 'plan', plan, email, signedIn };
-    return { billing: 'api', plan: null, email, signedIn };
+    if (plan || cfg?.cachedUsageUtilization) return { billing: 'plan', plan, email, signedIn, accountUuid };
+    return { billing: 'api', plan: null, email, signedIn, accountUuid };
 }
 
 function windowOf(label: string, w: any): LimitWindow | null {

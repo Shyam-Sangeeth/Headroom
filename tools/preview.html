@@ -14,6 +14,7 @@
     --vscode-button-secondaryForeground: #cccccc; --vscode-button-secondaryHoverBackground: #3c3c3c; --vscode-textLink-foreground: #4daafc;
     --vscode-input-background: #313131; --vscode-input-foreground: #cccccc; --vscode-input-border: #3c3c3c;
     --vscode-charts-green: #89d185; --vscode-charts-blue: #3794ff; --vscode-charts-orange: #d18616;
+    --vscode-badge-background: #616161; --vscode-badge-foreground: #f8f8f8;
   }
   html { background: #181818; }
   body { margin: 0; width: 316px; }
@@ -35,6 +36,7 @@
       'textLink-foreground': '#005fb8', 'input-background': '#ffffff', 'input-foreground': '#3b3b3b', 'input-border': '#cecece',
       'dropdown-background': '#ffffff', 'dropdown-foreground': '#3b3b3b', 'dropdown-border': '#cecece',
       'charts-green': '#388a34', 'charts-blue': '#1a85ff', 'charts-orange': '#d18616', 'editorWarning-foreground': '#bf8803',
+      'badge-background': '#cccccc', 'badge-foreground': '#3b3b3b',
       'inputValidation-warningBackground': '#f6f5d2', 'inputValidation-warningBorder': '#b89500',
       'editorHoverWidget-background': '#f8f8f8', 'editorHoverWidget-foreground': '#3b3b3b', 'editorHoverWidget-border': '#c8c8c8',
       'list-hoverBackground': '#f2f2f2', 'focusBorder': '#005fb8', 'sideBarSectionHeader-foreground': '#3b3b3b',
@@ -156,11 +158,11 @@
     billingSetting: 'auto',
     // Three accounts: the active Main one, a Work one on Max 5x, and one added but not signed in yet.
     accounts: [
-      { id: 'main', name: 'Main', configDir: null, folder: 'C:\\Users\\you\\.claude', active: true, added: false, email: 'you@example.com', plan: 'Pro', billing: 'plan', signedIn: true, autoContinue: true, checking: false,
+      { id: 'main', name: 'Main', configDir: null, folder: 'C:\\Users\\you\\.claude', active: true, added: false, email: 'you@example.com', plan: 'Pro', billing: 'plan', signedIn: true, autoContinue: true, history: 'main', checking: false,
         usage: { fetchedAt: now - 3 * min, fiveHour: { label: '5-hour limit', percent: 63, precise: 62.4, resetsAt: now + 2 * hr + 7 * min }, weekly: { label: 'Weekly limit', percent: 81, precise: 80.6, resetsAt: now + 2 * 24 * hr + 5 * hr } } },
-      { id: 'a1', name: 'Work', configDir: 'C:\\Users\\you\\.claude-work', folder: 'C:\\Users\\you\\.claude-work', active: false, added: true, email: 'you@work.example', plan: 'Max 5x', billing: 'plan', signedIn: true, autoContinue: false, checking: false,
+      { id: 'a1', name: 'Work', configDir: 'C:\\Users\\you\\.claude-work', folder: 'C:\\Users\\you\\.claude-work', active: false, added: true, email: 'you@work.example', plan: 'Max 5x', billing: 'plan', signedIn: true, autoContinue: false, history: 'shared', checking: false,
         usage: { fetchedAt: now - 2 * hr, fiveHour: { label: '5-hour limit', percent: 12, precise: 11.2, resetsAt: now - 30 * min }, weekly: { label: 'Weekly limit', percent: 30, precise: 29.5, resetsAt: now + 4 * 24 * hr } } },
-      { id: 'a2', name: 'Side project', configDir: 'C:\\Users\\you\\.claude-side-project', folder: 'C:\\Users\\you\\.claude-side-project', active: false, added: true, email: null, plan: null, billing: 'plan', signedIn: false, autoContinue: false, checking: false, usage: null },
+      { id: 'a2', name: 'Side project', configDir: 'C:\\Users\\you\\.claude-side-project', folder: 'C:\\Users\\you\\.claude-side-project', active: false, added: true, email: null, plan: null, billing: 'plan', signedIn: false, autoContinue: false, history: 'empty', checking: false, usage: null },
     ],
     // The next background /usage runs: the figures in 4 minutes, the tips' report with them.
     refresh: { running: false, lastRunAt: now - min, error: null, next: { figures: now + 4 * min + 10000, report: now + 4 * min + 10000 } },

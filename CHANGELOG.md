@@ -33,8 +33,13 @@
   their estimates are the active account's; the activity sections (tokens per day, where tokens went, models and
   cost, biggest requests, the Cache tab, the limit history) add up every account's chats on this PC, naming the
   account of each chat that isn't the active one, and compare the cost with all the accounts' plans together.
-  Switching waits while Claude is in the middle of a reply in a chat on any account. Headroom never reads or copies
-  a sign-in. **Headroom: Switch Claude Account** and **Headroom: Add Claude Account** in the command palette.
+  Switching waits while Claude is in the middle of a reply in a chat on any account.
+  Every account lists Main's chats: Headroom links each added account's chat folders to Main's (when it has none of
+  its own), so the panel lists and reopens every chat whichever account is active. Each reply still counts towards
+  the account that made it, from the account Claude Code notes in each chat. With more than one account, what belongs
+  to one account (its limits, credits, tips, sign-in banner and auto-continue switch) carries that account's name in
+  a pill. Headroom never reads or copies a sign-in. **Headroom: Switch Claude Account** and **Headroom: Add Claude
+  Account** in the command palette.
 - **Your own alert percentage:** **Almost at the limit at** (Limits tab) sets when the alert says a limit is almost
   reached, 90% by default. With more than one account, that alert has a **Switch Account** button.
 - **Tell me when a session continues:** when a session a limit stopped continues by itself after the reset (through
@@ -103,6 +108,9 @@
   there (**Refresh usage tips**).
 - Reading `~/.claude.json` again compares its text rather than its times, which on Windows could miss a quick
   same-size rewrite.
+- A limit whose use all happened on another device (an account just added here, for example) showed no chart and no
+  word why. It now says the chart and estimates come from this PC's chats, and the weekly limit says when its
+  usual-week forecast starts (2 weeks after the account's first chat here).
 
 ### For developers
 

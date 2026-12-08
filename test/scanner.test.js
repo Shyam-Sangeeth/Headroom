@@ -160,6 +160,16 @@ test("an open turn: Claude's reply called a tool, or a prompt or tool result has
     assert.equal(await open([typed(0, 'Fix it'), limitStop(1, 60)]), false, 'a limit stopped it');
 });
 
+test('owners: a shared chat reopened on another account changes owner from then on, and its limit stop says whose', async () => {
+    const u = usage(10, 10, 0, 0);
+    const owner = (id) => ({ type: 'session-owner', accountUuid: id, organizationUuid: 'org', sessionId: 'shared-chat' });
+    const [f] = (await scan({ 'shared-chat': [owner('main-id'), typed(0, 'Fix it'), reply(1, 'm1', [{ type: 'text', text: 'ok' }], u), owner('main-id'), limitStop(2, 60), owner('work-id'), typed(70, 'go on'), reply(71, 'm2', [{ type: 'text', text: 'ok' }], u)] })).filter((x) => x.sessionId === 'shared-chat');
+    assert.deepEqual(f.owners.map(([, id]) => id), ['main-id', 'work-id'], 'one entry per change');
+    assert.equal(f.owners[0][0], 1, 'owned from the start');
+    assert.ok(f.owners[1][0] > Date.parse(at(1)) && f.owners[1][0] <= Date.parse(at(70)), "the change starts after Main's last reply");
+    assert.equal(f.limits[0].owner, 'main-id');
+});
+
 test('sorts tools into kinds', () => {
     assert.equal(kindOfTool('Read', {}), 'read');
     assert.equal(kindOfTool('Grep', {}), 'read');

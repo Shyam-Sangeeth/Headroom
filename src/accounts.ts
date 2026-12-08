@@ -38,6 +38,10 @@ export interface AccountView {
     billing: Billing;
     signedIn: boolean;
     autoContinue: boolean;      // Continue automatically at usage limit is on in that folder (setting and hook)
+    accountUuid: string | null; // the signed-in account's id, which session files name their owner by
+    // Main's chats: 'main' for Main itself, 'shared' when its chat folders link to Main's, 'empty' when they could
+    // (no chats of its own yet), 'own' when it has chats of its own (sharing would have to move them: not offered).
+    history: 'main' | 'shared' | 'empty' | 'own';
     usage: { fetchedAt: number; fiveHour: LimitWindow | null; weekly: LimitWindow | null } | null;
 }
 
@@ -98,6 +102,8 @@ function view(name: string, configDir: string | null, active: boolean, added: bo
         billing: a.billing,
         signedIn: a.signedIn,
         autoContinue: autoContinueIn(configDir ?? defaultClaudeHome()),
+        accountUuid: a.accountUuid,
+        history: configDir === null ? 'main' : historyState(configDir),
         usage: u ? { fetchedAt: u.fetchedAt, fiveHour: u.fiveHour, weekly: u.weekly } : null,
     };
 }
@@ -112,6 +118,108 @@ export function listAccounts(setting: unknown, activeDir: string | null, mainNam
         out.push(view(path.basename(activeDir), activeDir, true, false));
     }
     return out;
+}
+
+// ---- Sharing Main's chats ----
+// Claude Code keeps an account's chats in <folder>projects and their checkpoints (for /rewind) in
+// <folder>ile-history. Linking both to Main's (a directory junction, no administrator rights needed) lets every
+// account list, reopen and continue the same chats. Each reply still counts towards the account that made it: session
+// files name their owner (SessionFile.owners). Headroom only ever replaces a folder that holds no files.
+
+export const SHARED_FOLDERS = ['projects', 'file-history'];
+
+// The real folder behind a path (a junction resolved), or null when there's none.
+function real(p: string): string | null {
+    try {
+        return fs.realpathSync.native(p);
+    } catch {
+        return null;
+    }
+}
+
+export function isLinked(p: string): boolean {
+    try {
+        return fs.lstatSync(p).isSymbolicLink();
+    } catch {
+        return false;
+    }
+}
+
+// Whether a folder holds any file at any depth (empty folders don't count). Links aren't followed.
+function hasFiles(dir: string): boolean {
+    let entries: fs.Dirent[];
+    try {
+        entries = fs.readdirSync(dir, { withFileTypes: true });
+    } catch {
+        return false;
+    }
+    return entries.some((e) => (e.isDirectory() ? hasFiles(path.join(dir, e.name)) : true));
+}
+
+export function historyState(configDir: string, mainHome = defaultClaudeHome()): 'shared' | 'empty' | 'own' {
+    const linked = SHARED_FOLDERS.every((f) => {
+        const p = path.join(configDir, f);
+        return isLinked(p) && real(p) !== null && real(p) === real(path.join(mainHome, f));
+    });
+    if (linked) return 'shared';
+    return SHARED_FOLDERS.some((f) => !isLinked(path.join(configDir, f)) && hasFiles(path.join(configDir, f))) ? 'own' : 'empty';
+}
+
+// Links an account's chat folders to Main's. Throws when one holds a file, or Main's folder is inside the account's.
+// Each folder is swapped without a moment when it's missing: the link is made under a temporary name, the old empty
+// folder moved aside, and the link renamed into its place; a step that fails puts things back. (Deleting the folder
+// first lost it on 2026-12-09: a file watcher on it left it "delete pending", so the link couldn't take its name.)
+export function shareHistory(configDir: string, mainHome = defaultClaudeHome()): void {
+    const account = path.resolve(configDir).toLowerCase() + path.sep;
+    if ((path.resolve(mainHome).toLowerCase() + path.sep).startsWith(account)) throw new Error(`Main's folder (${mainHome}) is inside ${configDir}.`);
+    for (const f of SHARED_FOLDERS) {
+        const p = path.join(configDir, f);
+        if (!isLinked(p) && hasFiles(p)) throw new Error(`${p} holds chats of its own, so Headroom won't replace it.`);
+    }
+    for (const f of SHARED_FOLDERS) {
+        const p = path.join(configDir, f);
+        const target = path.join(mainHome, f);
+        fs.mkdirSync(target, { recursive: true });
+        if (isLinked(p) && real(p) === real(target)) continue;
+        fs.mkdirSync(path.dirname(p), { recursive: true });
+        const temp = `${p}.headroom-link`;
+        if (isLinked(temp)) fs.unlinkSync(temp);
+        fs.symlinkSync(target, temp, 'junction');
+        let aside: string | null = null;
+        try {
+            if (isLinked(p)) {
+                fs.unlinkSync(p);
+            } else if (fs.existsSync(p)) {
+                aside = `${p}.headroom-old-${Date.now()}`;
+                fs.renameSync(p, aside);
+            }
+            fs.renameSync(temp, p);
+        } catch (e) {
+            try {
+                if (aside && !fs.existsSync(p)) fs.renameSync(aside, p);
+            } catch {
+                // Left as it was moved aside; the next try sees it.
+            }
+            if (isLinked(temp)) fs.unlinkSync(temp);
+            throw e;
+        }
+        if (aside) {
+            try {
+                fs.rmSync(aside, { recursive: true }); // empty folders only, checked above
+            } catch {
+                // Still watched by something: an empty folder, harmless.
+            }
+        }
+    }
+}
+
+// Back to chat folders of its own, empty. Main's chats stay where they are: only the links go.
+export function unshareHistory(configDir: string): void {
+    for (const f of SHARED_FOLDERS) {
+        const p = path.join(configDir, f);
+        if (isLinked(p)) fs.unlinkSync(p);
+        fs.mkdirSync(p, { recursive: true });
+    }
 }
 
 // A new account's folder: ~/.claude-<name>, made unique.
