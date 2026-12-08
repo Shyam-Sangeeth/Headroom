@@ -401,8 +401,8 @@ using shows fresh figures too.
 - **Switch** sets `CLAUDE_CONFIG_DIR` in the panel's **Environment Variables** setting to that account's folder, and
   changes nothing else there. New and reopened Claude Code sessions use that account; a session already open keeps
   its own, and goes on where it is. No reload is needed. Switching back to Main takes the variable out again.
-- **Not while Claude is working.** While Claude is in the middle of a reply in a chat on the active account
-  (writing, or running a tool), Switch is greyed out and a note names the chat; the alert's **Switch Account** and
+- **Not while Claude is working.** While Claude is in the middle of a reply in a chat on any account (writing,
+  or running a tool), Switch is greyed out and a note names the chat and its account; the alert's **Switch Account** and
   the command palette say so instead of switching. It's free again once the reply ends or you press Esc. A chat
   that stopped mid-reply without a word for 10 minutes (VS Code closed, for example) no longer counts.
 - **Limits follow the active account.** Each account has its own limits, so the plan-limit bars, their estimates

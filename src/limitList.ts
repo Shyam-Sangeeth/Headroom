@@ -139,21 +139,35 @@ export function pausedStatus(paused: ViewLimit[], now: number): { text: string; 
 // mid-turn. Long enough for a slow tool, such as a build, that writes nothing while it runs.
 export const RUNNING_QUIET_MS = 10 * 60_000;
 
-// The chats Claude is working in now: mid-turn, and written to in the last 10 minutes. Newest first.
-export function runningChats(files: SessionFile[], now: number): { sessionId: string; title: string; project: string }[] {
+export interface RunningChat {
+    sessionId: string;
+    title: string;
+    project: string;
+    account: string | null;     // the account, when it isn't the active one (see SessionFile.account)
+}
+
+// The chats Claude is working in now, on any account in `files`: mid-turn, and written to in the last 10 minutes.
+// Newest first.
+export function runningChats(files: SessionFile[], now: number): RunningChat[] {
     return files
         .filter((s) => s.kind === 'session' && s.turnOpen === true && now - s.mtimeMs <= RUNNING_QUIET_MS)
         .sort((a, b) => b.mtimeMs - a.mtimeMs)
         .map((s) => {
             const title = s.customTitle || s.aiTitle || s.lastPrompt || 'Untitled session';
-            return { sessionId: s.sessionId, title: title.length > 90 ? title.slice(0, 89) + '…' : title, project: path.basename(s.cwd ?? path.dirname(s.file)) };
+            return {
+                sessionId: s.sessionId,
+                title: title.length > 90 ? title.slice(0, 89) + '…' : title,
+                project: path.basename(s.cwd ?? path.dirname(s.file)),
+                account: s.account ?? null,
+            };
         });
 }
 
 // Why the account can't be switched now.
-export function switchBlockedText(running: { title: string; project: string }[]): string {
-    if (running.length === 1) return `Claude is still working in "${running[0].title}" (${running[0].project}). Switch accounts once it has finished.`;
-    return `Claude is still working in ${running.length} chats: ${running.map((r) => `"${r.title}" (${r.project})`).join(', ')}. Switch accounts once they have finished.`;
+export function switchBlockedText(running: (Pick<RunningChat, 'title' | 'project'> & { account?: string | null })[]): string {
+    const name = (r: (typeof running)[number]) => `"${r.title}" (${r.project}${r.account ? `, on ${r.account}` : ''})`;
+    if (running.length === 1) return `Claude is still working in ${name(running[0])}. Switch accounts once it has finished.`;
+    return `Claude is still working in ${running.length} chats: ${running.map(name).join(', ')}. Switch accounts once they have finished.`;
 }
 
 // A reminder is only for a reset this recent (counting from when it was due). An older one, such as a stop from days

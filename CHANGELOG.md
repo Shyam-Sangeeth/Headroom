@@ -33,7 +33,7 @@
   their estimates are the active account's; the activity sections (tokens per day, where tokens went, models and
   cost, biggest requests, the Cache tab, the limit history) add up every account's chats on this PC, naming the
   account of each chat that isn't the active one, and compare the cost with all the accounts' plans together.
-  Switching waits while Claude is in the middle of a reply in a chat on the active account. Headroom never reads or copies
+  Switching waits while Claude is in the middle of a reply in a chat on any account. Headroom never reads or copies
   a sign-in. **Headroom: Switch Claude Account** and **Headroom: Add Claude Account** in the command palette.
 - **Your own alert percentage:** **Almost at the limit at** (Limits tab) sets when the alert says a limit is almost
   reached, 90% by default. With more than one account, that alert has a **Switch Account** button.

@@ -1857,7 +1857,7 @@ function accountCard(a) {
                           class: 'primary',
                           disabled: busy,
                           title: busy
-                              ? 'Claude is still working in a chat on the active account. Switch once it has finished.'
+                              ? 'Claude is still working in a chat. Switch once it has finished.'
                               : 'New and reopened Claude Code sessions use this account. Sessions already open keep theirs.',
                           onclick: () => vscode.postMessage({ type: 'switchAccount', id: a.id }),
                       },
@@ -1875,7 +1875,7 @@ function accountCard(a) {
 function runningNote() {
     const running = state.running || [];
     if (running.length === 0 || (state.accounts || []).length < 2) return null;
-    const names = running.map((/** @type {any} */ r) => `"${r.title}" (${r.project})`).join(', ');
+    const names = running.map((/** @type {any} */ r) => `"${r.title}" (${whereOf(r)})`).join(', ');
     return h('p', { class: 'banner', role: 'status' }, `Claude is working in ${names}. Switching waits until ${running.length === 1 ? 'it has' : 'they have'} finished.`);
 }
 

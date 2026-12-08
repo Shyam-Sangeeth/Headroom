@@ -116,21 +116,22 @@ storage (`storageFor`: Main keeps the global storage root, so nothing moved for 
 accounts' scanners (`Dashboard.others`) feed only their stopped sessions: `paused()`, the reminders, the "continued"
 notice and the countdown include them with `account` set to the account's name (a chat left open after a switch keeps
 its account, found in review on 2026-12-08), and `openSession` asks to switch back before opening one. Switching is
-blocked while a chat on the active account is mid-turn (asked for on 2026-12-08): the scanner keeps `turnOpen` (a user
-prompt or tool result opens it, unless it's Esc's "[Request interrupted by user" or a slash command; a main-thread
-reply sets it from `stop_reason`, open unless `end_turn`, `stop_sequence`, `max_tokens` or `refusal`), and
-`runningChats` counts it while the file changed in the last 10 minutes (`RUNNING_QUIET_MS`); `switchAccount` refuses
-with `switchBlockedText`, and the Accounts tab greys Switch. The split (asked for on 2026-12-08): limits, their
-estimates, the forecast, alerts and credits use only the active account's files (`usageView`'s `limitFiles`), since
-another account's use doesn't count against this one's limits; the activity sections (tokens per day, where tokens
-went, models and cost, biggest requests, caches, the cache countdown, the limit history) take `Dashboard.allFiles`,
-every signed-in account's files, the others' as copies with `SessionFile.account` set (never cached), shown as "· on
-<name>". The plan comparison adds up every account's plan price (`modelsView`'s `otherPlans`). Claude Code keeps
-`autoContinueAtUsageLimit` and the hook per folder, so each account card shows `autoContinue` (`autoContinueIn`), and
-the "Switched" message says when it's off. Alert markers for accounts other than Main carry the account's id. The
-uninstall script can't read VS Code settings, so `installHook` records each other account's folder in `<default
-folder>/headroom/hook-folders.json` (`hookFolders`). Facts behind it, read in the Claude Code extension's
-`extension.js` (2.1.337) on 2026-12-08: the panel builds each session's environment from
+blocked while a chat on any account is mid-turn (asked for on 2026-12-08; first only the active account's counted, but
+a busy chat left on Main must block switching back too): the scanner keeps `turnOpen` (a user prompt or tool result
+opens it, unless it's Esc's "[Request interrupted by user" or a slash command; a main-thread reply sets it from
+`stop_reason`, open unless `end_turn`, `stop_sequence`, `max_tokens` or `refusal`), and ``runningChats` (over
+`Dashboard.allFiles`) counts it while the file changed in the last 10 minutes (`RUNNING_QUIET_MS`); `switchAccount`
+refuses with `switchBlockedText`, and the Accounts tab greys Switch. The split (asked for on 2026-12-08): limits,
+their estimates, the forecast, alerts and credits use only the active account's files (`usageView`'s `limitFiles`),
+since another account's use doesn't count against this one's limits; the activity sections (tokens per day, where
+tokens went, models and cost, biggest requests, caches, the cache countdown, the limit history) take
+`Dashboard.allFiles`, every signed-in account's files, the others' as copies with `SessionFile.account` set (never
+cached), shown as "· on <name>". The plan comparison adds up every account's plan price (`modelsView`'s `otherPlans`).
+Claude Code keeps `autoContinueAtUsageLimit` and the hook per folder, so each account card shows `autoContinue`
+(`autoContinueIn`), and the "Switched" message says when it's off. Alert markers for accounts other than Main carry
+the account's id. The uninstall script can't read VS Code settings, so `installHook` records each other account's
+folder in `<default folder>/headroom/hook-folders.json` (`hookFolders`). Facts behind it, read in the Claude Code
+extension's `extension.js` (2.1.337) on 2026-12-08: the panel builds each session's environment from
 `claudeCode.environmentVariables` when it starts the session (`uo()`), watches that setting and re-reads the account
 from the new folder, and the setting is machine-scoped (write it to the user settings). Seen live on 2026-12-08:
 switching to a second account in the real panel started a session in its folder. Headroom only switches when the user

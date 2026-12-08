@@ -12,7 +12,7 @@ import { Billing, LimitWindow, readAccount, readUsage, watchUsage } from './clau
 import { claudeExecutable, UsageRefresher } from './usageRefresh';
 import { readUsageReport, reportPath } from './usageReport';
 import { activeStops, cacheStates, DAY } from './usageMath';
-import { autoContinued, continuedDueAt, continuedText, runningChats, switchBlockedText, findLimit, limitHistory, pausedLimits, pausedStatus, REMIND_LATE_MS, reminderDueAt, reminderDueNow, reminderText, samePath, ViewLimit } from './limitList';
+import { autoContinued, continuedDueAt, continuedText, RunningChat, runningChats, switchBlockedText, findLimit, limitHistory, pausedLimits, pausedStatus, REMIND_LATE_MS, reminderDueAt, reminderDueNow, reminderText, samePath, ViewLimit } from './limitList';
 import { alertNotice, cacheWarning, lastReplyAt, limitAlerts, limitsView, usageView } from './usageView';
 import { OnceMarkers } from './onceMarkers';
 import { configFileOf, defaultClaudeHome, setActiveConfigDir } from './claudeDir';
@@ -54,8 +54,8 @@ function inThisWindow(cwd: string | null): boolean {
 }
 
 // ---- Accounts ----
-// The chats Claude is working in on the active account; set by the Dashboard. Switching waits until they're done.
-let runningNow: () => { sessionId: string; title: string; project: string }[] = () => [];
+// The chats Claude is working in, on any account; set by the Dashboard. Switching waits until they're done.
+let runningNow: () => RunningChat[] = () => [];
 
 // The Claude Code panel's account is the folder its claudeCode.environmentVariables setting names (CLAUDE_CONFIG_DIR),
 // which it reads each time it starts a session. Headroom follows the same folder, and switching is changing that one
@@ -278,7 +278,8 @@ class Dashboard {
 
     constructor(private readonly ctx: vscode.ExtensionContext) {
         this.scanners = new Scanners(ctx);
-        runningNow = () => (this.runtime ? runningChats(this.scanner.all(), Date.now()) : []);
+        // Any account's: a busy chat on another account blocks a switch too (asked for on 2026-12-08).
+        runningNow = () => (this.runtime ? runningChats(this.allFiles(), Date.now()) : []);
         this.shown = new OnceMarkers(vscode.Uri.joinPath(ctx.globalStorageUri, 'reminded').fsPath);
         this.shown.prune(MARKER_MAX_AGE_MS);
         this.status.command = { command: 'headroom.show', title: 'Show Headroom', arguments: ['limits'] };
@@ -426,7 +427,7 @@ class Dashboard {
                 next: this.refresher.nextRuns(snap?.fetchedAt ?? null, lastReplyAt(files)),
             },
             accounts: list.map((a) => ({ ...a, checking: this.otherRefreshers.get(a.id)?.running === true })),
-            // Chats Claude is working in on the active account: the Accounts tab's Switch waits for them.
+            // Chats Claude is working in, on any account: the Accounts tab's Switch waits for them.
             running: runningNow(),
             settings: {
                 autoContinue: readAutoContinue(),
@@ -788,7 +789,7 @@ function show(item: vscode.StatusBarItem, s: { text: string; tooltip: string } |
 // changes; the panel reads it for each new or reopened session, and Headroom follows through its configuration event.
 async function switchAccount(a: AccountView): Promise<boolean> {
     if (a.active) return true;
-    // Not while Claude is working in a chat on the account being left: the user asked for that (2026-12-08).
+    // Not while Claude is working in a chat on any account: the user asked for that (2026-12-08).
     const busy = runningNow();
     if (busy.length > 0) {
         void vscode.window.showWarningMessage(switchBlockedText(busy));

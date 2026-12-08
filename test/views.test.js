@@ -232,7 +232,10 @@ test('running chats: mid-turn and written to lately; the switch waits for them',
         session({ kind: 'session', sessionId: 'crashed', aiTitle: 'Left mid-turn', cwd: 'C:/w/app', turnOpen: true, mtimeMs: now - RUNNING_QUIET_MS - MIN }),
         session({ kind: 'subagent', sessionId: 'busy', turnOpen: true, mtimeMs: now }),
     ];
-    assert.deepEqual(runningChats(files, now), [{ sessionId: 'busy', title: 'Port the API', project: 'app' }]);
+    assert.deepEqual(runningChats(files, now), [{ sessionId: 'busy', title: 'Port the API', project: 'app', account: null }]);
+    // Another account's busy chat counts too, and says which account it's on.
+    const elsewhere = [{ ...files[0], account: 'Main' }];
+    assert.equal(switchBlockedText(runningChats(elsewhere, now)), 'Claude is still working in "Port the API" (app, on Main). Switch accounts once it has finished.');
     assert.equal(switchBlockedText(runningChats(files, now)), 'Claude is still working in "Port the API" (app). Switch accounts once it has finished.');
     assert.equal(
         switchBlockedText([{ title: 'A', project: 'p' }, { title: 'B', project: 'q' }]),
