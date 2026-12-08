@@ -23,6 +23,10 @@ export interface ViewLimit {
     inThisWindow: boolean;
     hits: number;               // times this limit stopped the session before its reset (retries count)
     account: string | null;     // the account's name when the session is on one the panel doesn't use now
+    accountId: string | null;   // and its id
+    // Opening it means switching the panel back to that account first: the chat is in that account's own folder, not
+    // a shared one (set by the extension for the paused list).
+    needsSwitch?: boolean;
 }
 
 // Whether a session's folder is open in this VS Code window.
@@ -65,6 +69,7 @@ export function toView(s: SessionFile, l: LimitEvent, inWindow: InWindow): ViewL
         inThisWindow: inWindow(l.cwd),
         hits: 1,
         account: s.account ?? null,
+        accountId: s.accountId ?? null,
     };
 }
 

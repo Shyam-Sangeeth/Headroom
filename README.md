@@ -432,7 +432,9 @@ Claude Code keeps chats in the account's folder, so after a switch the panel wou
 Headroom links each added account's chat folders (`projects` and `file-history`) to Main's, so the panel lists
 every chat whichever account is active, and a chat you reopen goes on with the active account.
 
-- It does this by itself, for every added account that has no chats of its own yet. Nothing is moved or deleted.
+- It does this by itself, for every account you added in Headroom that has no chats of its own yet. Nothing is moved
+  or deleted. A folder you set in the panel's setting yourself, or a chat folder that is already a link to somewhere
+  else, is left as it is.
 - An account that already has chats of its own keeps them, and its card says so. Its chats show only while it's
   active; **Continue** or **Open** on one of them from Headroom switches back to it first.
 - Removing an account takes its links away first, so deleting its folder later can't touch Main's chats.

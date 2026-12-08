@@ -34,7 +34,13 @@ export function readSettings(dir?: string): Settings {
 export function updateSettings(change: (data: Settings) => boolean): void {
     const data = readSettings();
     if (!change(data)) return;
-    const file = settingsPath();
+    // A settings file that is a link (a dotfiles setup) is written where it points, so the link stays.
+    let file = settingsPath();
+    try {
+        file = fs.realpathSync(file);
+    } catch {
+        // Not there yet.
+    }
     fs.mkdirSync(path.dirname(file), { recursive: true });
     const tmp = `${file}.headroom.tmp`;
     fs.writeFileSync(tmp, JSON.stringify(data, null, 2) + '\n', 'utf8');

@@ -48,6 +48,24 @@ test("a file with comments isn't rewritten", () => {
     assert.equal(fs.readFileSync(FILE, 'utf8'), text);
 });
 
+test('a settings file that is a link (dotfiles) is written where it points, and stays a link', (t) => {
+    const real = path.join(dir, 'dotfiles-settings.json');
+    fs.writeFileSync(real, JSON.stringify({ model: 'opus' }));
+    fs.rmSync(FILE, { force: true });
+    try {
+        fs.symlinkSync(real, FILE, 'file');
+    } catch {
+        // Windows makes file links only with Developer Mode or as administrator.
+        fs.rmSync(real);
+        return t.skip("this PC can't make file links");
+    }
+    settings.writeAutoContinue(true);
+    assert.ok(fs.lstatSync(FILE).isSymbolicLink(), 'still a link');
+    assert.deepEqual(JSON.parse(fs.readFileSync(real, 'utf8')), { model: 'opus', autoContinueAtUsageLimit: true });
+    fs.rmSync(FILE);
+    fs.rmSync(real);
+});
+
 test('readUsage reads the cached figures and the plan', () => {
     fs.writeFileSync(
         path.join(dir, '.claude.json'),

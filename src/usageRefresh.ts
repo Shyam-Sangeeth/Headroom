@@ -43,6 +43,8 @@ export class UsageRefresher {
 
     // Only one VS Code window runs it, and not more often than the set minutes: the first to take the lock file. A
     // stale lock is moved aside before it's taken again: when two windows find it stale at once, only one move works.
+    // The lock moved aside is checked again, since another window may have taken a fresh one in between: that one goes
+    // back.
     private claim(intervalMs: number): boolean {
         let age: number | null = null;
         try {
@@ -55,6 +57,14 @@ export class UsageRefresher {
             const aside = `${this.lockFile}.${process.pid}`;
             try {
                 fs.renameSync(this.lockFile, aside);
+                if (Date.now() - fs.statSync(aside).mtimeMs < intervalMs) {
+                    try {
+                        fs.renameSync(aside, this.lockFile);
+                    } catch {
+                        fs.rmSync(aside, { force: true });
+                    }
+                    return false;
+                }
                 fs.unlinkSync(aside);
             } catch {
                 return false; // another window took it first

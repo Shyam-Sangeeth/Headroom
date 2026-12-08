@@ -11,7 +11,7 @@ const main = path.join(dir, 'main');
 const work = path.join(dir, 'work');
 process.env.CLAUDE_CONFIG_DIR = main;
 const { claudeHome, claudeConfigFile, setActiveConfigDir, configFileOf } = require('../out/claudeDir');
-const { configDirOf, activeConfigDir, withConfigDir, accountEntries, listAccounts, newAccountFolder, accountId, historyState, shareHistory, unshareHistory, isLinked } = require('../out/accounts');
+const { configDirOf, activeConfigDir, withConfigDir, accountEntries, listAccounts, newAccountFolder, accountId, historyState, shareHistory, unshareHistory, isLinked, linksToMain, labelFiles, fallbackOwner } = require('../out/accounts');
 const { readUsage } = require('../out/claudeUsage');
 
 test.after(() => {
@@ -146,6 +146,48 @@ test('sharing works while the folder is being watched, and never leaves it missi
     shareHistory(missing, main);
     assert.equal(historyState(missing, main), 'shared');
     assert.throws(() => shareHistory(main, path.join(main, 'inner')), /inside/, "Main's folder can't be inside the account's");
+});
+
+test("a link of the user's own is never replaced, and removing an account unlinks a share that stopped halfway", () => {
+    // projects links to a folder of the user's (with chats in it): the account's own, left alone.
+    const synced = path.join(dir, 'synced-projects');
+    fs.mkdirSync(path.join(synced, 'C--y'), { recursive: true });
+    fs.writeFileSync(path.join(synced, 'C--y', 'mine.jsonl'), '{}');
+    const linked = path.join(dir, 'linked');
+    fs.mkdirSync(linked);
+    fs.symlinkSync(synced, path.join(linked, 'projects'), 'junction');
+    assert.equal(historyState(linked, main), 'own');
+    assert.throws(() => shareHistory(linked, main), /link to another folder/);
+    assert.equal(fs.realpathSync.native(path.join(linked, 'projects')), fs.realpathSync.native(synced), 'its link stays');
+    unshareHistory(linked, main);
+    assert.ok(isLinked(path.join(linked, 'projects')), "unsharing leaves a link that isn't Headroom's");
+    // Half shared: projects links to Main's, file-history doesn't. Not "shared", but it does reach Main's chats.
+    const half = path.join(dir, 'half');
+    fs.mkdirSync(path.join(half, 'file-history'), { recursive: true });
+    fs.symlinkSync(path.join(main, 'projects'), path.join(half, 'projects'), 'junction');
+    assert.equal(historyState(half, main), 'empty');
+    assert.equal(linksToMain(half, main), true);
+    unshareHistory(half, main);
+    assert.equal(linksToMain(half, main), false);
+    assert.equal(isLinked(path.join(half, 'projects')), false, 'a folder of its own again');
+});
+
+test("each file is labelled with the account that last wrote it, by name and id, unless it's the active one's", () => {
+    const view = (id, name, configDir, uuid, active) => ({ id, name, configDir, folder: configDir ?? main, active, accountUuid: uuid });
+    // Two accounts with the same name: the id tells them apart.
+    const list = [view('main', 'Main', null, 'u-main', false), view('w1', 'Work', path.join(dir, 'w1'), 'u-w1', true), view('w2', 'Work', path.join(dir, 'w2'), 'u-w2', false)];
+    const file = (sessionId, owners, kind = 'session') => ({ sessionId, kind, owners });
+    const out = labelFiles([file('a', [[1, 'u-w1']]), file('b', [[1, 'u-w2']]), file('b', undefined, 'subagent'), file('c', undefined), file('d', [[1, 'u-gone']])], list, list[0]);
+    assert.deepEqual(out.map((f) => [f.sessionId, f.kind, f.account ?? null, f.accountId ?? null]), [
+        ['a', 'session', null, null],
+        ['b', 'session', 'Work', 'w2'],
+        ['b', 'subagent', 'Work', 'w2'],
+        ['c', 'session', 'Main', 'main'],
+        ['d', 'session', 'Main', 'main'],
+    ]);
+    assert.equal(fallbackOwner(list, list[0]), 'u-main', "Main's folder: Main wrote what names no owner");
+    assert.equal(fallbackOwner(list, list[2]), 'u-w2', "an account's own folder: that account");
+    assert.equal(fallbackOwner(list, undefined), null);
 });
 
 test("a new account's folder is ~/.claude-<name>, never one that exists", () => {

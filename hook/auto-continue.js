@@ -167,15 +167,32 @@ async function waitWhileAlive(until, pid) {
 }
 
 // Claims the wake for this limit in this session: true for the first copy of the hook only. Old markers go.
+// Only the marker's own EEXIST means another run woke it: anything else that goes wrong lets the wake go ahead. (Runs
+// for several sessions stopped by the same limit wake at the same moment, so they can race to make the folder, or to
+// delete an old marker.)
 function claimWake(file, uuid) {
     try {
         // Not recursive: when Headroom was uninstalled while this run waited, its folder is gone and stays gone (the
         // error lets the wake go ahead).
-        if (!fs.existsSync(WOKEN)) fs.mkdirSync(WOKEN);
-        for (const name of fs.readdirSync(WOKEN)) {
+        fs.mkdirSync(WOKEN);
+    } catch (e) {
+        if (e.code !== 'EEXIST') return true;
+    }
+    let names = [];
+    try {
+        names = fs.readdirSync(WOKEN);
+    } catch {
+        // Old markers stay for the next run.
+    }
+    for (const name of names) {
+        try {
             const m = path.join(WOKEN, name);
             if (Date.now() - fs.statSync(m).mtimeMs > 8 * 24 * 3600_000) fs.rmSync(m, { force: true });
+        } catch {
+            // Another run deleted it first.
         }
+    }
+    try {
         const key = crypto.createHash('sha1').update(`${file}\n${uuid}`).digest('hex');
         fs.closeSync(fs.openSync(path.join(WOKEN, key), 'wx'));
         return true;

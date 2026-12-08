@@ -68,6 +68,7 @@ export interface SessionFile {
     // The account's name, on copies the extension makes of another account's files for the combined sections. The
     // scanner never sets it, so it's never in the cache.
     account?: string | null;
+    accountId?: string | null;  // that account's id (AccountView.id), to find it again: names needn't be unique
     // A session's own file, or one of its subagents' files (only their tokens are read).
     kind: 'session' | 'subagent';
     sessionId: string;

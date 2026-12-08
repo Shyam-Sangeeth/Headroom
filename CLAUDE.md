@@ -134,8 +134,13 @@ getting around usage limits).
   temporary name and moves the old empty folder aside before renaming the link in: the first version deleted the
   folder first, and when the link then failed inside VS Code the account was left with no `projects` folder (the
   exact error wasn't logged). A failure now shows on the account's card and is tried again 10 minutes later.
-  Removing an account unlinks its folders first. An account with chats of its own is never linked (that would mean
-  moving them).
+  Removing an account unlinks its folders first: any link to Main's, also from a share that stopped halfway
+  (`linksToMain`). An account with chats of its own is never linked (that would mean moving them), and neither is a
+  folder set in the panel's setting by hand (not `added`) or a chat folder that is already a link elsewhere (the
+  user's own: `historyState` calls it `own`). A folder that can't be read counts as holding chats. The folder moved
+  aside is checked again before the link goes in, and only its empty folders are deleted, never a file. If the active
+  account's share fails, its runtime starts again, since its scanner was stopped for the swap (found in review on
+  2026-12-09: the panel froze for that account).
 - **Whose reply it is.** Claude Code writes a `session-owner` record (`accountUuid`, no timestamp) every few replies.
   The scanner keeps the changes as `SessionFile.owners` ([from, accountUuid], from = just after the last reply) and
   each limit stop's `owner`. `ownedBy` (in `usageMath.ts`) gives the active account only its own replies, so its
@@ -145,8 +150,9 @@ getting around usage limits).
   active account's own replies (`usageView`'s `limitFiles`). The activity sections (tokens per day, where tokens
   went, models and cost, biggest requests, caches, the cache countdown, the limit history), the stopped sessions and
   the notifications take `Dashboard.allFiles`: every scanner's files, the ones last written by another account as
-  copies with `SessionFile.account` set (never cached), shown as "· on <name>". The plan comparison adds up every
-  account's plan price (`modelsView`'s `otherPlans`). Sections that belong to one account carry its name in a pill
+  copies with `SessionFile.account` (the name) and `accountId` set by `labelFiles` in `accounts.ts` (never cached),
+  shown as "· on <name>". Finding the account again goes by `accountId`: names needn't be unique. The plan comparison adds up every
+  signed-in account's plan price (`modelsView`'s `otherPlans`), also the ones sharing Main's chats. Sections that belong to one account carry its name in a pill
   (`accountPill` in `dashboard.js`), only with more than one account.
 - **Opening another account's chat.** `openSession` opens a chat the active account's folder holds (shared) as it is;
   one in another account's own folder asks to switch back first, since the panel finds a chat only in its account's

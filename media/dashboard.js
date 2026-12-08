@@ -170,11 +170,12 @@ function pausedCard(p) {
                 'button',
                 {
                     class: 'primary',
-                    title: p.account
-                        ? `This session is on your ${p.account} account. Switches the Claude Code panel back to it first.`
+                    title: p.needsSwitch
+                        ? `This session is in your ${p.account} account's own chats. Asks to switch the Claude Code panel back to it first.`
                         : other
                         ? `This session belongs to ${p.project}. Opens that folder in a new window.`
-                        : `Opens the session with "${state.settings.continueMessage}" typed in. Press Enter to send it.`,
+                        : `Opens the session with "${state.settings.continueMessage}" typed in. Press Enter to send it.` +
+                          (p.account ? ` It was last used on ${p.account}; it goes on with the account the panel uses now.` : ''),
                     onclick: () => vscode.postMessage({ type: 'continue', id: p.id }),
                 },
                 'Continue',

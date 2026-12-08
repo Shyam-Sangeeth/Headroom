@@ -77,6 +77,20 @@
 
 ### Fixed
 
+- **Several accounts** (from a code review):
+  - When linking the active account's chats to Main's failed, its figures stopped updating until VS Code restarted.
+  - A Claude Code folder set by hand in the panel's setting, not added in Headroom, was linked to Main's chats too. So
+    was a chat folder that was already a link of your own, and a folder Headroom couldn't read counted as empty.
+  - Removing an account whose linking stopped halfway left its link to Main's chats in the folder you're told to delete.
+  - The empty folder replaced by a link is checked again just before it's deleted, and only empty folders are deleted.
+  - **Models and API cost** compares with the plans of every account, also those sharing Main's chats.
+  - The background `/usage` run and the ↻ timer count the same replies again, so they no longer drift apart.
+  - **Check now** on the active account shows "Checking…" while it runs. **Continue**'s tooltip says whether it
+    switches account, and a session's account is found by its id, so two accounts with the same name can't be mixed up.
+- When several sessions stopped by the same limit woke at the same moment, one of them could stay paused.
+- Two VS Code windows could both run `/usage` when its lock was old.
+- On macOS and Linux, a `~/.claude/settings.json` that is a link (a dotfiles setup) stays a link when Headroom changes
+  it.
 - **Context windows after /compact:** a compacted conversation kept showing its size from before the compaction
   until its next reply. It now shows the new size as soon as the compaction ends.
 - **Continuing automatically after a VS Code restart:** a session stopped by a usage limit didn't continue at the
