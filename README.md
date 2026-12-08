@@ -385,65 +385,76 @@ workspace.
 
 <img src="docs/screenshots/accounts.png" width="340" alt="Accounts tab: the active Main account, a Work account, and one not signed in yet">
 
-For more than one Claude account, for example a personal and a work one. Claude Code keeps each account's sign-in,
-sessions and settings in a folder of its own: `~/.claude` by default, or the folder the `CLAUDE_CONFIG_DIR`
-environment variable names. The Claude Code panel uses the folder that its own **Environment Variables** setting
+For more than one Claude account, for example a personal and a work one. Claude Code keeps each account's sign-in
+and settings in a folder of its own: `~/.claude` by default, or the folder the `CLAUDE_CONFIG_DIR` environment
+variable names. The Claude Code panel uses the folder its own **Environment Variables** setting
 (`claudeCode.environmentVariables`) names, and reads that setting each time it starts a session.
 
+### The Accounts tab
+
 Each account has a card with its email, plan and folder, whether **Continue automatically at usage limit** is on
-there, and its 5-hour and weekly use from the figures saved in its folder, with when they were saved. **Check now** runs `/usage` for that account (no tokens), so an account you aren't
-using shows fresh figures too.
+for it, whose chats it lists, and its 5-hour and weekly use from the figures saved in its folder, with when they were
+saved. **Check now** runs `/usage` for that account (no tokens), so an account you aren't using shows fresh figures
+too.
 
 - **Main** is your default folder, `~/.claude`. Nothing changes until you add another account.
 - **Add account** asks for a name, makes a folder for it (`~/.claude-<name>`) and opens a terminal running Claude
   Code there. Sign in in that terminal (Claude Code asks, or type `/login`), then type `/exit`. Claude Code keeps the
   sign-in in that folder itself: Headroom never reads, copies or moves a login.
-- **Switch** sets `CLAUDE_CONFIG_DIR` in the panel's **Environment Variables** setting to that account's folder, and
-  changes nothing else there. New and reopened Claude Code sessions use that account; a session already open keeps
-  its own, and goes on where it is. No reload is needed. Switching back to Main takes the variable out again.
-- **Not while Claude is working.** While Claude is in the middle of a reply in a chat on any account (writing,
-  or running a tool), Switch is greyed out and a note names the chat and its account; the alert's **Switch Account** and
-  the command palette say so instead of switching. It's free again once the reply ends or you press Esc. A chat
-  that stopped mid-reply without a word for 10 minutes (VS Code closed, for example) no longer counts.
-- **Whose figures you're looking at:** with more than one account, everything that belongs to one account (Plan
-  limits, Usage credits, Claude Code's tips, the sign-in banner and the auto-continue switch) has the active
-  account's name beside its title, as it's named in the Accounts tab.
-- **Limits follow the active account.** Each account has its own limits, so the plan-limit bars, their estimates
-  and the weekly forecast, usage credits, the tips, the limit alerts and the auto-continue switch are the active
-  account's. Another account's use doesn't count against this one's limit, so its chats never go into these
-  estimates. The auto-continue switch is per account, since each folder has its own `settings.json`: turning it on
-  for Main doesn't turn it on for another account. When you switch to an account where it's off, the "Switched"
-  message says so, with **Open Limits Tab**.
-- **Activity covers every account.** Tokens per day, **Where tokens went**, **Models and API cost**, **Biggest
-  requests**, the Cache tab (and its status bar countdown) and the limit history add up the chats of every
-  signed-in account on this PC. A chat on an account the panel doesn't use now says which, for example "WeatherApp
-  · on Main". **Models and API cost** then compares the total with all the accounts' plans together (Pro + Pro is
-  $40). Only chats on this PC count: an account's use on other devices shows in its percentages, not in these. An account
-  whose use this window all happened elsewhere has no chart or estimates yet, and its limit says so instead.
-- **Sessions on the other accounts aren't forgotten.** A chat left open after a switch keeps its account, so the
-  status bar countdown, the reset reminder and the "continued" notification cover every account's stopped
-  sessions, and the Limits tab lists them with the account they're on. **Continue** or **Open** on one (or clicking
-  another account's chat anywhere in the panel) asks to switch the panel back to its account first, since the panel
-  finds a session only in the account it ran in.
-- **Every account lists Main's chats.** Claude Code keeps each account's chats in its own folder, so after a switch
-  the panel would list only that account's chats. Headroom links each added account's chat folders (`projects` and
-  `file-history`) to Main's, so the panel lists every chat whichever account is active, and a chat you reopen goes on
-  with the active account. It does this by itself for every account that has no chats of its own; nothing is moved or
-  deleted, and an account that already has chats keeps them (its card says so). Limits stay per account: Claude Code
-  notes the signed-in account in each chat every few replies, so each reply counts towards the account that made it,
-  even in a shared chat. Removing an account takes its links away first.
 - **Rename** changes the name Headroom shows. **Remove** takes an account out of Headroom's list and deletes what
-  Headroom kept for it (its scan cache); its folder, with its sign-in and sessions, stays on your computer until you
-  delete it.
+  Headroom kept for it (its scan cache). Its folder, with its sign-in, stays on your computer until you delete it.
+- **Headroom: Switch Claude Account** and **Headroom: Add Claude Account** do the same from the command palette.
+
+### Switching
+
+**Switch** sets `CLAUDE_CONFIG_DIR` in the panel's **Environment Variables** setting to that account's folder, and
+changes nothing else there. No reload is needed:
+
+- New chats, and chats you reopen, use the new account. A chat already open keeps its account and goes on where it
+  is, counting against that account's limits.
+- Switching back to Main takes the variable out again.
+- **Not while Claude is working.** While Claude is in the middle of a reply in any chat, on any account (writing, or
+  running a tool), Switch is greyed out and a note names the chat. The alert's **Switch Account** and the command
+  palette say so instead of switching. It's free again once the reply ends or you press Esc. A chat that stopped
+  mid-reply and hasn't changed for 10 minutes (VS Code closed, for example) no longer counts.
 - **From the limit alert:** with more than one account, the alert at the **Almost at the limit at** percentage has a
   **Switch Account** button. With one other account it switches to it; with more, it lists them with their use.
-  Nothing switches unless you click. **Headroom: Switch Claude Account** in the command palette does the same.
+  Nothing switches unless you click.
 
 <img src="docs/screenshots/notification-switch.png" width="480" alt="The limit alert at 96% with a Switch Account button">
 
-Sessions belong to the account they ran in, so each account has its own session history, and the terminal's
-`claude` keeps using whatever folder the terminal has. How you use several accounts is up to you and Anthropic's
-terms for them; Headroom only switches when you choose to.
+### One list of chats
+
+Claude Code keeps chats in the account's folder, so after a switch the panel would list only that account's chats.
+Headroom links each added account's chat folders (`projects` and `file-history`) to Main's, so the panel lists
+every chat whichever account is active, and a chat you reopen goes on with the active account.
+
+- It does this by itself, for every added account that has no chats of its own yet. Nothing is moved or deleted.
+- An account that already has chats of its own keeps them, and its card says so. Its chats show only while it's
+  active; **Continue** or **Open** on one of them from Headroom switches back to it first.
+- Removing an account takes its links away first, so deleting its folder later can't touch Main's chats.
+
+### Whose figures you see
+
+- **Limits are per account.** The plan-limit bars, their estimates and the weekly forecast, usage credits, the tips,
+  the limit alerts and the auto-continue switch are the active account's. With more than one account, each of these
+  has the account's name beside its title, as it's named in this tab. Each reply counts towards the account that made
+  it, even in a shared chat: Claude Code notes the signed-in account in each chat every few replies.
+- **Activity covers every account.** Tokens per day, **Where tokens went**, **Models and API cost**, **Biggest
+  requests**, the Cache tab (and its status bar countdown) and the limit history add up every account's chats on this
+  PC. A chat last used by an account the panel doesn't use now says which, for example "WeatherApp · on Main".
+  **Models and API cost** compares the total with all the accounts' plans together (Pro + Pro is $40).
+- **Only chats on this PC count** towards charts and estimates. An account's use on other devices shows in its
+  percentages, not in the charts; an account whose use this window all happened elsewhere has no chart yet, and its
+  limit says so instead.
+- **Auto-continue is per account.** Each folder has its own `settings.json`, so turning it on for Main doesn't turn it
+  on for another account. When you switch to an account where it's off, the "Switched" message says so, with **Open
+  Limits Tab**.
+- **Stopped sessions on every account** get the status bar countdown, the reset reminder and the "continued"
+  notification, and the Limits tab lists them with the account they're on.
+
+How you use several accounts is up to you and Anthropic's terms for them; Headroom only switches when you choose to.
+The terminal's `claude` keeps using whatever folder that terminal has.
 
 ## Settings
 

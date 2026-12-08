@@ -26,7 +26,7 @@ it, keeps it current and removes it. The user plans to publish Headroom, so noth
 paths, no Node.js, and macOS and Linux must work too.
 
 The README describes it for the user. Keep it current. Each README section that shows part of the view has its own
-screenshot in `docs/screenshots/` (18 since 2026-12-08, one per section rather than one tall picture per tab):
+screenshot in `docs/screenshots/` (18 on 2026-12-09, one per section rather than one tall picture per tab):
 redraw them with `tools/screenshot.ps1` when the view changes, which renders `tools/preview.html?tab=..&section=..`
 and cuts each to its content. A new README section with a picture means a new line in the script's list. VS Code's
 own notifications and status bar items can't come from the panel's preview, so `tools/notifications.html?shot=..`
@@ -41,10 +41,11 @@ Layout:
   account's, set by `setActiveConfigDir`. Everything that reads Claude Code's files asks it; never build
   `~/.claude` or `~/.claude.json` paths anywhere else.
 - `src/accounts.ts` lists the accounts (`listAccounts`: Main, then `headroom.accounts`, then a folder set in the
-  panel's setting by hand), reads which folder the panel uses (`activeConfigDir`), and edits only the
-  `CLAUDE_CONFIG_DIR` entry of `claudeCode.environmentVariables` (`withConfigDir`). No vscode import.
+  panel's setting by hand), reads which folder the panel uses (`activeConfigDir`), edits only the
+  `CLAUDE_CONFIG_DIR` entry of `claudeCode.environmentVariables` (`withConfigDir`), and links an account's chat
+  folders to Main's (`historyState`, `shareHistory`, `unshareHistory`). No vscode import.
 - `src/claudeUsage.ts` reads the plan-limit figures Claude Code saves in `~/.claude.json` (or a given account's), and
-  the account (plan, email, signed in).
+  the account (plan, email, signed in, `accountUuid`).
 - `src/prices.ts` holds the Claude API list prices per model and the plans' US prices (no vscode import).
 - `src/usageMath.ts` holds the Usage tab's sums and estimates, and `spendByKind` for "Where tokens went".
 - **Where tokens went:** the scanner sorts every request into kinds (`kindOfTool`, `kindsOfReply` in `scanner.ts`).
@@ -56,10 +57,11 @@ Layout:
   run it on the real files.
 - **Biggest requests:** the scanner keeps each file's 8 largest requests (by input + output + cache writes) per local
   day (`top`, `topOf`), with what fed them and the break since the conversation's previous request. Per day, not per
-  file: a session file can run for weeks, and its all-time biggest crowded out this week's (found on 2026-12-07 on a long session file). `biggestRequests` in `usageView.ts` merges them for the Usage tab. Changing what the scanner keeps
-  means raising `CACHE_VERSION`, which re-reads every session file once (a few seconds for a gigabyte or two of session files). The cache is
-  `scan-cache.json` in the extension's global storage (in globalState until 2026-12-07, which VS Code loads into
-  every window), saved at most every 2 minutes and on dispose.
+  file: a session file can run for weeks, and its all-time biggest crowded out this week's (found on 2026-12-07 on a
+  long session file). `biggestRequests` in `usageView.ts` merges them for the Usage tab. Changing what the scanner
+  keeps means raising `CACHE_VERSION`, which re-reads every session file once (a few seconds for a gigabyte or two of
+  session files). The cache is `scan-cache.json` in the extension's global storage (in globalState until 2026-12-07,
+  which VS Code loads into every window), saved at most every 2 minutes and on dispose.
 - **Models and API cost:** the scanner keeps each file's use per 15-minute block and model id (`models`, `modelsOf`):
   input, output, 5-minute writes, 1-hour writes, reads, replies and dollars. `spendByModel` sums it; `modelsView` in
   `usageView.ts` adds today, 7 days and 30 days, and the plan price: `headroom.planPrice`, or `PLAN_PRICES` in
@@ -106,45 +108,60 @@ Windows has been tested; the README says so. The Marketplace icon is `media/icon
 stopwatch). The activity bar uses `media/icon.svg`, a one-colour version.
 `tools/preview.html` takes `?theme=light` for VS Code's Light Modern colours: check both themes when colours change.
 
-**Several accounts** (since 2026-12-08). Each account is a Claude Code folder (CLAUDE_CONFIG_DIR); the default folder
-is Main. In `extension.ts`, `Scanners` keeps one Scanner per listed account (each given its folder, so it doesn't
-follow `claudeHome()`), with its own cache, kept across switches. An `AccountRuntime` holds what follows the active
-account (its UsageRefresher, file watches, hook refresh, and its listeners on that account's scanner), with its own
-storage (`storageFor`: Main keeps the global storage root, so nothing moved for existing users; others use
-`accounts/<id>`). When `claudeCode.environmentVariables` changes (Switch, the alert, another window, or by hand),
-`start()` disposes the runtime and makes one for the new folder; the Dashboard attaches to it. The other signed-in
-accounts' scanners (`Dashboard.others`) feed only their stopped sessions: `paused()`, the reminders, the "continued"
-notice and the countdown include them with `account` set to the account's name (a chat left open after a switch keeps
-its account, found in review on 2026-12-08), and `openSession` asks to switch back before opening one. Switching is
-blocked while a chat on any account is mid-turn (asked for on 2026-12-08; first only the active account's counted, but
-a busy chat left on Main must block switching back too): the scanner keeps `turnOpen` (a user prompt or tool result
-opens it, unless it's Esc's "[Request interrupted by user" or a slash command; a main-thread reply sets it from
-`stop_reason`, open unless `end_turn`, `stop_sequence`, `max_tokens` or `refusal`), and ``runningChats` (over
-`Dashboard.allFiles`) counts it while the file changed in the last 10 minutes (`RUNNING_QUIET_MS`); `switchAccount`
-refuses with `switchBlockedText`, and the Accounts tab greys Switch. The split (asked for on 2026-12-08): limits,
-their estimates, the forecast, alerts and credits use only the active account's files (`usageView`'s `limitFiles`),
-since another account's use doesn't count against this one's limits; the activity sections (tokens per day, where
-tokens went, models and cost, biggest requests, caches, the cache countdown, the limit history) take
-`Dashboard.allFiles`, every signed-in account's files, the others' as copies with `SessionFile.account` set (never
-cached), shown as "· on <name>". The plan comparison adds up every account's plan price (`modelsView`'s `otherPlans`).
-Claude Code keeps `autoContinueAtUsageLimit` and the hook per folder, so each account card shows `autoContinue`
-(`autoContinueIn`), and the "Switched" message says when it's off. Alert markers for accounts other than Main carry
-the account's id. The uninstall script can't read VS Code settings, so `installHook` records each other account's
-folder in `<default folder>/headroom/hook-folders.json` (`hookFolders`). Facts behind it, read in the Claude Code
-extension's `extension.js` (2.1.337) on 2026-12-08: the panel builds each session's environment from
-`claudeCode.environmentVariables` when it starts the session (`uo()`), watches that setting and re-reads the account
-from the new folder, and the setting is machine-scoped (write it to the user settings). Sharing Main's chats (asked
-for on 2026-12-09): an account's `projects` and `file-history` become directory junctions to Main's (`shareHistory` in
-accounts.ts, only when they hold no file; done by itself for every added account in that state, `Dashboard.shareChats`
-on each refresh, no button: asked for on 2026-12-09; removing an account unlinks them first). Claude Code writes a
-`session-owner` record (`accountUuid`, no timestamp) every few replies; the scanner keeps the changes as
-`SessionFile.owners` ([from, accountUuid], from = just after the last reply) and each limit stop's `owner`, and
-`ownedBy` gives the active account only its own replies for limits, estimates, alerts and stops
-(`Dashboard.limitFiles`). Anything written before a file names an owner belongs to the account whose folder it really
-is (Main for Main's). `Scanners` is keyed by the real chat folder and the scanner's root is resolved, so a shared
-folder is read once with one set of paths. Seen live on 2026-12-08: switching to a second account in the real panel
-started a session in its folder. Headroom only switches when the user clicks; don't add automatic switching at a limit
-(declined on 2026-12-08: it would make Headroom a tool for getting around usage limits).
+## Several accounts (since 2026-12-08)
+
+Each account is a Claude Code folder (`CLAUDE_CONFIG_DIR`); the default folder is Main. Headroom only switches when
+the user clicks: don't add automatic switching at a limit (declined on 2026-12-08: it would make Headroom a tool for
+getting around usage limits).
+
+- **Switching.** `switchAccount` edits only the `CLAUDE_CONFIG_DIR` entry of `claudeCode.environmentVariables` (user
+  settings; the setting is machine-scoped). When the setting changes (Switch, the alert, another window, or by hand),
+  `start()` disposes the `AccountRuntime` and makes one for the new folder; the Dashboard attaches to it. Facts, read
+  in the Claude Code extension's `extension.js` (2.1.337) on 2026-12-08: the panel builds each session's environment
+  from that setting when it starts the session (`uo()`), watches it, and re-reads the account from the new folder.
+  Seen working live on 2026-12-08.
+- **Runtime and storage.** An `AccountRuntime` holds what follows the active account: its UsageRefresher, file
+  watches, hook refresh and its listeners on that account's scanner. Each account has its own storage
+  (`storageFor`: Main keeps the global storage root, so nothing moved for existing users; others use
+  `accounts/<id>`). Alert markers for accounts other than Main carry the account's id.
+- **Scanners.** `Scanners` keeps one Scanner per real chat folder, kept across switches, and the scanner's root is
+  resolved, so a folder shared by several accounts is read once with one set of paths. `Dashboard.others` gives the
+  scanners of the other signed-in accounts that have chats of their own.
+- **Shared chats** (asked for on 2026-12-09). `Dashboard.shareChats`, on each refresh, makes every added account with
+  no chat files of its own link its `projects` and `file-history` folders to Main's (directory junctions;
+  `shareHistory` in `accounts.ts`). No button: the user asked for it by default. The swap makes the link under a
+  temporary name and moves the old empty folder aside before renaming the link in: the first version deleted the
+  folder first, and when the link then failed inside VS Code the account was left with no `projects` folder (the
+  exact error wasn't logged). A failure now shows on the account's card and is tried again 10 minutes later.
+  Removing an account unlinks its folders first. An account with chats of its own is never linked (that would mean
+  moving them).
+- **Whose reply it is.** Claude Code writes a `session-owner` record (`accountUuid`, no timestamp) every few replies.
+  The scanner keeps the changes as `SessionFile.owners` ([from, accountUuid], from = just after the last reply) and
+  each limit stop's `owner`. `ownedBy` (in `usageMath.ts`) gives the active account only its own replies, so its
+  limits, estimates, alerts and stops (`Dashboard.limitFiles`) leave out other accounts' replies in shared chats.
+  Anything written before a file names an owner belongs to the account whose folder it really is (Main for Main's).
+- **The split** (asked for on 2026-12-08). Limits, their estimates, the forecast, alerts and credits use only the
+  active account's own replies (`usageView`'s `limitFiles`). The activity sections (tokens per day, where tokens
+  went, models and cost, biggest requests, caches, the cache countdown, the limit history), the stopped sessions and
+  the notifications take `Dashboard.allFiles`: every scanner's files, the ones last written by another account as
+  copies with `SessionFile.account` set (never cached), shown as "· on <name>". The plan comparison adds up every
+  account's plan price (`modelsView`'s `otherPlans`). Sections that belong to one account carry its name in a pill
+  (`accountPill` in `dashboard.js`), only with more than one account.
+- **Opening another account's chat.** `openSession` opens a chat the active account's folder holds (shared) as it is;
+  one in another account's own folder asks to switch back first, since the panel finds a chat only in its account's
+  folder.
+- **No switching while Claude works** (asked for on 2026-12-08, any account's chat). The scanner keeps `turnOpen`: a
+  user prompt or tool result opens it, unless it's Esc's "[Request interrupted by user" or a slash command; a
+  main-thread reply sets it from `stop_reason` (open unless `end_turn`, `stop_sequence`, `max_tokens` or
+  `refusal`). `runningChats` counts a chat while its file changed in the last 10 minutes (`RUNNING_QUIET_MS`);
+  `switchAccount` refuses with `switchBlockedText`, and the Accounts tab greys Switch.
+- **Auto-continue per account.** Claude Code keeps `autoContinueAtUsageLimit` and the hook per folder, so each account
+  card shows `autoContinue` (`autoContinueIn`), and the "Switched" message says when it's off. The uninstall script
+  can't read VS Code settings, so `installHook` records each other account's folder in
+  `<default folder>/headroom/hook-folders.json` (`hookFolders`).
+- **A limit used elsewhere.** A window whose use all happened on another device has no chart (`noLocalUse`), and the
+  weekly forecast needs 2 weeks of the account's chats here (`forecastFrom`): the panel says so instead of leaving a
+  gap.
 
 Facts it relies on, checked on 2026-12-07 against Claude Code 2.1.337:
 - **Limit records.** A limit stop is an assistant record with `error: "rate_limit"`, `isApiErrorMessage: true`,
@@ -168,7 +185,9 @@ Facts it relies on, checked on 2026-12-07 against Claude Code 2.1.337:
   token was refused by the permission check, and it isn't needed.
 - **Tokens.** An assistant record's `message.usage` holds the counts, and `message.id` identifies the reply. A
   streamed reply repeats the same id and usage over several records, so a reply counts once.
-- **No token totals for limits.** Anthropic gives limits only as percentages. Converting tokens into a percentage with a fixed table was tried on 2026-12-07 against real usage and didn't match the reported percentage. So the dashboard estimates only from the window's own pace, and labels every estimate as one.
+- **No token totals for limits.** Anthropic gives limits only as percentages. Converting tokens into a percentage with
+  a fixed table was tried on 2026-12-07 against real usage and didn't match the reported percentage. So the dashboard
+  estimates only from the window's own pace, and labels every estimate as one.
   - Reply cost is `costOf` in `scanner.ts`: the sixth figure of `Tokens`, the reply's API price in dollars at its
     own model's list price (`src/prices.ts`, prices of 3 Nov 2026 from the claude-api skill), with 5-minute and
     1-hour cache writes priced apart. A model missing from the table is priced as Opus 5.5 for the estimates and
@@ -178,8 +197,9 @@ Facts it relies on, checked on 2026-12-07 against Claude Code 2.1.337:
   - **Weekly forecast** (`weeklyForecast`, since 2026-12-07): with 2 to 4 past weeks on disk (from the earliest
     10-minute bucket), the weekly window adds the cost of the same stretch "now to the reset" from each past week to
     what's used now. The median week sets `runsOutAt` and `lastsUntilReset` (so the alerts use it), the quietest and
-    busiest make the chart's band, and the projection line is dropped. The usual-day bars are each weekday's median too (they were means until 2026-12-08, when
-    one heavy week made Tue to Sat add up to 25% while the typical week added 12%). Checked on 2026-12-08 against an
+    busiest make the chart's band, and the projection line is dropped. The usual-day bars are each weekday's median
+    too (they were means until 2026-12-08, when one heavy week made the bars add up to about twice the typical
+    week's rise). Checked on 2026-12-08 against an
     independent recomputation from the raw buckets: used %, tokens, the three forecast paths and the bars all
     matched.
   - Replies left come from the average cost of the latest conversation's last 5 main-thread replies.
@@ -190,14 +210,13 @@ Facts it relies on, checked on 2026-12-07 against Claude Code 2.1.337:
   gets it as a prompt. Claude Code makes a `~/.claude/projects/<folder>/memory` folder for each new folder it starts
   in, so `src/usageRefresh.ts` runs it from the home folder.
 - **/usage output** (2.1.337): stdout has "What's contributing to your usage?" with periods headed
-  `Last 24h · <n> requests · <n> sessions` and lines `  <n>%  Start fresh when you switch tasks · run /clear`, plus notes
-  such as `Top skills: /<skill> <n>%`. stderr has
-  `Warning: this sign-in ends between <date> and <date> (...)`.
+  `Last 24h · <n> requests · <n> sessions` and lines `  <n>%  <tip> · run /clear`, plus notes such as
+  `Top skills: /<skill> <n>%`. stderr has `Warning: this sign-in ends between <date> and <date> (...)`.
   `src/usageReport.ts` parses both and saves them to the extension's global storage (`usage-report.json`), which
   every window watches. The refresher also runs when that report is over an hour old, and, while the report holds
   a sign-in warning, when `~/.claude.json` changed since it (`signInRecheck`; at most every 5 minutes): on 2026-12-08
   the banner stayed after `/login` because the last report was from before it. Signing in again does clear the
-  warning (checked that night: `/usage` printed none).
+  warning.
   The schedule is one function, `usageRunDue` (with `usageRunGap` and `nextUsageRuns`) in `usageReport.ts`:
   `UsageRefresher.maybeRun` decides from it, and `nextRuns` gives the panel the times for the "↻ 4:08" timer beside
   "Updated at" on Plan limits, Usage credits and Tips (since 2026-12-08). Change the schedule there, never in one place
@@ -207,9 +226,9 @@ Facts it relies on, checked on 2026-12-07 against Claude Code 2.1.337:
   latest `five_hour` and `seven_day*` stop whose reset is ahead and whose session hasn't gone on, and `windowView`
   shows that window as 100% used with `reachedAt`, and runs `/usage` at once (`UsageRefresher.runNow`).
 - **Cache lifetime.** A reply's `usage.cache_creation` splits cache writes into `ephemeral_1h_input_tokens` and
-  `ephemeral_5m_input_tokens`. Claude Code's sessions here write the 1-hour cache. A conversation's cache expires
-  that long after its last request (`cacheStates` in `usageMath.ts`), and its context is the last request's input +
-  cache writes + cache reads.
+  `ephemeral_5m_input_tokens`. Claude Code's sessions write the 1-hour cache (seen in the panel). A conversation's
+  cache expires that long after its last request (`cacheStates` in `usageMath.ts`), and its context is the last
+  request's input + cache writes + cache reads.
 - **The setting.** `autoContinueAtUsageLimit` is a documented Claude Code setting, offered in the terminal's
   `/config` but not in the VS Code panel's. It does nothing in the panel: on 2026-12-07 a panel session hit its
   5-hour limit with the setting on, and nothing happened at the reset (no records until the user typed).
@@ -218,9 +237,10 @@ Facts it relies on, checked on 2026-12-07 against Claude Code 2.1.337:
   (its stderr reaches the model as a stop-hook message), and that such a hook may run past the 10-minute default when
   its `timeout` says so (one slept 660 s with timeout 900 and still woke the session). StopFailure's input has
   `error` and `transcript_path`, but no reset time, so the script reads `quotaLimits.resetsAt` from the session file.
-- **A hook wakes only through the process that started it** (found on 2026-12-08). A limit stopped a panel session; VS Code restarted while the hook waited, and the panel resumed the session in a new Claude process. The old hook went
-  on running as an orphan, logged "waking Claude" at the reset and exited 2, and nothing happened: no record
-  in the session. So the script also runs as a `SessionStart` hook (matcher `resume`; Claude Code fires it with
+- **A hook wakes only through the process that started it** (found on 2026-12-08). A limit stopped a panel session;
+  VS Code restarted while the hook waited, and the panel resumed the session in a new Claude process. The old hook
+  went on running as an orphan, logged "waking Claude" at the reset and exited 2, and nothing happened: no record in
+  the session. So the script also runs as a `SessionStart` hook (matcher `resume`; Claude Code fires it with
   `source: "resume"` when the panel reopens a session, checked in the 2.1.337 program), takes the wait over when the
   last limit is unanswered and reset under 30 minutes ago, and every run watches the Claude process that started it
   (on Windows the parent of its PowerShell, found through `Get-CimInstance`; elsewhere its parent) and stops when
@@ -245,7 +265,8 @@ Facts it relies on, checked on 2026-12-07 against Claude Code 2.1.337:
 
 Rules:
 - **The session files are the user's real data.** Read them, never write them. The same goes for `~/.claude.json`,
-  which the dashboard only reads.
+  which the dashboard only reads. The one change Headroom makes in an account's folder is linking its empty chat
+  folders to Main's (see "Shared chats"); never move or delete a chat.
 - **Never read or use the user's Claude login** (`~/.claude/.credentials.json`).
 - **The settings file is also real.** Test changes to `~/.claude/settings.json` on a copy, through
   `CLAUDE_CONFIG_DIR`.

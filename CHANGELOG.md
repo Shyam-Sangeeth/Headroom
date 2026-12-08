@@ -23,23 +23,23 @@
   the cost section **Cost** (about what Anthropic bills), shows each big request's cost, and runs /usage only hourly
   for the tips. Team and Enterprise are named. A new **Billing** setting overrides the detection.
 - **Check again** in the sign-in banner checks at once whether the warning is gone.
-- **Accounts tab:** your Claude accounts side by side, each its own Claude Code folder, with its email, plan and
-  5-hour and weekly use, and which one the Claude Code panel uses. **Add account** makes a folder and opens a terminal
-  to sign in there; **Switch** points the panel at another account (new and reopened sessions; no reload), and every
-  tab follows it. **Check now** fetches an account's figures even when it isn't active. Each card says whether
-  continuing automatically is on for that account (Claude Code keeps it per account), and so does the "Switched"
-  message when it's off. Stopped sessions on the accounts you aren't using still get the countdown, the reminder
-  and the "continued" notification, named with their account, and **Continue** switches back first. The limits and
-  their estimates are the active account's; the activity sections (tokens per day, where tokens went, models and
-  cost, biggest requests, the Cache tab, the limit history) add up every account's chats on this PC, naming the
-  account of each chat that isn't the active one, and compare the cost with all the accounts' plans together.
-  Switching waits while Claude is in the middle of a reply in a chat on any account.
-  Every account lists Main's chats: Headroom links each added account's chat folders to Main's (when it has none of
-  its own), so the panel lists and reopens every chat whichever account is active. Each reply still counts towards
-  the account that made it, from the account Claude Code notes in each chat. With more than one account, what belongs
-  to one account (its limits, credits, tips, sign-in banner and auto-continue switch) carries that account's name in
-  a pill. Headroom never reads or copies a sign-in. **Headroom: Switch Claude Account** and **Headroom: Add Claude
-  Account** in the command palette.
+- **Accounts tab:** your Claude accounts side by side, each its own Claude Code folder, with its email, plan, 5-hour
+  and weekly use, whether continuing automatically is on for it, and which one the Claude Code panel uses. **Add
+  account** makes a folder and opens a terminal to sign in there; **Switch** points the panel at another account for
+  new and reopened chats, with no reload; **Check now** fetches an account's figures even when it isn't active.
+  **Headroom: Switch Claude Account** and **Headroom: Add Claude Account** in the command palette. Headroom never
+  reads or copies a sign-in.
+- **One list of chats:** Headroom links each added account's chat folders to Main's (when it has no chats of its own),
+  so the panel lists and reopens every chat whichever account is active.
+- **Limits per account, activity combined:** the plan limits, their estimates, credits, tips and alerts are the
+  active account's own, counted reply by reply from the account Claude Code notes in each chat, so shared chats
+  don't mix them up. Tokens per day, where tokens went, models and cost, biggest requests, the Cache tab and the
+  limit history add up every account's chats on this PC, naming the account of a chat that isn't the active one, and
+  the cost is compared with all the accounts' plans together. With more than one account, what belongs to one
+  account carries its name in a pill.
+- **Stopped sessions on every account** get the countdown, the reminder and the "continued" notification, named with
+  their account. Switching waits while Claude is in the middle of a reply in any chat. The "Switched" message says
+  when continuing automatically is off for the new account.
 - **Your own alert percentage:** **Almost at the limit at** (Limits tab) sets when the alert says a limit is almost
   reached, 90% by default. With more than one account, that alert has a **Switch Account** button.
 - **Tell me when a session continues:** when a session a limit stopped continues by itself after the reset (through
