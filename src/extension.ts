@@ -69,8 +69,15 @@ function currentAccountDir(): string | null {
     return activeConfigDir(panelEnv());
 }
 
+// The list reads every account's config and settings files, and one panel update asks for it several times: kept for
+// a second, and dropped when the settings change.
+let accountsMemo: { at: number; list: AccountView[] } | undefined;
 function accounts(): AccountView[] {
-    return listAccounts(config().get('accounts', []), currentAccountDir(), config().get<string>('mainAccountName', 'Main') || 'Main');
+    const now = Date.now();
+    if (accountsMemo && now - accountsMemo.at < 1000) return accountsMemo.list;
+    const list = listAccounts(config().get('accounts', []), currentAccountDir(), config().get<string>('mainAccountName', 'Main') || 'Main');
+    accountsMemo = { at: now, list };
+    return list;
 }
 
 // Each account's own report, lock and scan cache. The Main account keeps the folder Headroom always used.
@@ -148,6 +155,11 @@ class Scanners {
         this.map.set(id, s);
         s.start();
         return s;
+    }
+
+    drop(id: string): void {
+        this.map.get(id)?.dispose();
+        this.map.delete(id);
     }
 
     // Stops the scanners of accounts no longer listed.
@@ -310,7 +322,8 @@ class Dashboard {
             if (a.active || !a.signedIn) continue;
             const scanner = this.scanners.get(a.id, a.folder);
             if (!this.listened.has(scanner)) {
-                scanner.on('changed', () => this.refresh());
+                // Its first read ending matters too: reminders wait until every account's files are read.
+                scanner.on('changed', () => this.refresh()).on('progress', () => scanner.progress.total === 0 && this.refresh());
                 this.listened.add(scanner);
             }
             out.push({ account: a, scanner });
@@ -354,6 +367,20 @@ class Dashboard {
             if (l) return { ...l, account: o.account.name };
         }
         return undefined;
+    }
+
+    // A removed account: stops its scanner and /usage run, and deletes what Headroom kept for it (its scan cache and
+    // report). Its Claude Code folder is the user's and stays.
+    private forget(id: string): void {
+        if (id === 'main') return;
+        this.scanners.drop(id);
+        this.otherRefreshers.get(id)?.dispose();
+        this.otherRefreshers.delete(id);
+        try {
+            fs.rmSync(storageFor(this.ctx, id), { recursive: true, force: true });
+        } catch {
+            // Best effort: it's only a cache.
+        }
     }
 
     // Watches every account's config file but the active one's (the runtime watches that), so the Accounts tab shows
@@ -524,7 +551,7 @@ class Dashboard {
             }
             case 'removeAccount': {
                 const a = accounts().find((x) => x.id === m.id);
-                if (a) await removeAccount(a);
+                if (a && (await removeAccount(a))) this.forget(a.id);
                 break;
             }
             case 'signInAccount': {
@@ -795,6 +822,12 @@ async function switchAccount(a: AccountView): Promise<boolean> {
 async function pickAndSwitch(): Promise<void> {
     const others = accounts().filter((a) => !a.active);
     if (others.length === 0) return;
+    // Say so before offering a list that can't be used.
+    const busy = runningNow();
+    if (busy.length > 0) {
+        void vscode.window.showWarningMessage(switchBlockedText(busy));
+        return;
+    }
     if (others.length === 1) {
         await switchAccount(others[0]);
         return;
@@ -854,8 +887,9 @@ async function renameAccount(a: AccountView): Promise<void> {
 }
 
 // Takes an account out of Headroom's list. Its folder (and the sign-in in it) stays: deleting that is the user's.
-async function removeAccount(a: AccountView): Promise<void> {
-    if (!a.added || a.configDir === null) return;
+// Whether it was removed.
+async function removeAccount(a: AccountView): Promise<boolean> {
+    if (!a.added || a.configDir === null) return false;
     const pick = await vscode.window.showWarningMessage(
         `Remove ${a.name} from Headroom?`,
         {
@@ -866,16 +900,17 @@ async function removeAccount(a: AccountView): Promise<void> {
         },
         'Remove',
     );
-    if (pick !== 'Remove') return;
+    if (pick !== 'Remove') return false;
     if (a.active) {
         const main = accounts().find((x) => x.configDir === null);
-        if (main && !(await switchAccount(main))) return;
+        if (main && !(await switchAccount(main))) return false;
     }
     await config().update(
         'accounts',
         addedAccounts().filter((e) => !samePath(e.configDir, a.configDir!)),
         vscode.ConfigurationTarget.Global,
     );
+    return true;
 }
 
 // A terminal running Claude Code in the account's folder, to sign in there. Claude Code keeps the login in that
@@ -922,6 +957,7 @@ export function activate(ctx: vscode.ExtensionContext): void {
         vscode.commands.registerCommand('headroom.switchAccount', () => pickAndSwitch()),
         vscode.commands.registerCommand('headroom.addAccount', () => addAccount()),
         vscode.workspace.onDidChangeConfiguration((e) => {
+            if (e.affectsConfiguration('headroom') || e.affectsConfiguration('claudeCode.environmentVariables')) accountsMemo = undefined;
             if (e.affectsConfiguration('claudeCode.environmentVariables')) start();
             if (e.affectsConfiguration('headroom') || e.affectsConfiguration('claudeCode.environmentVariables')) dashboard.refresh();
         }),

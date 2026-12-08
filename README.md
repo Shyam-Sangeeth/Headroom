@@ -421,8 +421,9 @@ using shows fresh figures too.
   sessions, and the Limits tab lists them with the account they're on. **Continue** or **Open** on one (or clicking
   another account's chat anywhere in the panel) asks to switch the panel back to its account first, since the panel
   finds a session only in the account it ran in.
-- **Rename** changes the name Headroom shows. **Remove** takes an account out of Headroom's list; its folder, with
-  its sign-in and sessions, stays on your computer until you delete it.
+- **Rename** changes the name Headroom shows. **Remove** takes an account out of Headroom's list and deletes what
+  Headroom kept for it (its scan cache); its folder, with its sign-in and sessions, stays on your computer until you
+  delete it.
 - **From the limit alert:** with more than one account, the alert at the **Almost at the limit at** percentage has a
   **Switch Account** button. With one other account it switches to it; with more, it lists them with their use.
   Nothing switches unless you click. **Headroom: Switch Claude Account** in the command palette does the same.
