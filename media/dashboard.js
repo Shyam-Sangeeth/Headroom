@@ -731,11 +731,23 @@ function limitChart(w) {
         cross.setAttribute('x1', String(x(t)));
         cross.setAttribute('x2', String(x(t)));
         cross.style.display = '';
-        const range = f && ahead ? `${pct(Math.min(100, along(f.low, t)))} to ${pct(Math.min(100, along(f.high, t)))} in your past weeks` : null;
+        // "at 2:58 pm", or "at Tue 2:58 pm" on the weekly chart.
+        const moment = (/** @type {string} */ word, /** @type {number} */ at) =>
+            `${word} ${week ? `${new Date(at).toLocaleDateString(undefined, { weekday: 'short' })} ` : ''}${clock(at)}`;
+        const used = pct(Math.max(0, Math.min(100, value)));
+        /** @type {[string, string]} */
+        const basis = f ? 'In your usual week' : 'At your current pace';
+        const [title, sub] = !ahead
+            ? [`${used} used ${moment('at', t)}`, '']
+            : w.reachedAt
+              ? [`Limit reached ${moment('at', w.reachedAt)}`, `It resets ${moment('at', w.end)}`]
+              : !f && t > endT
+                ? [`Limit reached ${moment('at about', endT)}`, basis]
+                : [`About ${used} used ${moment('by', t)}`, basis];
         showTip(/** @type {MouseEvent} */ (e), [
-            h('div', { class: 'tip-title' }, `${pct(Math.max(0, Math.min(100, value)))} used`),
-            h('div', { class: 'tip-sub' }, `${week ? new Date(t).toLocaleDateString(undefined, { weekday: 'short' }) + ' ' : ''}${clock(t)}${ahead ? (f ? ' (your usual week)' : ' (projected)') : ''}`),
-            range && h('div', { class: 'tip-sub' }, range),
+            h('div', { class: 'tip-title' }, title),
+            sub && h('div', { class: 'tip-sub' }, sub),
+            f && ahead && h('div', { class: 'tip-sub' }, `Your past weeks: ${pct(Math.min(100, along(f.low, t)))} to ${pct(Math.min(100, along(f.high, t)))}`),
         ]);
     });
     hit.addEventListener('mouseleave', () => {
@@ -1053,7 +1065,7 @@ function spendSection(spend, days) {
                               ...ofPeriod(s)
                                   .slice(0, 3)
                                   .map((/** @type {any} */ k) => h('div', { class: 'tip-sub' }, `${(KINDS[k.key] ?? [k.key])[0]}: ${full(k.used)}`)),
-                              h('div', { class: 'tip-sub' }, s.id === spendSession ? 'Click to show all sessions above.' : 'Click to see this session above.'),
+                              h('div', { class: 'tip-sub' }, s.id === spendSession ? 'Click to show every session above again.' : 'Click to show only this session above.'),
                           ]),
                       );
                       row.addEventListener('mouseleave', hideTip);
@@ -1090,7 +1102,7 @@ function spendSection(spend, days) {
                                   h('div', {}, name),
                                   h('div', { class: 'tip-sub' }, about),
                                   ...k.items.slice(0, 5).map((/** @type {any} */ it) => h('div', { class: 'tip-sub' }, `${it.name}: ${full(it.used)}`)),
-                                  h('div', { class: 'tip-sub' }, `Cache reads ${full(k.cacheReads)} (not included above)`),
+                                  h('div', { class: 'tip-sub' }, `Cache reads: ${full(k.cacheReads)} (not counted in the total)`),
                               ]);
                           row.addEventListener('mousemove', tip);
                           row.addEventListener('mouseleave', hideTip);
@@ -1111,16 +1123,19 @@ let showTable = saved.showTable === true;
 /** @type {HTMLElement | null} */
 let tooltip = null;
 
-/** @param {MouseEvent} e @param {Node[]} lines */
+// A line may be left out with null, false or undefined (the chart's range line ahead of now, say): replaceChildren
+// would show those as text.
+/** @param {MouseEvent} e @param {(Node | null | false | undefined)[]} lines */
 function showTip(e, lines) {
     if (!tooltip) {
         tooltip = h('div', { class: 'tooltip', role: 'tooltip' });
         document.body.append(tooltip);
     }
-    tooltip.replaceChildren(...lines);
+    tooltip.replaceChildren(...lines.filter(/** @returns {l is Node} */ (l) => !!l));
     tooltip.style.display = 'block';
     const r = tooltip.getBoundingClientRect();
-    const x = Math.min(e.clientX + 12, window.innerWidth - r.width - 4);
+    // Right of the pointer, or left of it when it wouldn't fit there.
+    const x = e.clientX + 12 + r.width <= window.innerWidth - 4 ? e.clientX + 12 : e.clientX - 12 - r.width;
     const y = e.clientY - r.height - 10 < 0 ? e.clientY + 14 : e.clientY - r.height - 10;
     tooltip.style.left = `${Math.max(4, x)}px`;
     tooltip.style.top = `${y}px`;
@@ -1193,11 +1208,10 @@ function tokensSection(days) {
         hit.addEventListener('mousemove', (e) =>
             showTip(/** @type {MouseEvent} */ (e), [
                 h('div', { class: 'tip-title' }, day.toLocaleDateString(undefined, { weekday: 'long', month: 'short', day: 'numeric' })),
-                h('div', {}, `${full(v)} tokens used`),
-                h('div', { class: 'tip-sub' }, `Input ${full(d.tokens[0])} · Output ${full(d.tokens[1])}`),
-                h('div', { class: 'tip-sub' }, `Cache writes ${full(d.tokens[2])}`),
-                h('div', { class: 'tip-sub' }, `Cache reads ${full(d.tokens[3])} (not included above)`),
-                h('div', { class: 'tip-sub' }, spendPeriod === i ? 'Click again to show all 7 days below.' : 'Click to see below where they went.'),
+                h('div', {}, `${full(v)} tokens`),
+                h('div', { class: 'tip-sub' }, `Input ${full(d.tokens[0])} · output ${full(d.tokens[1])} · cache writes ${full(d.tokens[2])}`),
+                h('div', { class: 'tip-sub' }, `Cache reads: ${full(d.tokens[3])} (not counted in the total)`),
+                h('div', { class: 'tip-sub' }, spendPeriod === i ? 'Click again to show all 7 days below.' : 'Click to see where they went, below.'),
             ]),
         );
         hit.addEventListener('mouseleave', hideTip);
@@ -1479,8 +1493,8 @@ function biggestSection(rows) {
                         h('div', {}, r.title),
                         h('div', { class: 'tip-sub' }, `${whereOf(r)} · ${when(r.at)}${r.subagent ? ' · by a subagent' : ''}`),
                         h('div', { class: 'tip-sub' }, `Input ${full(r.tokens[0])} · output ${full(r.tokens[1])} · cache writes ${full(r.tokens[2])}`),
-                        h('div', { class: 'tip-sub' }, `Cache reads ${full(r.tokens[3])}, not counted`),
-                        h('div', { class: 'tip-sub' }, 'Click to open the session in Claude Code.'),
+                        h('div', { class: 'tip-sub' }, `Cache reads: ${full(r.tokens[3])} (not counted in the total)`),
+                        h('div', { class: 'tip-sub' }, 'Click to open this session in Claude Code.'),
                     ]),
                 );
                 row.addEventListener('mouseleave', hideTip);

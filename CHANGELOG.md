@@ -1,5 +1,22 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+
+- **Clearer tooltips.** On the usage charts the first line says what the figure means and when: "37% used at
+  2:19 pm", "About 79% used by 4:03 pm" (with what the estimate is based on below it), or "Limit reached at about
+  4:52 pm". A chart whose limit is already reached gives the time it was reached and when it resets. The token
+  tooltips say "Cache reads: … (not counted in the total)" the same way everywhere, and the click hints say what a
+  click does.
+
+### Fixed
+
+- A chart's tooltip showed "null" under the time on the 5-hour chart, and on the weekly chart before now or without a
+  forecast, where the line for your past weeks' range is left out.
+- A tooltip near the panel's right edge shrank to the space left there, and its text became unreadable. It now keeps
+  its width and sits to the left of the pointer when there's no room on the right.
+
 ## 0.4.2
 
 ### New

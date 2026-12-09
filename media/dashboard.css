@@ -437,6 +437,11 @@ body.vscode-light {
     background: var(--vscode-editorHoverWidget-background, var(--vscode-editorWidget-background));
     font-size: 12px;
     pointer-events: none;
+    /* Its own width wherever it sits: with an auto width, a tooltip near the right edge shrank to the space left
+       there and its text became unreadable. Long lines wrap at the panel's width. */
+    width: max-content;
+    max-width: calc(100vw - 8px);
+    box-sizing: border-box;
 }
 
 .tip-title {
