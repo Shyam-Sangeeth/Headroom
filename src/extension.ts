@@ -15,6 +15,7 @@ import { activeStops, cacheStates, DAY, ownedBy } from './usageMath';
 import { autoContinued, continuedDueAt, continuedText, RunningChat, runningChats, switchBlockedText, findLimit, limitHistory, pausedLimits, pausedStatus, REMIND_LATE_MS, reminderDueAt, reminderDueNow, reminderText, samePath, ViewLimit } from './limitList';
 import { alertNotice, cacheWarning, lastReplyAt, limitAlerts, limitsView, usageView } from './usageView';
 import { OnceMarkers } from './onceMarkers';
+import { copyOldStorage, OLD_EXTENSION_ID } from './oldCopy';
 import { configFileOf, defaultClaudeHome, setActiveConfigDir } from './claudeDir';
 import { accountEntries, AccountEntry, accountId, activeConfigDir, AccountView, fallbackOwner, folderKey, labelFiles, listAccounts, newAccountFolder, shareHistory, unshareHistory, withConfigDir } from './accounts';
 
@@ -989,7 +990,26 @@ function openSignIn(a: AccountView): void {
     );
 }
 
+// The copy installed under the extension's old ID (see oldCopy.ts) registers the same commands and view, so this copy
+// can't start beside it: offer to uninstall it.
+async function askToRemoveOldCopy(): Promise<void> {
+    const pick = await vscode.window.showWarningMessage(
+        `Headroom has a new extension ID, and the older copy (${OLD_EXTENSION_ID}) is still installed. ` +
+            'Uninstall the older copy, then reload the window, to start the new one. Your settings stay.',
+        'Uninstall Older Copy',
+    );
+    if (pick !== 'Uninstall Older Copy') return;
+    await vscode.commands.executeCommand('workbench.extensions.uninstallExtension', OLD_EXTENSION_ID);
+    const reload = await vscode.window.showInformationMessage('The older copy of Headroom is uninstalled.', 'Reload Window');
+    if (reload === 'Reload Window') await vscode.commands.executeCommand('workbench.action.reloadWindow');
+}
+
 export function activate(ctx: vscode.ExtensionContext): void {
+    if (ctx.extension.id.toLowerCase() !== OLD_EXTENSION_ID && vscode.extensions.getExtension(OLD_EXTENSION_ID)) {
+        void askToRemoveOldCopy();
+        return;
+    }
+    copyOldStorage(ctx.globalStorageUri.fsPath);
     if (ctx.globalState.get('scanCache') !== undefined) void ctx.globalState.update('scanCache', undefined); // before 0.4
     const dashboard = new Dashboard(ctx);
 

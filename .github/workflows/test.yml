@@ -31,12 +31,12 @@ jobs:
         if: matrix.os == 'ubuntu-latest'
         run: |
           npm run package
-          unzip -q headroom-*.vsix -d unpacked
+          unzip -q release/headroom-*.vsix -d unpacked
           HEADROOM_EXTENSION_DIR=unpacked/extension node --test test/activate.test.js
       - name: Keep the package
         if: matrix.os == 'ubuntu-latest'
         uses: actions/upload-artifact@v4
         with:
           name: headroom-vsix
-          path: headroom-*.vsix
+          path: release/headroom-*.vsix
           retention-days: 30

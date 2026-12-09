@@ -1,6 +1,8 @@
 import * as fs from 'fs';
+import * as path from 'path';
 import { hookDir, hookFolders, removeHook } from './autoContinueHook';
 import { setActiveConfigDir } from './claudeDir';
+import { otherCopyInstalled } from './oldCopy';
 
 // VS Code runs this (package.json "vscode:uninstall") once the extension is fully uninstalled, after a restart.
 // It takes Headroom's auto-continue hook out of Claude Code's settings.json and deletes the copied script and its
@@ -20,9 +22,12 @@ function clean(): void {
     }
 }
 
-for (const dir of hookFolders()) {
-    setActiveConfigDir(dir);
+// Headroom installed under its other extension ID (see oldCopy.ts) uses the same hook, so it stays.
+if (!otherCopyInstalled(path.join(__dirname, '..'))) {
+    for (const dir of hookFolders()) {
+        setActiveConfigDir(dir);
+        clean();
+    }
+    setActiveConfigDir(null);
     clean();
 }
-setActiveConfigDir(null);
-clean();

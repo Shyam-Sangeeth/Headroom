@@ -9,3 +9,4 @@ test/**
 tools/**
 tsconfig.json
 .github/**
+release/**

@@ -2,8 +2,15 @@
 
 A VS Code extension (TypeScript, no runtime dependencies), MIT-licensed, named
 Headroom since 2026-12-07 (it was "Claude Dashboard", extension ID `shyam-sangeeth.claude-dashboard`). It is public
-on GitHub (Shyam-Sangeeth/Headroom) since 2026-12-07, and released there as a `.vsix` since 0.4.0 (2026-12-09);
-it isn't on the Marketplace yet (see "Releasing"). It has six tabs:
+on GitHub (Shyam-Sangeeth/Headroom) since 2026-12-07, released there as a `.vsix` since 0.4.0 (2026-12-09), and on
+the VS Code Marketplace since 0.4.2 (2026-12-09; see "Releasing"). There it is "Headroom for Claude Code", ID
+`shyam-sangeeth.headroom-for-claude-code` (`name` in package.json): the Marketplace refused both the display name
+"Headroom" and the name `headroom`, which another publisher's extension has, so names are unique across publishers.
+Until 0.4.2 the ID was `shyam-sangeeth.headroom`. Settings, commands, the panel and the hook folder keep "headroom".
+`src/oldCopy.ts` handles the old ID: `activate` stops and offers to uninstall a copy still installed under it (both
+register the same commands), copies its storage folder over once (`copyOldStorage`), and the uninstall script leaves
+the hook alone while a copy under the other ID stays installed (`otherCopyInstalled`, which reads the extensions
+folder and its `.obsolete` file). It has six tabs:
 - **Usage:** plan-limit meters with charts and estimates (the weekly one from your usual week), usage credits, tokens
   per day, where tokens went (by kind and by session), models and API cost, and the biggest requests.
 - **Cache:** each conversation's cache expiry (since 2026-12-07; it was the last Usage section), and below it each
@@ -106,7 +113,9 @@ Layout:
   `screenshot.ps1`, `readme-preview.js` (the README rendered locally) and `icon.ps1` (`media/icon.png` from
   `docs/logo.svg`).
 
-Build: `npm run compile`. Package: `npm run package`. Install: `code --install-extension headroom-<version>.vsix`.
+Build: `npm run compile`. Package: `npm run package` (`tools/package.js`: writes `release/headroom-<version>.vsix` and
+deletes any older `.vsix` there, so the folder holds only the latest; since 2026-12-09). Install:
+`code --install-extension release/headroom-<version>.vsix`.
 The package step rewrites the README's relative links (the screenshots) to the GitHub repository in package.json,
 so the Marketplace page shows them only once the repository is pushed. Release notes go in CHANGELOG.md. Only
 Windows has been used by hand; the README says so. `.github/workflows/test.yml` runs `npm test` on Windows, macOS
@@ -123,21 +132,25 @@ stopwatch). The activity bar uses `media/icon.svg`, a one-colour version.
 
 ## Releasing
 
-Only when the user asks: a release is public. The steps, as for 0.4.0 and 0.4.1 on 2026-12-09:
+Only when the user asks: a release is public. The steps, as for 0.4.0 to 0.4.2 on 2026-12-09:
 1. `npm test` passes, and the latest GitHub Actions run is green.
 2. `npm version <x.y.z> --no-git-tag-version` (package.json and package-lock.json), and the CHANGELOG's
    "Unreleased" heading becomes `## <x.y.z>`.
-3. `npm run package`, then `code --install-extension headroom-<x.y.z>.vsix --force`, and the user reloads VS Code to
-   check that the panel loads. 0.4.0 was released without that check and didn't start; its `.vsix` was taken off
+3. `npm run package`, then `code --install-extension release/headroom-<x.y.z>.vsix --force`, and the user reloads
+   VS Code to check that the panel loads. 0.4.0 was released without that check and didn't start; its `.vsix` was taken off
    its release (the release and its notes stay) and 0.4.1 fixed it.
 4. Commit "Release <x.y.z>", tag `v<x.y.z>` (annotated), push master and the tag.
-5. `gh release create v<x.y.z> headroom-<x.y.z>.vsix --title "Headroom <x.y.z>" --notes-file <notes>`, the notes being
-   that version's CHANGELOG section. Check them for personal details first.
+5. `gh release create v<x.y.z> release/headroom-<x.y.z>.vsix --title "Headroom <x.y.z>" --notes-file <notes>`, the
+   notes being that version's CHANGELOG section. Check them for personal details first.
+6. The Marketplace: the user uploads the same `.vsix` at marketplace.visualstudio.com/manage (publisher
+   `shyam-sangeeth`, created on 2026-12-09; it must match `publisher` in package.json). The README is the
+   Marketplace page too.
 
-The Marketplace (publisher `shyam-sangeeth`, the `publisher` in package.json) needs the user to create the publisher
-and a Personal Access Token and run `npx vsce login shyam-sangeeth` once; no one is logged in on this PC yet. Then
-`npx vsce publish` publishes the version in package.json. The README is the Marketplace page too, so its
-"Installing" section (which says Headroom isn't on the Marketplace yet) changes in the same release.
+Azure DevOps Personal Access Tokens, which `vsce login` and `vsce publish` used, can't be had any more: Microsoft
+retired the global ones on 2026-12-01. The token-free way to publish from a script is Trusted Publishing from GitHub
+Actions (a policy on the publisher's page naming the repository and workflow, then `npx @vscode/vsce publish --oidc`
+in a job with `id-token: write`). Not set up yet, and it may not work for a publisher owned by a personal Microsoft
+account.
 
 ## Several accounts (since 2026-12-08)
 

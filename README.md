@@ -1,4 +1,4 @@
-# Headroom
+# Headroom for Claude Code
 
 [![Tests](https://github.com/Shyam-Sangeeth/Headroom/actions/workflows/test.yml/badge.svg)](https://github.com/Shyam-Sangeeth/Headroom/actions/workflows/test.yml)
 
@@ -47,16 +47,22 @@ countdown when a conversation's cache expires within 10 minutes. Each opens its 
 
 ## Installing
 
-Headroom isn't on the VS Code Marketplace yet. To install it:
+Install Headroom from the
+[VS Code Marketplace](https://marketplace.visualstudio.com/items?itemName=shyam-sangeeth.headroom-for-claude-code):
+search for **Headroom for Claude Code** in VS Code's Extensions view and click **Install**, or run
+`code --install-extension shyam-sangeeth.headroom-for-claude-code` in a terminal. The Headroom icon appears in the
+activity bar. VS Code keeps it up to date like any other extension.
 
-1. Download `headroom-<version>.vsix` from the latest release on the
-   [Releases page](https://github.com/Shyam-Sangeeth/Headroom/releases/latest).
-2. In VS Code, open the Extensions view, click **⋯** at its top and choose **Install from VSIX…**, then pick the file.
-   Or run `code --install-extension headroom-<version>.vsix` in a terminal.
-3. Reload the window if VS Code asks. The Headroom icon appears in the activity bar.
+If you installed Headroom 0.4.1 or earlier from a `.vsix`, that copy has the old ID `shyam-sangeeth.headroom`. When
+you install the new one, Headroom asks to uninstall the old copy and then reload the window; your settings and
+history carry over. Afterwards, check that **Continue automatically at usage limit** on the Limits tab is still on:
+the old copy's cleanup may have turned it off.
 
-To update, install the newer `.vsix` the same way. To remove Headroom, uninstall it from the Extensions view: see
-[Keeping it working](#the-auto-continue-hook) for what its cleanup removes.
+Each version is also on the [Releases page](https://github.com/Shyam-Sangeeth/Headroom/releases) as a `.vsix` file.
+To install one, open the Extensions view, click **⋯** at its top, choose **Install from VSIX…** and pick the file.
+
+To remove Headroom, uninstall it from the Extensions view: see [Keeping it working](#the-auto-continue-hook) for what
+its cleanup removes.
 
 ## Plans and API billing
 
@@ -561,8 +567,8 @@ Building requires Node.js (using the extension doesn't).
 ```
 npm install
 npm run compile
-npm run package          # writes headroom-<version>.vsix
-code --install-extension headroom-<version>.vsix
+npm run package          # writes release/headroom-<version>.vsix
+code --install-extension release/headroom-<version>.vsix
 ```
 
 To try it without installing, open this folder in VS Code and press F5.

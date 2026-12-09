@@ -1,12 +1,29 @@
 # Changelog
 
-## Unreleased
+## 0.4.2
+
+### New
+
+- **On the VS Code Marketplace** as "Headroom for Claude Code": search for it in the Extensions view, and VS Code
+  keeps it up to date. The README's Installing section says how.
+
+### Changed
+
+- **A new extension ID:** `shyam-sangeeth.headroom-for-claude-code`, since the Marketplace already had an extension
+  named `headroom`. The settings, commands and panel keep their names. If the old copy (`shyam-sangeeth.headroom`,
+  from a `.vsix`) is still installed, the new one offers to uninstall it and waits until it's gone, since both can't
+  run at once. It then copies over the old copy's data (the scan cache, the usage report and which alerts were
+  already shown). Uninstalling a copy now leaves the auto-continue hook alone while Headroom stays installed under
+  its other ID; 0.4.1 and earlier didn't know about that, so check that **Continue automatically at usage limit** is
+  still on after removing one of them.
 
 ### For developers
 
 - The tests run on Windows, macOS and Linux with GitHub Actions for every push and pull request. All of them pass on
   macOS and Linux, the first time they ran there. Each run also builds the `.vsix`, starts the extension from the
   unpacked package, and keeps the package as a download. The README shows a tests badge.
+- `npm run package` writes `release/headroom-<version>.vsix` and removes older packages there, so the folder holds
+  only the latest.
 
 ## 0.4.1
 

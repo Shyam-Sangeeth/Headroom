@@ -41,7 +41,11 @@ const vscode = orAny({
         showWarningMessage: async () => undefined,
         showErrorMessage: async () => undefined,
     }),
-    extensions: { getExtension: () => ({ extensionPath: home, packageJSON: { version: '0' } }), all: [] },
+    // Only Claude Code is installed: no older copy of Headroom (oldCopy.ts), which would stop this one starting.
+    extensions: {
+        getExtension: (id) => (id === 'anthropic.claude-code' ? { extensionPath: home, packageJSON: { version: '0' } } : undefined),
+        all: [],
+    },
     commands: { registerCommand: () => disposable, executeCommand: async () => undefined },
     Uri: { file: (p) => ({ fsPath: p, path: p }), joinPath: (u, ...p) => ({ fsPath: path.join(u.fsPath, ...p) }) },
     StatusBarAlignment: { Left: 1, Right: 2 },
@@ -59,6 +63,7 @@ test.after(() => setTimeout(() => process.exit(), 200).unref());
 
 test('the extension starts, and runs its first seconds without an error', async () => {
     const errors = [];
+    let started = 0;
     const onError = (e) => errors.push(e);
     process.on('uncaughtException', onError);
     process.on('unhandledRejection', onError);
@@ -68,6 +73,7 @@ test('the extension starts, and runs its first seconds without an error', async 
         return { get: (k, d) => (m.has(k) ? m.get(k) : d), update: async (k, v) => void m.set(k, v), keys: () => [...m.keys()] };
     };
     const ctx = {
+        extension: { id: 'shyam-sangeeth.headroom-for-claude-code' },
         subscriptions: [],
         globalState: memento(),
         workspaceState: memento(),
@@ -80,6 +86,8 @@ test('the extension starts, and runs its first seconds without an error', async 
         require(path.join(root, 'out', 'extension.js')).activate(ctx);
         // The scan, its first refresh and the hook refresh (3 s) all run in this time.
         await new Promise((r) => setTimeout(r, 4000));
+        // It really started: it registered its view and commands, rather than stopping early.
+        started = ctx.subscriptions.length;
     } catch (e) {
         errors.push(e);
     } finally {
@@ -95,4 +103,5 @@ test('the extension starts, and runs its first seconds without an error', async 
         fs.rmSync(home, { recursive: true, force: true });
     }
     assert.deepEqual(errors.map((e) => String(e && e.stack ? e.stack : e)), []);
+    assert.ok(started > 5, `it registered only ${started} things`);
 });

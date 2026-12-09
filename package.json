@@ -1,8 +1,8 @@
 {
-  "name": "headroom",
-  "displayName": "Headroom",
+  "name": "headroom-for-claude-code",
+  "displayName": "Headroom for Claude Code",
   "description": "How much of your Claude Code usage limits is left and how long it lasts at your pace, where your tokens go, each chat's cache and context window, and several Claude accounts side by side.",
-  "version": "0.4.1",
+  "version": "0.4.2",
   "publisher": "shyam-sangeeth",
   "license": "MIT",
   "icon": "media/icon.png",
@@ -183,7 +183,7 @@
     "test": "tsc -p . && node --test \"test/*.test.js\"",
     "vscode:uninstall": "node ./out/uninstall.js",
     "watch": "tsc -watch -p .",
-    "package": "vsce package --no-dependencies"
+    "package": "node tools/package.js"
   },
   "devDependencies": {
     "@types/node": "^20.0.0",
