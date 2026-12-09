@@ -6,7 +6,7 @@ const path = require('path');
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'headroom-oldcopy-'));
 process.env.CLAUDE_CONFIG_DIR = path.join(tmp, 'claude');
-const { copyOldStorage, otherCopyInstalled } = require('../out/oldCopy');
+const { copyOldStorage, forgetHookRestore, hookRestoreDue, noteHookedFolders, oldCopyOnDisk, otherCopyInstalled } = require('../out/oldCopy');
 
 test.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
 
@@ -66,4 +66,26 @@ test("uninstalling one copy keeps the hook while Headroom stays installed under 
     // Another version under the same ID isn't another copy.
     fs.mkdirSync(path.join(ext, 'shyam-sangeeth.headroom-for-claude-code-0.4.1'), { recursive: true });
     assert.equal(otherCopyInstalled(newCopy), false);
+});
+
+test("while the old copy is on disk the hook's folders are noted, and once it has gone they're due a restore", () => {
+    const ext = path.join(tmp, 'extensions-restore');
+    const storage = path.join(tmp, 'storage-restore');
+    const oldFolder = path.join(ext, 'shyam-sangeeth.headroom-0.4.1');
+    fs.mkdirSync(oldFolder, { recursive: true });
+    fs.mkdirSync(path.join(ext, 'shyam-sangeeth.headroom-for-claude-code-0.4.4'), { recursive: true });
+    assert.equal(oldCopyOnDisk(ext), true);
+
+    noteHookedFolders(storage, ['C:/a', 'C:/b']);
+    noteHookedFolders(storage, ['C:/c']); // noted once: a later start doesn't replace the list
+    assert.equal(hookRestoreDue(storage, ext), null, 'not while the old copy is still on disk');
+
+    fs.rmSync(oldFolder, { recursive: true });
+    assert.equal(oldCopyOnDisk(ext), false, 'the new copy alone is not the old one');
+    assert.deepEqual(hookRestoreDue(storage, ext), ['C:/a', 'C:/b']);
+
+    forgetHookRestore(storage);
+    assert.equal(hookRestoreDue(storage, ext), null);
+    noteHookedFolders(storage, []);
+    assert.equal(hookRestoreDue(storage, ext), null, 'no hook anywhere: nothing noted');
 });

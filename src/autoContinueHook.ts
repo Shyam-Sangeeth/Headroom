@@ -2,7 +2,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { spawnSync } from 'child_process';
 import { claudeHome } from './scanner';
-import { defaultClaudeHome } from './claudeDir';
+import { defaultClaudeHome, inConfigDir } from './claudeDir';
 import { readAutoContinue, readSettings, Settings, updateSettings } from './claudeSettings';
 
 // Headroom's auto-continue hook: installing it in Claude Code's settings.json, keeping it working, and removing it.
@@ -233,6 +233,37 @@ function recordHookFolder(): void {
         fs.writeFileSync(hookFoldersFile(), JSON.stringify([...list, home], null, 2));
     } catch {
         // The uninstall then leaves that account's hook: removing it by hand is in the README.
+    }
+}
+
+// The Claude Code folders our hook is in now: the default one and every other one it was installed in.
+export function hookedFolders(): string[] {
+    return [defaultClaudeHome(), ...hookFolders()].filter((dir) => inConfigDir(dir, hookPresent));
+}
+
+// Puts the hook back in each of these folders where it's missing; returns the folders it went back in. For the move
+// from the old extension ID (oldCopy.ts): the old copy's uninstall script takes the hook out of every folder.
+export function restoreHooks(folders: string[], source: string): string[] {
+    const restored: string[] = [];
+    for (const dir of folders) {
+        inConfigDir(dir, () => {
+            if (hookPresent() || !fs.existsSync(dir)) return;
+            try {
+                installHook(source);
+                restored.push(dir);
+            } catch {
+                // The settings file isn't plain JSON or nothing can run the script: the Limits tab shows the state.
+            }
+        });
+    }
+    return restored;
+}
+
+function hookPresent(): boolean {
+    try {
+        return ourEntry(readSettings()) !== null;
+    } catch {
+        return false;
     }
 }
 

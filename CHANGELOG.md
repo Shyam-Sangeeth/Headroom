@@ -1,5 +1,25 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- **Moving from the old extension ID:** the old copy's cleanup (0.4.1 and earlier) runs at the next full restart of
+  VS Code, after the switch to the new copy, and turned **Continue automatically at usage limit** off in every
+  account, with nothing to say so. Headroom now notes which accounts had it while the old copy is still on disk, and
+  turns it back on there once the old copy has gone. Stopped sessions you dismissed under the old ID show again until
+  their reset: VS Code keeps that list per extension ID.
+- If **Uninstall Older Copy** failed, for example because another window had already uninstalled it, Headroom
+  stayed stopped without a word. It now says what to do, or goes straight to the reload.
+- On the weekly chart with a forecast, the tooltip past the point where your usual week runs out said "About 100%
+  used by …" instead of "Limit reached at about …".
+
+### For developers
+
+- The publish workflow can be re-run after a later step failed: `vsce publish --skip-duplicate` goes on when the
+  version is already on the Marketplace.
+- `test/docs.test.js` fails when a setting or command in package.json isn't in the README.
+
 ## 0.4.3
 
 ### Changed

@@ -44,8 +44,9 @@ jobs:
           npm run package
           unzip -q "release/headroom-${VERSION}.vsix" -d unpacked
           HEADROOM_EXTENSION_DIR=unpacked/extension node --test test/activate.test.js
+      # --skip-duplicate: a re-run after a later step failed finds this version already published and goes on.
       - name: Publish to the Marketplace
-        run: npx vsce publish --oidc --packagePath "release/headroom-${VERSION}.vsix"
+        run: npx vsce publish --oidc --skip-duplicate --packagePath "release/headroom-${VERSION}.vsix"
       - name: GitHub release
         env:
           GH_TOKEN: ${{ github.token }}

@@ -14,6 +14,18 @@ export function setActiveConfigDir(dir: string | null): void {
     active = dir;
 }
 
+// Runs fn with another folder active (null: the default), then goes back to the one before. For work on another
+// account's folder, such as its hook; fn must finish before returning (nothing async).
+export function inConfigDir<T>(dir: string | null, fn: () => T): T {
+    const was = active;
+    active = dir;
+    try {
+        return fn();
+    } finally {
+        active = was;
+    }
+}
+
 // The folder Claude Code uses when nothing picks another: CLAUDE_CONFIG_DIR as VS Code was started with, or ~/.claude.
 export function defaultClaudeHome(): string {
     return process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude');

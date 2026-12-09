@@ -10,7 +10,13 @@ Until 0.4.2 the ID was `shyam-sangeeth.headroom`. Settings, commands, the panel 
 `src/oldCopy.ts` handles the old ID: `activate` stops and offers to uninstall a copy still installed under it (both
 register the same commands), copies its storage folder over once (`copyOldStorage`), and the uninstall script leaves
 the hook alone while a copy under the other ID stays installed (`otherCopyInstalled`, which reads the extensions
-folder and its `.obsolete` file). It has six tabs:
+folder and its `.obsolete` file; a disabled copy counts, since its folder stays). The uninstall script of 0.4.1 and
+earlier has no such guard and runs at the next full restart of VS Code, after the new copy has started, taking the
+hook out of every folder. So while an old-ID folder is on disk the new copy notes where the hook is
+(`noteHookedFolders`, `hook-restore.json` in its storage), and once it has gone puts the hook back there
+(`watchOldCopyHooks` in `extension.ts`, every minute; `restoreHooks`, which works in each account's folder through
+`inConfigDir`). Turning the switch on or off drops the note: the user's choice wins. Dismissed stopped sessions
+don't carry over: `globalState` is per extension ID. It has six tabs:
 - **Usage:** plan-limit meters with charts and estimates (the weekly one from your usual week), usage credits, tokens
   per day, where tokens went (by kind and by session), models and API cost, and the biggest requests.
 - **Cache:** each conversation's cache expiry (since 2026-12-07; it was the last Usage section), and below it each
@@ -105,8 +111,9 @@ Layout:
   texts moved out of `extension.ts` on 2026-12-07). The one exception is `activate.test.js`: it starts the whole
   extension with a stand-in `vscode` module in a temporary home folder, and fails on any error in its first seconds
   (added on 2026-12-09, after 0.4.0 failed to start because the account runtime asked the dashboard for its scanner
-  before the dashboard had it). Give the stand-in whatever new API the extension starts to use. Run `npm test`
-  before packaging.
+  before the dashboard had it). Give the stand-in whatever new API the extension starts to use. `docs.test.js`
+  fails when a setting (`` `headroom.x` `` in backticks) or command (**Headroom: Title**, as the palette shows it)
+  in package.json isn't in the README. Run `npm test` before packaging.
 - `tools/` holds `scan-test.js` (the scanner on the real files, read-only), `real-check.js` (what every tab would
   show from the real files, read-only, with timings: use it to check a change on real data), `preview.html` with
   sample data, `notifications.html` (VS Code's notifications and status bar items, drawn with Headroom's texts),

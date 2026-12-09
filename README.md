@@ -54,9 +54,10 @@ search for **Headroom for Claude Code** in VS Code's Extensions view and click *
 activity bar. VS Code keeps it up to date like any other extension.
 
 If you installed Headroom 0.4.1 or earlier from a `.vsix`, that copy has the old ID `shyam-sangeeth.headroom`. When
-you install the new one, Headroom asks to uninstall the old copy and then reload the window; your settings and
-history carry over. Afterwards, check that **Continue automatically at usage limit** on the Limits tab is still on:
-the old copy's cleanup may have turned it off.
+you install the new one, Headroom asks to uninstall the old copy and then reload the window. Your settings and
+history carry over, except stopped sessions you dismissed on the Limits tab, which show again until their reset. The
+old copy's cleanup runs at the next full restart of VS Code and turns **Continue automatically at usage limit** off;
+Headroom then turns it back on in the accounts that had it, and tells you.
 
 Each version is also on the [Releases page](https://github.com/Shyam-Sangeeth/Headroom/releases) as a `.vsix` file.
 To install one, open the Extensions view, click **⋯** at its top, choose **Install from VSIX…** and pick the file.
@@ -395,7 +396,9 @@ program the hook runs is gone, for example because VS Code moved, it points the 
 the `SessionStart` entry to a hook installed before it existed. It changes only its own entries, and leaves your
 other hooks alone. When you uninstall Headroom, VS Code runs its cleanup script
 after the next restart: it removes the hook and the `~/.claude/headroom` folder, and leaves
-`autoContinueAtUsageLimit` as it is, since the terminal still uses it.
+`autoContinueAtUsageLimit` as it is, since the terminal still uses it. While Headroom stays installed under its
+other extension ID (the old `shyam-sangeeth.headroom`, even disabled), the cleanup leaves the hook, since that copy
+uses it too.
 
 ### Why Continue doesn't send the message
 

@@ -7,7 +7,7 @@ import * as path from 'path';
 import * as vscode from 'vscode';
 import { Scanner, SessionFile } from './scanner';
 import { readAutoContinue, settingsPath, watchSettings, writeAutoContinue } from './claudeSettings';
-import { hookLogPath, hookScriptPath, hookStatus, installHook, refreshHook, removeHook } from './autoContinueHook';
+import { hookedFolders, hookLogPath, hookScriptPath, hookStatus, installHook, refreshHook, removeHook, restoreHooks } from './autoContinueHook';
 import { Billing, LimitWindow, readAccount, readUsage, watchUsage } from './claudeUsage';
 import { claudeExecutable, UsageRefresher } from './usageRefresh';
 import { readUsageReport, reportPath } from './usageReport';
@@ -15,7 +15,7 @@ import { activeStops, cacheStates, DAY, ownedBy } from './usageMath';
 import { autoContinued, continuedDueAt, continuedText, RunningChat, runningChats, switchBlockedText, findLimit, limitHistory, pausedLimits, pausedStatus, REMIND_LATE_MS, reminderDueAt, reminderDueNow, reminderText, samePath, ViewLimit } from './limitList';
 import { alertNotice, cacheWarning, lastReplyAt, limitAlerts, limitsView, usageView } from './usageView';
 import { OnceMarkers } from './onceMarkers';
-import { copyOldStorage, OLD_EXTENSION_ID } from './oldCopy';
+import { copyOldStorage, forgetHookRestore, hookRestoreDue, noteHookedFolders, OLD_EXTENSION_ID, oldCopyOnDisk } from './oldCopy';
 import { configFileOf, defaultClaudeHome, setActiveConfigDir } from './claudeDir';
 import { accountEntries, AccountEntry, accountId, activeConfigDir, AccountView, fallbackOwner, folderKey, labelFiles, listAccounts, newAccountFolder, shareHistory, unshareHistory, withConfigDir } from './accounts';
 
@@ -652,6 +652,7 @@ class Dashboard {
     // On: sets Claude Code's autoContinueAtUsageLimit and installs the hook, after asking, since it changes Claude
     // Code's settings file. Off: turns the setting off and removes the hook. For the active account's folder.
     private async setAutoContinue(on: boolean): Promise<void> {
+        forgetHookRestore(this.ctx.globalStorageUri.fsPath);
         try {
             if (!on) {
                 writeAutoContinue(false);
@@ -999,9 +1000,46 @@ async function askToRemoveOldCopy(): Promise<void> {
         'Uninstall Older Copy',
     );
     if (pick !== 'Uninstall Older Copy') return;
-    await vscode.commands.executeCommand('workbench.extensions.uninstallExtension', OLD_EXTENSION_ID);
+    // Another window may have uninstalled it already; then only the reload is left.
+    if (vscode.extensions.getExtension(OLD_EXTENSION_ID)) {
+        try {
+            await vscode.commands.executeCommand('workbench.extensions.uninstallExtension', OLD_EXTENSION_ID);
+        } catch (e) {
+            void vscode.window.showErrorMessage(
+                `Headroom couldn't uninstall the older copy (${(e as Error).message}). ` +
+                    `Uninstall "${OLD_EXTENSION_ID}" from the Extensions view, then reload the window.`,
+            );
+            return;
+        }
+    }
     const reload = await vscode.window.showInformationMessage('The older copy of Headroom is uninstalled.', 'Reload Window');
     if (reload === 'Reload Window') await vscode.commands.executeCommand('workbench.action.reloadWindow');
+}
+
+// The old copy's uninstall script (0.4.1 and earlier) takes the auto-continue hook out of every Claude Code folder at
+// a full restart of VS Code, after this copy has started. While the old copy is on disk, note where the hook is; once
+// it has gone, put the hook back there (oldCopy.ts). Checked at the start and every minute until done.
+function watchOldCopyHooks(ctx: vscode.ExtensionContext): void {
+    const storage = ctx.globalStorageUri.fsPath;
+    const extensionsDir = path.dirname(ctx.extensionPath);
+    if (oldCopyOnDisk(extensionsDir)) noteHookedFolders(storage, hookedFolders());
+    const check = (): boolean => {
+        const due = hookRestoreDue(storage, extensionsDir);
+        if (!due) return false;
+        const restored = restoreHooks(due, ctx.asAbsolutePath('hook/auto-continue.js'));
+        forgetHookRestore(storage);
+        if (restored.length > 0) {
+            void vscode.window.showInformationMessage(
+                `Headroom put Continue automatically at usage limit back on in ${restored.length === 1 ? '1 account' : `${restored.length} accounts`}: uninstalling its older copy had turned it off.`,
+            );
+        }
+        return true;
+    };
+    if (check()) return;
+    const timer = setInterval(() => {
+        if (check()) clearInterval(timer);
+    }, 60_000);
+    ctx.subscriptions.push({ dispose: () => clearInterval(timer) });
 }
 
 export function activate(ctx: vscode.ExtensionContext): void {
@@ -1010,6 +1048,7 @@ export function activate(ctx: vscode.ExtensionContext): void {
         return;
     }
     copyOldStorage(ctx.globalStorageUri.fsPath);
+    watchOldCopyHooks(ctx);
     if (ctx.globalState.get('scanCache') !== undefined) void ctx.globalState.update('scanCache', undefined); // before 0.4
     const dashboard = new Dashboard(ctx);
 

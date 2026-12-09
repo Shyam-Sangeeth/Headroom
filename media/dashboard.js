@@ -735,18 +735,18 @@ function limitChart(w) {
         const moment = (/** @type {string} */ word, /** @type {number} */ at) =>
             `${word} ${week ? `${new Date(at).toLocaleDateString(undefined, { weekday: 'short' })} ` : ''}${clock(at)}`;
         const used = pct(Math.max(0, Math.min(100, value)));
-        /** @type {[string, string]} */
         const basis = f ? 'In your usual week' : 'At your current pace';
+        /** @type {[string, string]} */
         const [title, sub] = !ahead
             ? [`${used} used ${moment('at', t)}`, '']
             : w.reachedAt
               ? [`Limit reached ${moment('at', w.reachedAt)}`, `It resets ${moment('at', w.end)}`]
-              : !f && t > endT
+              : runsOut && t > endT
                 ? [`Limit reached ${moment('at about', endT)}`, basis]
                 : [`About ${used} used ${moment('by', t)}`, basis];
         showTip(/** @type {MouseEvent} */ (e), [
             h('div', { class: 'tip-title' }, title),
-            sub && h('div', { class: 'tip-sub' }, sub),
+            sub ? h('div', { class: 'tip-sub' }, sub) : null,
             f && ahead && h('div', { class: 'tip-sub' }, `Your past weeks: ${pct(Math.min(100, along(f.low, t)))} to ${pct(Math.min(100, along(f.high, t)))}`),
         ]);
     });

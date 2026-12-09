@@ -231,3 +231,36 @@ test('hook: two runs for the same limit wake the session once', () => {
     assert.equal(runHook(reopened(file)).status, 0);
     assert.match(lastLog(), /already woke the session/);
 });
+
+test("the hook goes back into every account's folder it was taken out of, and only there", () => {
+    const { setActiveConfigDir } = require('../out/claudeDir');
+    const other = fs.mkdtempSync(path.join(os.tmpdir(), 'headroom-test-other-'));
+    try {
+        write({});
+        hook.installHook(SOURCE);
+        setActiveConfigDir(other);
+        hook.installHook(SOURCE);
+        setActiveConfigDir(null);
+        assert.deepEqual(hook.hookedFolders().map((d) => path.resolve(d)), [path.resolve(dir), path.resolve(other)]);
+
+        // What the old copy's uninstall script did: the hook out of both folders, the list of folders gone too.
+        hook.removeHook();
+        setActiveConfigDir(other);
+        hook.removeHook();
+        setActiveConfigDir(null);
+        fs.rmSync(hook.hookFoldersFile(), { force: true });
+        assert.deepEqual(hook.hookedFolders(), []);
+
+        const gone = path.join(other, 'no-such-account');
+        assert.deepEqual(hook.restoreHooks([dir, other, gone], SOURCE), [dir, other]);
+        assert.equal(ourGroups(read()).length, 1);
+        assert.equal(ourGroups(JSON.parse(fs.readFileSync(path.join(other, 'settings.json'), 'utf8'))).length, 1);
+        assert.ok(!fs.existsSync(gone), "a folder that's gone isn't made again");
+        assert.deepEqual(hook.restoreHooks([dir, other], SOURCE), [], 'already back: nothing to do');
+        assert.equal(require('../out/claudeDir').claudeHome(), dir, 'the active folder is the one before');
+    } finally {
+        setActiveConfigDir(null);
+        hook.removeHook();
+        fs.rmSync(other, { recursive: true, force: true });
+    }
+});
