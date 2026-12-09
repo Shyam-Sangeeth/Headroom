@@ -126,8 +126,9 @@ deletes any older `.vsix` there, so the folder holds only the latest; since 2026
 The package step rewrites the README's relative links (the screenshots) to the GitHub repository in package.json,
 so the Marketplace page shows them only once the repository is pushed. Release notes go in CHANGELOG.md. Only
 Windows has been used by hand; the README says so. `.github/workflows/test.yml` runs `npm test` on Windows, macOS
-and Linux (Node 22) for every push and pull request: all 105 tests passed on all three on 2026-12-09, the first
-run on macOS and Linux, including the folder linking and the settings-link test that Windows skips without
+and Linux (Node 22) for every push and pull request that changes more than docs (Markdown files other than the README,
+and `docs/`, don't run it; since 2026-12-10) (113 tests on 2026-12-09): all 105 then passed on all three on
+2026-12-09, the first run on macOS and Linux, including the folder linking and the settings-link test that Windows skips without
 Developer Mode. A test that can't run on one system must skip there with a reason, not fail. On Linux the workflow also
 builds the `.vsix`, starts the extension from the unpacked package (`HEADROOM_EXTENSION_DIR` in `activate.test.js`),
 so a file `.vscodeignore` leaves out fails the run, and keeps the package as a download on the run's page for 30
@@ -160,6 +161,15 @@ any more: Microsoft retired the global ones on 2026-12-01. If publishing fails, 
 step 3 at marketplace.visualstudio.com/manage, and `gh release create v<x.y.z> release/headroom-<x.y.z>.vsix
 --title "Headroom <x.y.z>" --notes-file <notes>` makes the GitHub release, as for 0.4.0 to 0.4.2. The README is the
 Marketplace page too.
+
+## Bugs and issues
+
+Bugs are GitHub issues (since 2026-12-09, when #1 to #21 were filed for the bugs found and fixed from 0.4.0 on). For
+each bug found: an issue with the `bug` label saying what happened, the cause, the fix and the commit, closed as
+completed with "Fixed in <version> (<commit>)", or "Fixed on master in <commit>; ships in the next release" until it's
+released. A limitation that can't be fixed in code and is documented instead is closed as not planned. A bug not fixed
+yet stays open. The CHANGELOG's bullet ends with the issue number, e.g. "(#13)". Issues are public: no personal
+details, paths from this PC or account names.
 
 ## Several accounts (since 2026-12-08)
 

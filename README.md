@@ -563,6 +563,13 @@ How it reads the session files:
   most, and when VS Code closes, so the next start doesn't read everything again.
 - **Rescan** in the footer, or **Headroom: Rescan Sessions**, reads everything again.
 
+## Problems and ideas
+
+Report a problem or suggest an idea in [GitHub Issues](https://github.com/Shyam-Sangeeth/Headroom/issues). Say which
+version you have (it's in the Extensions view), your operating system, and what you saw. For the auto-continue hook,
+the Limits tab links to its log. Leave out your chats' contents and your email address: Headroom never needs them.
+Bugs that are already fixed are listed there as closed issues, each with the version that fixed it.
+
 ## Building
 
 Building requires Node.js 22 or later (using the extension doesn't).
@@ -582,8 +589,10 @@ the limit estimates and the weekly forecast, the prices and the cost per model, 
 reminders and "continued" notifications and their texts, the settings edits, the account's billing, the `/usage`
 parser, the sign-in recheck, context sizes after a compaction, and several accounts (the folder followed, the panel
 setting's edits, the Accounts list, linking chat folders, whose account each reply is, waiting while a chat is busy,
-uninstalling from every account), and starting the whole extension.
-GitHub Actions runs them on Windows, macOS and Linux for every push and pull request (`.github/workflows/test.yml`).
+uninstalling from every account), the move from the old extension ID (taking over from the old copy, keeping the
+hook), starting the whole extension, and that this README documents every setting and command in package.json.
+GitHub Actions runs them on Windows, macOS and Linux for every push and pull request that changes more than docs
+(`.github/workflows/test.yml`; a change to this README still runs them).
 It also builds the `.vsix` and starts the extension from the unpacked package, so a file left out of the package
 fails the run; each run keeps that package as a download for 30 days. Pushing a version tag (`v0.4.3`) runs
 `.github/workflows/publish.yml`, which tests and builds that version, publishes it to the Marketplace and creates its

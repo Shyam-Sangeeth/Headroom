@@ -1,10 +1,16 @@
-# Runs the tests on Windows, macOS and Linux for every push and pull request. Only Windows has been tried by hand, so
-# this is what shows whether the folder linking, the settings writes and starting the extension work elsewhere.
+# Runs the tests on Windows, macOS and Linux for every push and pull request that changes more than docs. Only Windows
+# has been tried by hand, so this is what shows whether the folder linking, the settings writes and starting the
+# extension work elsewhere.
 name: Tests
 
+# Markdown files and docs/ alone don't run it (the CHANGELOG, CLAUDE.md, the screenshots), but the README does:
+# test/docs.test.js checks it lists every setting and command. A later pattern wins, so README.md comes last. Tag
+# pushes always run (GitHub ignores paths for tags), and so does a run started by hand.
 on:
   push:
+    paths: ['**', '!**/*.md', '!docs/**', 'README.md']
   pull_request:
+    paths: ['**', '!**/*.md', '!docs/**', 'README.md']
   workflow_dispatch:
 
 permissions:

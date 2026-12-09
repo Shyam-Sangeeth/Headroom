@@ -8,16 +8,16 @@
   VS Code, after the switch to the new copy, and turned **Continue automatically at usage limit** off in every
   account, with nothing to say so. Headroom now notes which accounts had it while the old copy is still on disk, and
   turns it back on there once the old copy has gone. Stopped sessions you dismissed under the old ID show again until
-  their reset: VS Code keeps that list per extension ID.
+  their reset: VS Code keeps that list per extension ID. (#15, #20)
 - If **Uninstall Older Copy** failed, for example because another window had already uninstalled it, Headroom
-  stayed stopped without a word. It now says what to do, or goes straight to the reload.
+  stayed stopped without a word. It now says what to do, or goes straight to the reload. (#16)
 - On the weekly chart with a forecast, the tooltip past the point where your usual week runs out said "About 100%
-  used by …" instead of "Limit reached at about …".
+  used by …" instead of "Limit reached at about …". (#18)
 
 ### For developers
 
 - The publish workflow can be re-run after a later step failed: `vsce publish --skip-duplicate` goes on when the
-  version is already on the Marketplace.
+  version is already on the Marketplace. (#17)
 - `test/docs.test.js` fails when a setting or command in package.json isn't in the README.
 
 ## 0.4.3
@@ -33,9 +33,9 @@
 ### Fixed
 
 - A chart's tooltip showed "null" under the time on the 5-hour chart, and on the weekly chart before now or without a
-  forecast, where the line for your past weeks' range is left out.
+  forecast, where the line for your past weeks' range is left out. (#13)
 - A tooltip near the panel's right edge shrank to the space left there, and its text became unreadable. It now keeps
-  its width and sits to the left of the pointer when there's no room on the right.
+  its width and sits to the left of the pointer when there's no room on the right. (#14)
 
 ### For developers
 
@@ -73,7 +73,7 @@
 ### Fixed
 
 - Headroom 0.4.0 didn't start: its panel stayed empty. A new test starts the whole extension, so a crash on start
-  fails the tests before a release.
+  fails the tests before a release. (#12)
 
 ## 0.4.0
 
@@ -154,20 +154,24 @@
 
 - **Several accounts** (from a code review):
   - When linking the active account's chats to Main's failed, its figures stopped updating until VS Code restarted.
+    (#2)
   - A Claude Code folder set by hand in the panel's setting, not added in Headroom, was linked to Main's chats too. So
-    was a chat folder that was already a link of your own, and a folder Headroom couldn't read counted as empty.
-  - Removing an account whose linking stopped halfway left its link to Main's chats in the folder you're told to delete.
-  - The empty folder replaced by a link is checked again just before it's deleted, and only empty folders are deleted.
-  - **Models and API cost** compares with the plans of every account, also those sharing Main's chats.
-  - The background `/usage` run and the ↻ timer count the same replies again, so they no longer drift apart.
+    was a chat folder that was already a link of your own, and a folder Headroom couldn't read counted as empty. (#3)
+  - Removing an account whose linking stopped halfway left its link to Main's chats in the folder you're told to
+    delete. (#4)
+  - The empty folder replaced by a link is checked again just before it's deleted, and only empty folders are
+    deleted. (#5)
+  - **Models and API cost** compares with the plans of every account, also those sharing Main's chats. (#6)
+  - The background `/usage` run and the ↻ timer count the same replies again, so they no longer drift apart. (#7)
   - **Check now** on the active account shows "Checking…" while it runs. **Continue**'s tooltip says whether it
-    switches account, and a session's account is found by its id, so two accounts with the same name can't be mixed up.
-- When several sessions stopped by the same limit woke at the same moment, one of them could stay paused.
-- Two VS Code windows could both run `/usage` when its lock was old.
+    switches account, and a session's account is found by its id, so two accounts with the same name can't be mixed
+    up. (#8)
+- When several sessions stopped by the same limit woke at the same moment, one of them could stay paused. (#9)
+- Two VS Code windows could both run `/usage` when its lock was old. (#10)
 - On macOS and Linux, a `~/.claude/settings.json` that is a link (a dotfiles setup) stays a link when Headroom changes
-  it.
+  it. (#11)
 - **Context windows after /compact:** a compacted conversation kept showing its size from before the compaction
-  until its next reply. It now shows the new size as soon as the compaction ends.
+  until its next reply. It now shows the new size as soon as the compaction ends. (#1)
 - **Continuing automatically after a VS Code restart:** a session stopped by a usage limit didn't continue at the
   reset if VS Code restarted or reloaded while waiting, because the hook could only wake the session through the
   Claude Code process that was gone. The hook now also runs when the panel opens a session again and takes the wait
