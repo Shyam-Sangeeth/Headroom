@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.4.4
 
 ### Fixed
 
@@ -19,6 +19,8 @@
 - The publish workflow can be re-run after a later step failed: `vsce publish --skip-duplicate` goes on when the
   version is already on the Marketplace. (#17)
 - `test/docs.test.js` fails when a setting or command in package.json isn't in the README.
+- The tests don't run for a push that changes only docs (Markdown files other than the README, and `docs/`).
+- Bugs are tracked as GitHub issues; each fixed one above links its issue.
 
 ## 0.4.3
 
