@@ -167,7 +167,7 @@ Marketplace page too.
 Bugs are GitHub issues (since 2026-12-09, when #1 to #21 were filed for the bugs found and fixed from 0.4.0 on). For
 each bug found: an issue with the `bug` label saying what happened, the cause, the fix and the commit, closed as
 completed with "Fixed in <version> (<commit>)", or "Fixed on master in <commit>; ships in the next release" until it's
-released. A limitation that can't be fixed in code and is documented instead is closed as not planned. A bug not fixed
+released; when it is, a comment "Released in <version>" with the release's link. A limitation that can't be fixed in code and is documented instead is closed as not planned. A bug not fixed
 yet stays open. The CHANGELOG's bullet ends with the issue number, e.g. "(#13)". Issues are public: no personal
 details, paths from this PC or account names.
 
