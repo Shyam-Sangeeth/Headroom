@@ -1,0 +1,55 @@
+# Publishes a release when its tag (v<version>) is pushed: to the VS Code Marketplace, then as a GitHub release with
+# the same package and that version's CHANGELOG section as its notes. It signs in to the Marketplace through the
+# Marketplace's trusted publishing: the publisher shyam-sangeeth has a policy naming this repository and this
+# workflow file, and GitHub gives the job a short-lived identity token for it, so no access token is stored anywhere.
+# Renaming this file means changing that policy too.
+name: Publish
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: publish
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # the GitHub release
+      id-token: write # the identity token trusted publishing signs in with
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: The tag matches package.json
+        run: |
+          version=$(node -p "require('./package.json').version")
+          if [ "${GITHUB_REF_NAME}" != "v${version}" ]; then
+            echo "The tag ${GITHUB_REF_NAME} doesn't match version ${version} in package.json."
+            exit 1
+          fi
+          echo "VERSION=${version}" >> "$GITHUB_ENV"
+      - run: npm test
+      # The same check as the Tests workflow: the extension starts from the unpacked package.
+      - name: Package
+        run: |
+          npm run package
+          unzip -q "release/headroom-${VERSION}.vsix" -d unpacked
+          HEADROOM_EXTENSION_DIR=unpacked/extension node --test test/activate.test.js
+      - name: Publish to the Marketplace
+        run: npx vsce publish --oidc --packagePath "release/headroom-${VERSION}.vsix"
+      - name: GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          awk -v head="## ${VERSION}" '$0 == head { on = 1; next } /^## / && on { exit } on' CHANGELOG.md > notes.md
+          test -s notes.md || { echo "CHANGELOG.md has no section ## ${VERSION}."; exit 1; }
+          gh release create "${GITHUB_REF_NAME}" "release/headroom-${VERSION}.vsix" --title "Headroom ${VERSION}" --notes-file notes.md

@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.4.3
 
 ### Changed
 
@@ -16,6 +16,12 @@
   forecast, where the line for your past weeks' range is left out.
 - A tooltip near the panel's right edge shrank to the space left there, and its text became unreadable. It now keeps
   its width and sits to the left of the pointer when there's no room on the right.
+
+### For developers
+
+- Releases publish to the Marketplace from GitHub Actions (`.github/workflows/publish.yml`) when a version tag is
+  pushed, through the Marketplace's trusted publishing: no access token is stored anywhere. `@vscode/vsce` is now
+  4.1, which needs Node.js 22 or later to build the package.
 
 ## 0.4.2
 

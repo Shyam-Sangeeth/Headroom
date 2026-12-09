@@ -562,7 +562,7 @@ How it reads the session files:
 
 ## Building
 
-Building requires Node.js (using the extension doesn't).
+Building requires Node.js 22 or later (using the extension doesn't).
 
 ```
 npm install
@@ -582,7 +582,9 @@ setting's edits, the Accounts list, linking chat folders, whose account each rep
 uninstalling from every account), and starting the whole extension.
 GitHub Actions runs them on Windows, macOS and Linux for every push and pull request (`.github/workflows/test.yml`).
 It also builds the `.vsix` and starts the extension from the unpacked package, so a file left out of the package
-fails the run; each run keeps that package as a download for 30 days.
+fails the run; each run keeps that package as a download for 30 days. Pushing a version tag (`v0.4.3`) runs
+`.github/workflows/publish.yml`, which tests and builds that version, publishes it to the Marketplace and creates its
+GitHub release.
 Each test file works in its own temporary folder (through `CLAUDE_CONFIG_DIR`), so the tests never touch your real
 Claude Code files.
 

@@ -132,25 +132,27 @@ stopwatch). The activity bar uses `media/icon.svg`, a one-colour version.
 
 ## Releasing
 
-Only when the user asks: a release is public. The steps, as for 0.4.0 to 0.4.2 on 2026-12-09:
+Only when the user asks: a release is public. The steps, as for 0.4.3 on 2026-12-09:
 1. `npm test` passes, and the latest GitHub Actions run is green.
 2. `npm version <x.y.z> --no-git-tag-version` (package.json and package-lock.json), and the CHANGELOG's
    "Unreleased" heading becomes `## <x.y.z>`.
 3. `npm run package`, then `code --install-extension release/headroom-<x.y.z>.vsix --force`, and the user reloads
-   VS Code to check that the panel loads. 0.4.0 was released without that check and didn't start; its `.vsix` was taken off
-   its release (the release and its notes stay) and 0.4.1 fixed it.
+   VS Code to check that the panel loads. 0.4.0 was released without that check and didn't start; its `.vsix` was
+   taken off its release (the release and its notes stay) and 0.4.1 fixed it.
 4. Commit "Release <x.y.z>", tag `v<x.y.z>` (annotated), push master and the tag.
-5. `gh release create v<x.y.z> release/headroom-<x.y.z>.vsix --title "Headroom <x.y.z>" --notes-file <notes>`, the
-   notes being that version's CHANGELOG section. Check them for personal details first.
-6. The Marketplace: the user uploads the same `.vsix` at marketplace.visualstudio.com/manage (publisher
-   `shyam-sangeeth`, created on 2026-12-09; it must match `publisher` in package.json). The README is the
-   Marketplace page too.
+5. The tag starts `.github/workflows/publish.yml`: it checks the tag against package.json, runs the tests, builds the
+   package, starts the extension from it, publishes it to the Marketplace (`vsce publish --oidc`), then creates the
+   GitHub release with the same `.vsix` and that version's CHANGELOG section as notes. Watch the run. The CHANGELOG
+   is public, so its sections never hold personal details.
 
-Azure DevOps Personal Access Tokens, which `vsce login` and `vsce publish` used, can't be had any more: Microsoft
-retired the global ones on 2026-12-01. The token-free way to publish from a script is Trusted Publishing from GitHub
-Actions (a policy on the publisher's page naming the repository and workflow, then `npx @vscode/vsce publish --oidc`
-in a job with `id-token: write`). Not set up yet, and it may not work for a publisher owned by a personal Microsoft
-account.
+The Marketplace side (publisher `shyam-sangeeth`, created on 2026-12-09; it must match `publisher` in package.json)
+is Trusted Publishing: a policy on the publisher's page names owner `Shyam-Sangeeth`, repository `Headroom` and
+workflow `publish.yml`, and the job's `id-token: write` lets GitHub sign it in. No token is stored. `vsce` has
+`--oidc` from 4.x, which needs Node 22. Azure DevOps Personal Access Tokens, which `vsce login` used, can't be had
+any more: Microsoft retired the global ones on 2026-12-01. If publishing fails, the user uploads the `.vsix` from
+step 3 at marketplace.visualstudio.com/manage, and `gh release create v<x.y.z> release/headroom-<x.y.z>.vsix
+--title "Headroom <x.y.z>" --notes-file <notes>` makes the GitHub release, as for 0.4.0 to 0.4.2. The README is the
+Marketplace page too.
 
 ## Several accounts (since 2026-12-08)
 

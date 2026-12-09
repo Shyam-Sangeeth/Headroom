@@ -2,7 +2,7 @@
   "name": "headroom-for-claude-code",
   "displayName": "Headroom for Claude Code",
   "description": "How much of your Claude Code usage limits is left and how long it lasts at your pace, where your tokens go, each chat's cache and context window, and several Claude accounts side by side.",
-  "version": "0.4.2",
+  "version": "0.4.3",
   "publisher": "shyam-sangeeth",
   "license": "MIT",
   "icon": "media/icon.png",
@@ -188,7 +188,7 @@
   "devDependencies": {
     "@types/node": "^20.0.0",
     "@types/vscode": "^1.95.0",
-    "@vscode/vsce": "^3.2.0",
+    "@vscode/vsce": "^4.1.1",
     "typescript": "^5.6.0"
   }
 }
