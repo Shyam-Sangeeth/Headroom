@@ -134,6 +134,17 @@
           "minimum": 0,
           "description": "What your Claude plan costs a month, in US dollars, for the comparison in Models and API cost; with several accounts, what all their plans cost together. 0 uses the plans' US monthly prices: Pro $20, Max 5x $100, Max 20x $200. Set it if you pay a different price, for example in another currency's equivalent or with yearly billing."
         },
+        "headroom.usageSections": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": ["limits", "credits", "tokens", "spend", "models", "biggest"],
+            "enumDescriptions": ["Plan limits", "Usage credits", "Tokens used, last 7 days", "Where tokens went", "Models and API cost", "Biggest requests"]
+          },
+          "uniqueItems": true,
+          "default": ["limits", "credits", "tokens", "models"],
+          "markdownDescription": "The sections the Usage tab shows, in order. A section left out is hidden. Plan limits and Usage credits show only with a Claude plan. The Settings tab's **Usage sections** changes this for you."
+        },
         "headroom.historyDays": {
           "type": "number",
           "default": 7,

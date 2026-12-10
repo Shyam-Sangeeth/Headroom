@@ -280,3 +280,18 @@ export function cacheWarning(caches: CacheState[], now: number): { text: string;
             `A message after that writes its whole context again, about ${Math.round(soon.context / 1000)}K tokens. Click to open Headroom.`,
     };
 }
+
+// The Usage tab's sections, in their default order, by the keys the headroom.usageSections setting uses.
+export const USAGE_SECTIONS = ['limits', 'credits', 'tokens', 'spend', 'models', 'biggest'] as const;
+// The ones a new install shows. Models and API cost stays on: with API billing it's what the bill is.
+export const DEFAULT_USAGE_SECTIONS: readonly string[] = ['limits', 'credits', 'tokens', 'models'];
+
+// The sections to show, in order, from the setting: each known key once, anything else dropped. A setting that isn't a
+// list gives the default; an empty list hides them all.
+export function usageSections(setting: unknown): string[] {
+    if (!Array.isArray(setting)) return [...DEFAULT_USAGE_SECTIONS];
+    const known = new Set<string>(USAGE_SECTIONS);
+    const out: string[] = [];
+    for (const k of setting) if (typeof k === 'string' && known.has(k) && !out.includes(k)) out.push(k);
+    return out;
+}

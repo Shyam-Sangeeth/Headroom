@@ -13,7 +13,7 @@ import { claudeExecutable, UsageRefresher } from './usageRefresh';
 import { readUsageReport, reportPath } from './usageReport';
 import { activeStops, cacheStates, DAY, ownedBy } from './usageMath';
 import { autoContinued, continuedDueAt, continuedText, RunningChat, runningChats, switchBlockedText, findLimit, limitHistory, pausedLimits, pausedStatus, REMIND_LATE_MS, reminderDueAt, reminderDueNow, reminderText, samePath, ViewLimit } from './limitList';
-import { alertNotice, cacheWarning, lastReplyAt, limitAlerts, limitsView, usageView } from './usageView';
+import { alertNotice, cacheWarning, lastReplyAt, limitAlerts, limitsView, usageSections, usageView } from './usageView';
 import { OnceMarkers } from './onceMarkers';
 import { copyOldStorage, forgetHookRestore, hookRestoreDue, noteHookedFolders, OLD_EXTENSION_ID, oldCopyOnDisk } from './oldCopy';
 import { configFileOf, defaultClaudeHome, setActiveConfigDir } from './claudeDir';
@@ -22,6 +22,8 @@ import { accountEntries, AccountEntry, accountId, activeConfigDir, AccountView, 
 // Alert and reminder markers older than this are deleted at startup: their limit windows are long over.
 const MARKER_MAX_AGE_MS = 30 * DAY;
 const CLAUDE_OPEN = 'claude-vscode.editor.open';
+// globalState: the keys of the Usage sections collapsed to a summary line.
+const COLLAPSED_KEY = 'collapsedSections';
 
 function config() {
     return vscode.workspace.getConfiguration('headroom');
@@ -487,6 +489,9 @@ class Dashboard {
                 reminderDelaySeconds: c.get<number>('reminderDelaySeconds', 120),
                 continueMessage: c.get<string>('continueMessage', 'Continue'),
             },
+            // The Usage tab's sections to show, in order (headroom.usageSections), and the ones collapsed to a summary.
+            usageSections: usageSections(c.get('usageSections')),
+            collapsedSections: this.ctx.globalState.get<string[]>(COLLAPSED_KEY, []),
         };
     }
 
@@ -572,6 +577,18 @@ class Dashboard {
                     await config().update(m.key, m.value, vscode.ConfigurationTarget.Global);
                 }
                 break;
+            case 'setUsageSections':
+                // A list from the panel (shown sections in order), or undefined for the default.
+                await config().update('usageSections', m.value === undefined ? undefined : usageSections(m.value), vscode.ConfigurationTarget.Global);
+                break;
+            case 'setCollapsed': {
+                // In globalState, not the panel's own state, so a collapsed section stays so after VS Code restarts.
+                if (typeof m.key !== 'string') break;
+                const was = this.ctx.globalState.get<string[]>(COLLAPSED_KEY, []).filter((k) => k !== m.key);
+                await this.ctx.globalState.update(COLLAPSED_KEY, m.collapsed === true ? [...was, m.key] : was);
+                this.post();
+                break;
+            }
             case 'rescan':
                 this.scanner.rescan();
                 break;

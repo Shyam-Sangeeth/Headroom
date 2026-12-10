@@ -1676,26 +1676,278 @@ function signInBanner() {
     );
 }
 
-function usageTab() {
-    const snap = state.usage.snapshot;
-    if (apiBilling()) {
-        return [tokensSection(state.usage.days), spendSection(state.usage.spend, state.usage.days), modelsSection(state.usage.models), biggestSection(state.usage.biggest)];
+// ---- The Usage tab's sections ----
+
+// Every Usage section in its default order, with its name and whether it needs a Claude plan. The keys are the
+// headroom.usageSections setting's (USAGE_SECTIONS in usageView.ts).
+const USAGE_SECTIONS = ['limits', 'credits', 'tokens', 'spend', 'models', 'biggest'];
+const DEFAULT_SECTIONS = ['limits', 'credits', 'tokens', 'models'];
+/** @type {Record<string, string>} */
+const SECTION_NAMES = {
+    limits: 'Plan limits',
+    credits: 'Usage credits',
+    tokens: 'Tokens used',
+    spend: 'Where tokens went',
+    models: 'Models and API cost',
+    biggest: 'Biggest requests',
+};
+const PLAN_ONLY = ['limits', 'credits'];
+
+/** @param {string} key */
+function sectionName(key) {
+    return key === 'models' && apiBilling() ? 'Cost' : SECTION_NAMES[key];
+}
+
+// The sections to show, in order. Without the extension's list (the preview), all of them.
+function shownSections() {
+    return Array.isArray(state.usageSections) ? state.usageSections : USAGE_SECTIONS;
+}
+
+/** @param {string} key */
+function isCollapsed(key) {
+    return Array.isArray(state.collapsedSections) && state.collapsedSections.includes(key);
+}
+
+// The section whose ⋯ menu is open, if any.
+/** @type {string | null} */
+let sectionMenu = null;
+
+// Saves the shown sections (in order) and shows the change at once, before the extension posts it back.
+/** @param {string[] | undefined} list */
+function setSections(list) {
+    state.usageSections = list ?? DEFAULT_SECTIONS;
+    vscode.postMessage({ type: 'setUsageSections', value: list });
+    render();
+}
+
+/** @param {string} key */
+function toggleCollapsed(key) {
+    const collapsed = !isCollapsed(key);
+    state.collapsedSections = (state.collapsedSections || []).filter((/** @type {string} */ k) => k !== key).concat(collapsed ? [key] : []);
+    vscode.postMessage({ type: 'setCollapsed', key, collapsed });
+    render();
+}
+
+/** @param {string} key @param {number} by -1 up, 1 down */
+function moveSection(key, by) {
+    const list = [...shownSections()];
+    const i = list.indexOf(key);
+    const j = i + by;
+    if (i < 0 || j < 0 || j >= list.length) return;
+    [list[i], list[j]] = [list[j], list[i]];
+    setSections(list);
+}
+
+// One line for a collapsed section, from what the panel already has.
+/** @param {string} key @returns {string} */
+function sectionSummary(key) {
+    const u = state.usage;
+    switch (key) {
+        case 'limits': {
+            const snap = u.snapshot;
+            if (!snap) return 'No usage figures yet';
+            const ws = [snap.fiveHour, snap.weekly].filter(Boolean);
+            return ws.length ? ws.map((/** @type {any} */ w) => `${w.label.replace(/ limit$/, '')} ${pct(Math.round(w.percent))}`).join(' · ') : 'No usage figures yet';
+        }
+        case 'credits': {
+            const c = u.snapshot && u.snapshot.credits;
+            if (!c) return 'No figures yet';
+            if (!c.enabled) return 'Off';
+            const used = money(c.used ?? 0, c.currency);
+            return c.limit ? `${used} of ${money(c.limit, c.currency)} spent this month` : `${used} spent this month`;
+        }
+        case 'tokens': {
+            const days = u.days || [];
+            if (!days.length) return 'No use yet';
+            const today = usedOf(days[days.length - 1].tokens);
+            const week = days.reduce((/** @type {number} */ a, /** @type {any} */ d) => a + usedOf(d.tokens), 0);
+            return `${compact(today)} today · ${compact(week)} in 7 days`;
+        }
+        case 'spend': {
+            const kinds = (u.spend && u.spend.week) || [];
+            const total = totalOf(kinds);
+            if (!total) return 'No use in the last 7 days';
+            return kinds
+                .slice(0, 2)
+                .map((/** @type {any} */ k) => `${(KINDS[k.key] || [k.key])[0]} ${pct(Math.round((k.used / total) * 100))}`)
+                .join(' · ');
+        }
+        case 'models': {
+            const p = u.models && u.models.periods.find((/** @type {any} */ x) => x.key === 'week');
+            if (!p || !p.rows.length) return 'No use in the last 7 days';
+            const top = [...p.rows].sort((/** @type {any} */ a, /** @type {any} */ b) => (b.cost ?? 0) - (a.cost ?? 0))[0];
+            return `${usd(p.cost)} in 7 days · mostly ${top.name}`;
+        }
+        case 'biggest': {
+            const r = u.biggest && u.biggest[0];
+            return r ? `Largest: ${requestSize(r.tokens)}, ${requestKind(r)}` : 'No requests in the last 7 days';
+        }
     }
-    return [
-        snap
-            ? limitsSection(snap)
-            : h(
-                  'section',
-                  {},
-                  h('h2', {}, 'Plan limits', accountPill()),
-                  h('p', { class: 'empty' }, 'No usage figures yet. Claude Code saves them when it checks your usage, which it does while it\'s running.'),
-              ),
-        snap && creditsSection(snap.credits),
-        tokensSection(state.usage.days),
-        spendSection(state.usage.spend, state.usage.days),
-        modelsSection(state.usage.models),
-        biggestSection(state.usage.biggest),
-    ];
+    return '';
+}
+
+// Gives a section its collapse button and ⋯ menu, and when collapsed keeps only its heading and summary.
+/** @param {HTMLElement} el @param {string} key */
+function decorateSection(el, key) {
+    el.dataset.section = key;
+    const head = /** @type {HTMLElement | null} */ (el.querySelector('h2'));
+    if (!head) return el;
+    const collapsed = isCollapsed(key);
+    const name = sectionName(key);
+    head.classList.add('collapsible', 'section-head');
+    // The toggle goes inside the title, so the heading's layout (title left, "Updated" right) stays as it was.
+    const title = head.firstElementChild && head.firstElementChild.tagName === 'SPAN' ? head.firstElementChild : head;
+    title.prepend(
+        h(
+            'button',
+            {
+                class: 'section-toggle',
+                'aria-expanded': String(!collapsed),
+                'aria-label': `${collapsed ? 'Expand' : 'Collapse'} ${name}`,
+                title: collapsed ? 'Expand' : 'Collapse to a summary',
+                onclick: (/** @type {Event} */ e) => (e.stopPropagation(), toggleCollapsed(key)),
+            },
+            collapsed ? '▸' : '▾',
+        ),
+    );
+    // Beside "Updated at" when the heading has it, so the two stay on one line together.
+    const right = head.querySelector('.updated') || head;
+    right.append(
+        h(
+            'button',
+            {
+                class: 'section-more',
+                'aria-label': `${name}: move or hide`,
+                'aria-expanded': String(sectionMenu === key),
+                title: 'Move or hide this section',
+                onclick: (/** @type {Event} */ e) => {
+                    e.stopPropagation();
+                    sectionMenu = sectionMenu === key ? null : key;
+                    render();
+                },
+            },
+            '⋯',
+        ),
+    );
+    // A click on the heading's free space collapses or expands it too; its links and buttons keep their own.
+    head.addEventListener('click', (e) => {
+        if (/** @type {HTMLElement} */ (e.target).closest('a, button, select, input')) return;
+        toggleCollapsed(key);
+    });
+    const list = shownSections();
+    const i = list.indexOf(key);
+    const menu =
+        sectionMenu === key &&
+        h(
+            'div',
+            { class: 'section-menu actions', role: 'group', 'aria-label': `${name} section` },
+            h('button', { disabled: i <= 0, onclick: () => moveSection(key, -1) }, '↑ Move up'),
+            h('button', { disabled: i < 0 || i >= list.length - 1, onclick: () => moveSection(key, 1) }, '↓ Move down'),
+            h('button', { onclick: () => ((sectionMenu = null), setSections(list.filter((k) => k !== key))) }, 'Hide'),
+            h('button', { class: 'link', onclick: () => ((sectionMenu = null), selectTab('settings')) }, 'All sections…'),
+        );
+    if (collapsed) {
+        el.replaceChildren(head);
+        if (menu) el.append(menu);
+        el.append(h('p', { class: 'section-summary' }, sectionSummary(key)));
+        el.classList.add('collapsed');
+    } else if (menu) {
+        head.after(menu);
+    }
+    return el;
+}
+
+/** @param {string} key @returns {HTMLElement | null | false} */
+function buildSection(key) {
+    const u = state.usage;
+    const snap = u.snapshot;
+    switch (key) {
+        case 'limits':
+            return snap
+                ? limitsSection(snap)
+                : h(
+                      'section',
+                      {},
+                      h('h2', {}, h('span', {}, 'Plan limits', accountPill())),
+                      h('p', { class: 'empty' }, 'No usage figures yet. Claude Code saves them when it checks your usage, which it does while it\'s running.'),
+                  );
+        case 'credits':
+            return snap && snap.credits ? creditsSection(snap.credits) : null;
+        case 'tokens':
+            return tokensSection(u.days);
+        case 'spend':
+            return spendSection(u.spend, u.days);
+        case 'models':
+            return modelsSection(u.models);
+        case 'biggest':
+            return biggestSection(u.biggest);
+    }
+    return null;
+}
+
+function usageTab() {
+    const keys = shownSections().filter((k) => !(apiBilling() && PLAN_ONLY.includes(k)));
+    const out = [];
+    for (const key of keys) {
+        const el = buildSection(key);
+        if (el) out.push(decorateSection(el, key));
+    }
+    if (out.length === 0) {
+        out.push(
+            h(
+                'section',
+                {},
+                h('p', { class: 'empty' }, 'Every Usage section is hidden. ', h('a', { href: '#', onclick: (/** @type {Event} */ e) => (e.preventDefault(), selectTab('settings')) }, 'Choose sections in Settings'), '.'),
+            ),
+        );
+    }
+    return out;
+}
+
+// The Settings tab's list of Usage sections: shown ones in their order, then the hidden ones.
+function usageSectionsSettings() {
+    const shown = shownSections();
+    const hidden = USAGE_SECTIONS.filter((k) => !shown.includes(k));
+    const isDefault = shown.length === DEFAULT_SECTIONS.length && shown.every((k, i) => k === DEFAULT_SECTIONS[i]);
+    const row = (/** @type {string} */ key) => {
+        const i = shown.indexOf(key);
+        const on = i >= 0;
+        const planOnly = apiBilling() && PLAN_ONLY.includes(key);
+        return h(
+            'div',
+            { class: 'section-choice' },
+            h(
+                'label',
+                { class: 'section-choice-name' },
+                h('input', {
+                    type: 'checkbox',
+                    checked: on,
+                    onchange: (/** @type {any} */ e) => setSections(e.target.checked ? [...shown, key] : shown.filter((k) => k !== key)),
+                }),
+                h('span', {}, sectionName(key)),
+                planOnly ? h('span', { class: 'quiet' }, ' · plans only') : null,
+            ),
+            h('button', { class: 'icon', disabled: !on || i === 0, 'aria-label': `Move ${sectionName(key)} up`, onclick: () => moveSection(key, -1) }, '↑'),
+            h('button', { class: 'icon', disabled: !on || i === shown.length - 1, 'aria-label': `Move ${sectionName(key)} down`, onclick: () => moveSection(key, 1) }, '↓'),
+        );
+    };
+    return h(
+        'section',
+        {},
+        h('h2', {}, 'Usage sections'),
+        h(
+            'div',
+            { class: 'group' },
+            ...shown.map(row),
+            ...hidden.map(row),
+            h('div', { class: 'actions' }, h('button', { disabled: isDefault, onclick: () => setSections(undefined) }, 'Reset to default')),
+            h(
+                'p',
+                { class: 'desc chart-note' },
+                'Which sections the Usage tab shows, and in what order. ▾ beside a section' + "'" + 's title collapses it to a one-line summary, and ⋯ moves or hides it. Hiding a section doesn' + "'" + 't stop its alerts or status bar countdowns.',
+            ),
+        ),
+    );
 }
 
 // ---- Tabs ----
@@ -1793,7 +2045,7 @@ function render() {
                     h('p', { class: 'empty' }, `No tips yet. The dashboard gets them from Claude Code's /usage, which it runs in the background when ${apiBilling() ? 'Refresh usage tips' : 'Refresh usage figures'} is on (Settings tab).`),
                 ),
         ];
-    else body = [settingsSection()];
+    else body = [settingsSection(), usageSectionsSettings()];
     app.replaceChildren(
         ...[signInBanner()].filter((x) => x),
         tabBar(),

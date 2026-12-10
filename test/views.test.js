@@ -8,7 +8,7 @@ const path = require('path');
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'headroom-test-'));
 process.env.CLAUDE_CONFIG_DIR = dir;
 const { runningChats, switchBlockedText, RUNNING_QUIET_MS, autoContinued, continuedDueAt, continuedText, pausedLimits, limitHistory, findLimit, pausedStatus, formatLeft, limitLabel, reminderText, reminderDueAt, reminderDueNow, REMIND_LATE_MS, PAUSED_WINDOW_MS } = require('../out/limitList');
-const { limitAlerts, alertNotice, cacheWarning, latestReplyCost, lastSevenDays, usageView, biggestRequests, tokenBuckets, CACHE_WARN_MS } = require('../out/usageView');
+const { limitAlerts, alertNotice, cacheWarning, latestReplyCost, lastSevenDays, usageView, biggestRequests, tokenBuckets, CACHE_WARN_MS, usageSections, USAGE_SECTIONS, DEFAULT_USAGE_SECTIONS } = require('../out/usageView');
 const { BUCKET_MS } = require('../out/scanner');
 const { OnceMarkers } = require('../out/onceMarkers');
 const { HOUR, DAY, limitWindowKey } = require('../out/usageMath');
@@ -269,4 +269,25 @@ test('a once-only marker is claimed by the first caller only', () => {
     assert.equal(a.claim('alert:5-hour limit:1:90'), true);
     assert.equal(b.claim('alert:5-hour limit:1:90'), false, 'another window gets false');
     assert.equal(b.has('alert:5-hour limit:1:90'), true);
+});
+
+test('usageSections: the setting gives the shown sections in order, each known one once', () => {
+    assert.deepEqual(usageSections(undefined), DEFAULT_USAGE_SECTIONS, 'not set: the default');
+    assert.deepEqual(usageSections('tokens'), DEFAULT_USAGE_SECTIONS, 'not a list: the default');
+    assert.deepEqual(usageSections([]), [], 'an empty list hides them all');
+    assert.deepEqual(usageSections(['biggest', 'limits', 'biggest', 'nope', 3]), ['biggest', 'limits'], 'order kept, repeats and unknown keys dropped');
+    assert.ok(DEFAULT_USAGE_SECTIONS.every((k) => USAGE_SECTIONS.includes(k)));
+});
+
+test('the panel and package.json list the same Usage sections as usageView.ts', () => {
+    const fs = require('fs');
+    const path = require('path');
+    const root = path.join(__dirname, '..');
+    const js = fs.readFileSync(path.join(root, 'media', 'dashboard.js'), 'utf8');
+    const list = (name) => JSON.parse(js.match(new RegExp(`const ${name} = (\\[[^\\]]*\\])`))[1].replace(/'/g, '"'));
+    assert.deepEqual(list('USAGE_SECTIONS'), [...USAGE_SECTIONS]);
+    assert.deepEqual(list('DEFAULT_SECTIONS'), [...DEFAULT_USAGE_SECTIONS]);
+    const setting = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8')).contributes.configuration.properties['headroom.usageSections'];
+    assert.deepEqual(setting.items.enum, [...USAGE_SECTIONS]);
+    assert.deepEqual(setting.default, [...DEFAULT_USAGE_SECTIONS]);
 });

@@ -25,10 +25,11 @@ has six tabs:
 - **[Limits](#limits):** sessions a limit stopped, a countdown to the reset, continuing automatically, and the limit
   history.
 - **[Accounts](#accounts):** your Claude accounts side by side, and which one the Claude Code panel uses.
-- **[Settings](#settings)** (the ⚙ at the end of the tab bar): billing, the usage refresh and your plan's price.
+- **[Settings](#settings)** (the ⚙ at the end of the tab bar): billing, the usage refresh, your plan's price, and
+  which Usage sections show.
 
 The panel remembers the open tab and the choices you make in it (periods, the session you narrowed to, the table
-view, a collapsed history), also when you switch the sidebar to another view and back.
+view, a collapsed history, collapsed sections), also when you switch the sidebar to another view and back.
 
 Two status bar items appear when needed: a countdown while a session waits for its limit to reset, and a cache
 countdown when a conversation's cache expires within 10 minutes. Each opens its tab.
@@ -86,6 +87,18 @@ If Headroom gets it wrong, for example when you're signed in to a plan but Claud
 **Billing** in Settings.
 
 ## Usage
+
+The Usage tab's sections can be shown or hidden, put in another order, and collapsed. A new install shows Plan
+limits, Usage credits, Tokens used, and Models and API cost; Where tokens went and Biggest requests are off
+until you turn them on in [Settings](#usage-sections).
+
+- **▾** before a section's title, or a click on the heading, collapses the section to one line, such as
+  "5-hour 63% · Weekly 81%" or "1.9M today · 11M in 7 days". Click again to open it. Collapsed sections stay
+  collapsed when you switch views or restart VS Code.
+- **⋯** at the end of the heading has **Move up**, **Move down** and **Hide**, and **All sections…**, which opens
+  Settings.
+
+<img src="docs/screenshots/usage-collapsed.png" width="340" alt="The Usage tab with its sections collapsed to one line each, and a section's menu open">
 
 ### Plan limits and estimates
 
@@ -509,6 +522,19 @@ The terminal's `claude` keeps using whatever folder that terminal has.
 - **Plan price per month** (`headroom.planPrice`). What your plan costs a month in US dollars, for the comparison
   in **Models and API cost**; with several accounts, what all their plans cost together. Empty (0) uses the plans'
   US monthly prices.
+
+### Usage sections
+
+<img src="docs/screenshots/usage-sections.png" width="340" alt="Settings: the list of Usage sections, each with a checkbox and arrows to move it">
+
+Which sections the Usage tab shows, and their order (`headroom.usageSections`: the shown sections' keys in order,
+`limits`, `credits`, `tokens`, `spend`, `models` and `biggest`). Tick a section to show it, and move it with
+↑ and ↓. Hidden sections are listed after the shown ones. **Reset to default** brings back the default set and order.
+Plan limits and Usage credits show only with a Claude plan, whatever you choose. Hiding a section only hides it: limit
+alerts and the status bar countdowns go on as before.
+
+### Other settings
+
 - `headroom.accounts` and `headroom.mainAccountName` hold the accounts you added and Main's name. The Accounts tab
   manages them.
 

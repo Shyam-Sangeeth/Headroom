@@ -35,6 +35,79 @@ h2.collapsible {
     user-select: none;
 }
 
+/* A Usage section's collapse toggle (▾ ▸) before its title, and its ⋯ menu at the heading's end. */
+.section-toggle,
+.section-more {
+    padding: 0 3px;
+    border: none;
+    color: var(--vscode-descriptionForeground);
+    background: none;
+    font-size: 12px;
+    line-height: 1;
+}
+
+.section-toggle {
+    width: 16px;
+    margin-right: 3px;
+}
+
+.section-more {
+    margin-left: auto;
+    letter-spacing: 0;
+}
+
+.updated .section-more {
+    margin-left: 0;
+}
+
+.section-toggle:hover,
+.section-more:hover,
+.section-more[aria-expanded='true'] {
+    color: var(--vscode-foreground);
+    background: var(--vscode-toolbar-hoverBackground, rgba(90, 93, 94, 0.31));
+}
+
+.section-menu {
+    gap: 4px;
+    margin: -2px 0 8px;
+}
+
+.section-menu button {
+    padding: 1px 7px;
+    font-size: 11px;
+}
+
+.section-menu button.link {
+    margin-left: 0;
+}
+
+/* A collapsed section: its heading and one line. */
+.section-summary {
+    margin: -4px 0 4px 19px;
+    font-size: 12px;
+    color: var(--vscode-descriptionForeground);
+}
+
+/* Settings: the list of Usage sections. */
+.section-choice {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    margin-bottom: 4px;
+}
+
+.section-choice-name {
+    flex: 1;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+}
+
+button.icon {
+    padding: 0 7px;
+}
+
 h2 .count {
     font-weight: normal;
     opacity: 0.7;

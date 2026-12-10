@@ -18,7 +18,15 @@ hook out of every folder. So while an old-ID folder is on disk the new copy note
 `inConfigDir`). Turning the switch on or off drops the note: the user's choice wins. Dismissed stopped sessions
 don't carry over: `globalState` is per extension ID. It has six tabs:
 - **Usage:** plan-limit meters with charts and estimates (the weekly one from your usual week), usage credits, tokens
-  per day, where tokens went (by kind and by session), models and API cost, and the biggest requests.
+  per day, where tokens went (by kind and by session), models and API cost, and the biggest requests. Since
+  2026-12-10 (#24) each section can be hidden, moved and collapsed
+  to a one-line summary: `headroom.usageSections` lists the shown keys in order (`usageSections` and
+  `USAGE_SECTIONS`/`DEFAULT_USAGE_SECTIONS` in `usageView.ts`; `dashboard.js` and package.json repeat both lists, and
+  `views.test.js` checks they agree). The default leaves out Where tokens went and Biggest requests. Collapsed
+  sections live in `globalState` (`collapsedSections`), not the panel's state, so they survive a restart.
+  `decorateSection` in `dashboard.js` adds ▾ and ⋯ to the heading, and `sectionSummary` gives each summary line from
+  data the panel already has. The Settings tab lists the sections (`usageSectionsSettings`). The preview shows every
+  section unless `&sections=` says otherwise, and takes `&collapsed=` and `&menu=` for the screenshots.
 - **Cache:** each conversation's cache expiry (since 2026-12-07; it was the last Usage section), and below it each
   conversation of the last 7 days with how full its context window is (`contexts`: `cacheStates` over 7 days, with
   the model and `contextWindowOf` from `prices.ts`). The status bar's
@@ -40,7 +48,7 @@ it, keeps it current and removes it. The user plans to publish Headroom, so noth
 paths, no Node.js, and macOS and Linux must work too.
 
 The README describes it for the user. Keep it current. Each README section that shows part of the view has its own
-screenshot in `docs/screenshots/` (18 on 2026-12-09, one per section rather than one tall picture per tab):
+screenshot in `docs/screenshots/` (21 on 2026-12-10, one per section rather than one tall picture per tab):
 redraw them with `tools/screenshot.ps1` when the view changes, which renders `tools/preview.html?tab=..&section=..`
 and cuts each to its content. A new README section with a picture means a new line in the script's list. VS Code's
 own notifications and status bar items can't come from the panel's preview, so `tools/notifications.html?shot=..`

@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- **Usage sections:** show or hide each Usage section, move it up or down, and collapse it to a one-line summary,
+  from the ⋯ on its heading or **Usage sections** in Settings (`headroom.usageSections`). By default the tab shows
+  Plan limits, Usage credits, Tokens used, and Models and API cost. Where tokens went and Biggest requests
+  are now off by default: turn them on in Settings if you use them. (#24)
+
 ## 0.4.4
 
 ### Fixed
