@@ -27,6 +27,7 @@ $shots = @(
     @('notification-switch', 'shot=alert-switch', 'notifications'),
     @('notification-continued', 'shot=continued', 'notifications'),
     @('notification-reminder', 'shot=reminder', 'notifications'),
+    @('notification-tip', 'shot=tip', 'notifications'),
     @('statusbar', 'shot=statusbar', 'notifications')
 )
 

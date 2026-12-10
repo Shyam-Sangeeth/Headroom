@@ -25,7 +25,8 @@ has six tabs:
 - **[Limits](#limits):** sessions a limit stopped, a countdown to the reset, continuing automatically, and the limit
   history.
 - **[Accounts](#accounts):** your Claude accounts side by side, and which one the Claude Code panel uses.
-- **[Settings](#settings)** (the ⚙ at the end of the tab bar): billing, the usage refresh and your plan's price.
+- **[Settings](#settings)** (the ⚙ at the end of the tab bar): billing, the usage refresh, your plan's price, and
+  [workflow tips](#workflow-tips): notifications when Headroom notices a habit that costs tokens.
 
 The panel remembers the open tab and the choices you make in it (periods, the session you narrowed to, the table
 view, a collapsed history), also when you switch the sidebar to another view and back.
@@ -486,6 +487,29 @@ every chat whichever account is active, and a chat you reopen goes on with the a
 How you use several accounts is up to you and Anthropic's terms for them; Headroom only switches when you choose to.
 The terminal's `claude` keeps using whatever folder that terminal has.
 
+## Workflow tips
+
+When Headroom notices a habit that costs tokens, it says so in a notification, with what to try instead:
+
+<img src="docs/screenshots/notification-tip.png" width="480" alt="Two workflow tips: a large chat picked up again after a break, and long shell output">
+
+| Headroom notices | It suggests |
+|---|---|
+| You came back to a large chat (150K tokens or more) after its cache expired, so Claude wrote its whole context again | A short summary or `/compact` before stepping away, and starting fresh from the summary |
+| A chat you're using carries 400K tokens or more of context | `/compact`, or a new chat started from a summary |
+| One chat has been used in 8 or more separate hours since yesterday | `/clear` or a new chat when you switch tasks |
+| Shell commands and their output were over a third of the week's tokens | Shorter output: `tail` or `grep`, quiet flags, logs written to a file |
+| 10 or more subagent requests this week ran on Opus | A smaller model for subagents that search and read |
+| Claude Code's `/usage` says your MCP servers weigh on every request, and you hardly used them this week | Turning off the servers a project doesn't use |
+
+A tip about one chat has **Open Chat**, to run `/compact` or `/clear` there; the others have **Show Me**, which opens
+the tab with their figures. **Don't Show Again** turns that kind of tip off for good; Settings lists the ones you
+turned off, to bring them back. Headroom shows at most one tip every 4 hours, none in the first 5 minutes after VS
+Code starts, and each one only once (a chat's tip once per chat or day, the weekly ones once a week). With several
+VS Code windows, only one shows it. The thresholds are where a habit started to cost a lot in real use; the figures
+come from the same session files as the rest of Headroom, and nothing is sent anywhere. Turn them all off with
+**Workflow tips** in Settings.
+
 ## Settings
 
 <img src="docs/screenshots/settings.png" width="340" alt="Settings tab">
@@ -509,6 +533,9 @@ The terminal's `claude` keeps using whatever folder that terminal has.
 - **Plan price per month** (`headroom.planPrice`). What your plan costs a month in US dollars, for the comparison
   in **Models and API cost**; with several accounts, what all their plans cost together. Empty (0) uses the plans'
   US monthly prices.
+- **Workflow tips** (`headroom.workflowTips`, on by default). See [Workflow tips](#workflow-tips). The tips you turned
+  off with **Don't Show Again** are listed below the switch, each with **Show again**; the setting behind them is
+  `headroom.hiddenTips`.
 - `headroom.accounts` and `headroom.mainAccountName` hold the accounts you added and Main's name. The Accounts tab
   manages them.
 

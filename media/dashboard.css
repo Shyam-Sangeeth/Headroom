@@ -969,3 +969,15 @@ body.vscode-light {
 .meter.mini {
     height: 5px;
 }
+
+/* Settings: the workflow tips turned off, each with Show again. */
+.hidden-tips {
+    margin-top: 10px;
+}
+
+.hidden-tip {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-top: 4px;
+}

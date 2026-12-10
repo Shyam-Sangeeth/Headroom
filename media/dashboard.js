@@ -284,6 +284,39 @@ function limitSettingsSection() {
     );
 }
 
+// The workflow tips' switch, and the kinds hidden with Don't Show Again, each with Show again.
+function workflowTipsSetting() {
+    const s = state.settings;
+    const hidden = Array.isArray(s.hiddenTips) ? s.hiddenTips : [];
+    const names = Array.isArray(s.tipNames) ? s.tipNames : [];
+    const nameOf = (/** @type {string} */ k) => (names.find((/** @type {any} */ n) => n.kind === k) || { name: k }).name;
+    return h(
+        'div',
+        { class: 'group settings-group' },
+        toggle('Workflow tips', s.workflowTips !== false, (v) => vscode.postMessage({ type: 'setOption', key: 'workflowTips', value: v ? undefined : false }), [
+            'A notification when Headroom notices a habit that costs tokens, such as coming back to a large chat after a break or very long shell output, with what to try instead. At most one every 4 hours, and each only once. Don' + "'" + 't Show Again on a tip turns that kind off.',
+        ]),
+        hidden.length > 0 &&
+            h(
+                'div',
+                { class: 'hidden-tips' },
+                h('div', { class: 'setting-label' }, 'Tips you turned off'),
+                ...hidden.map((/** @type {string} */ k) =>
+                    h(
+                        'div',
+                        { class: 'hidden-tip' },
+                        h('span', {}, nameOf(k)),
+                        h(
+                            'button',
+                            { class: 'link', onclick: () => vscode.postMessage({ type: 'setOption', key: 'hiddenTips', value: hidden.filter((/** @type {string} */ x) => x !== k) }) },
+                            'Show again',
+                        ),
+                    ),
+                ),
+            ),
+    );
+}
+
 function settingsSection() {
     const s = state.settings;
     return h(
@@ -346,6 +379,7 @@ function settingsSection() {
             ),
         ),
         ),
+        workflowTipsSetting(),
         !apiBilling() && h('p', { class: 'desc' }, 'The settings for usage limits (continuing automatically, alerts and reminders) are on the Limits tab.'),
     );
 }
