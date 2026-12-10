@@ -48,7 +48,7 @@ it, keeps it current and removes it. The user plans to publish Headroom, so noth
 paths, no Node.js, and macOS and Linux must work too.
 
 The README describes it for the user. Keep it current. Each README section that shows part of the view has its own
-screenshot in `docs/screenshots/` (21 on 2026-12-10, one per section rather than one tall picture per tab):
+screenshot in `docs/screenshots/` (20 on 2026-12-10, one per section rather than one tall picture per tab):
 redraw them with `tools/screenshot.ps1` when the view changes, which renders `tools/preview.html?tab=..&section=..`
 and cuts each to its content. A new README section with a picture means a new line in the script's list. VS Code's
 own notifications and status bar items can't come from the panel's preview, so `tools/notifications.html?shot=..`
@@ -76,7 +76,9 @@ Layout:
   fed the request (`feed`): `prompt` after a user message, or the kind of the previous reply's tool. A request whose
   cache writes exceed both its cache reads and 20K tokens is a `reload`. Subagent files count entirely as `agent`.
   Kinds are kept in 15-minute blocks, so every timezone's midnight falls on a block edge and the day totals match
-  the daily chart exactly (checked on 2026-12-07). It doesn't import vscode, so `tools/real-check.js` can
+  the daily chart exactly (checked on 2026-12-07). `spendByKind` groups `mcp:<server>`, `skill:<name>` and `tool:<name>` into
+  `mcp`, `skills` and `tools`, each with `items` (tokens and cost, the sixth figure of `Tokens`); since 2026-12-10
+  (#26) those rows open in the panel to list every item (`spendOpen` in the panel's state). It doesn't import vscode, so `tools/real-check.js` can
   run it on the real files.
 - **Biggest requests:** the scanner keeps each file's 8 largest requests (by input + output + cache writes) per local
   day (`top`, `topOf`), with what fed them and the break since the conversation's previous request. Per day, not per
@@ -132,11 +134,12 @@ Build: `npm run compile`. Package: `npm run package` (`tools/package.js`: writes
 deletes any older `.vsix` there, so the folder holds only the latest; since 2026-12-09). Install:
 `code --install-extension release/headroom-<version>.vsix`.
 The package step rewrites the README's relative links (the screenshots) to the GitHub repository in package.json,
-so the Marketplace page shows them only once the repository is pushed. Release notes go in CHANGELOG.md. Only
-Windows has been used by hand; the README says so. `.github/workflows/test.yml` runs `npm test` on Windows, macOS
+so the Marketplace page shows them only once the repository is pushed. Release notes go in CHANGELOG.md. Windows
+has been used by hand, and on 2026-12-10 the panel on the user's work Mac (Claude Code on Amazon Bedrock, through a
+company gateway: no Claude login, so API billing); the README says so. Linux and the hook on macOS are untried. `.github/workflows/test.yml` runs `npm test` on Windows, macOS
 and Linux (Node 22) for every push and pull request that changes more than docs (Markdown files other than the README,
-and `docs/`, don't run it; since 2026-12-10) (113 tests on 2026-12-09): all 105 then passed on all three on
-2026-12-09, the first run on macOS and Linux, including the folder linking and the settings-link test that Windows skips without
+and `docs/`, don't run it; since 2026-12-10) (138 tests on 2026-12-10). On 2026-12-09 all 105
+then passed on all three, the first run on macOS and Linux, including the folder linking and the settings-link test that Windows skips without
 Developer Mode. A test that can't run on one system must skip there with a reason, not fail. On Linux the workflow also
 builds the `.vsix`, starts the extension from the unpacked package (`HEADROOM_EXTENSION_DIR` in `activate.test.js`),
 so a file `.vscodeignore` leaves out fails the run, and keeps the package as a download on the run's page for 30
@@ -306,6 +309,39 @@ Facts it relies on, checked on 2026-12-07 against Claude Code 2.1.337:
   `ephemeral_5m_input_tokens`. Claude Code's sessions write the 1-hour cache (seen in the panel). A conversation's
   cache expires that long after its last request (`cacheStates` in `usageMath.ts`), and its context is the last
   request's input + cache writes + cache reads.
+- **The context window** (checked in Claude Code 2.1.340 on 2026-12-10): `/context` divides by the auto-compact
+  window when one is set, not the model's maximum. Set by `CLAUDE_CODE_AUTO_COMPACT_WINDOW` (env; `/autocompact` then
+  says "from CLAUDE_CODE_AUTO_COMPACT_WINDOW"), or `autoCompactWindow` in settings.json, per model under
+  `modelSettings.<model>` (matches dated and `[1m]` spellings) or top-level; sizes like `500k` or `200000`, at least
+  100000, or `auto`. `src/contextWindow.ts` (`windowFor`) takes the env var from settings.json's `env`, the panel's
+  `claudeCode.environmentVariables`, then VS Code's environment (`claudeEnvs`), and caps it at the model's window; a
+  value it can't read leaves the settings in charge, and "auto" (env or per model) means the model's window.
+  `windowsByAccount` gives each conversation its own account's settings. Unknown: the size
+  "auto" picks (Claude Code calls it "tuned for your model", maybe served per account and cached in `~/.claude.json`'s
+  `autoCompactWindowsCache`, which is null on this PC because the user set `autoCompactWindow` 1000000); Headroom
+  uses the model's window for it. Found on the user's work Mac (Claude Code on Amazon Bedrock through a company
+  gateway, Sonnet 5.5, the variable at 500000 in settings.json's `env`): Headroom said 6%, `/context` 12%. Headroom
+  takes the variable before `modelSettings`; whether Claude Code does too for a model with its own setting is
+  unchecked. `modelKey` in `prices.ts` also reads Bedrock (`us.anthropic.…`, `-v1:0`) and Vertex (`@date`) ids and
+  `[1m]` since then; which spelling Bedrock sessions write into the session files is still unseen.
+- **Prices setting** (since 2026-12-10, `headroom.prices`): `setPrices` in `prices.ts` lays it over `BUILT_IN` (and
+  `BUILT_IN_LONG`, Haiku 5.5's long-prompt price) by `modelKey`; an entry missing a figure is skipped. package.json's
+  default must equal `builtInPriceSetting()` (`pricesSetting.test.js` checks): update both when prices change. Each
+  reply's dollars are worked out when its file is read, so the scan cache keeps `priceKey()` and is read again when
+  it differs; a change of the setting calls `Scanners.rescanAll`. `setPrices` runs in `activate` before any scanner.
+  The Settings tab's editor (`pricesEditor` in `dashboard.js`, one model at a time, starting at the most used) posts
+  `setPrice`/`resetPrice`; `withPrice`/`withoutPrice` keep only models that differ from `BUILT_IN` (and entries
+  they can't read, as written), so a later built-in price change still reaches the others. They write to the scope
+  that holds the setting (`pricesScope`: folder, workspace, else user); Reset all clears every scope. The chosen
+  model is kept in `vscode.setState` (`priceModel`). Typed numbers go through `typedNumber` (a decimal comma is a
+  decimal point; "-3" or "2.5.1" put the old value back), the plan price too.
+- **Cloud providers** (since 2026-12-10, `src/provider.ts`): `CLAUDE_CODE_USE_BEDROCK`, `_VERTEX` or `_FOUNDRY` (names
+  from Claude Code 2.1.340), read like the context window's variable (`claudeEnvs` in `provider.ts`: the account's
+  settings.json `env`, the panel's variables, VS Code's environment; only "1", "true", "yes" and "on" count as on,
+  as in Claude Code's isEnvTruthy). Such an account is API billing (`billing()`,
+  `AccountView.provider`), its card names the provider with no sign-in prompts, `UsageRefresher` gets `off` (no
+  `/usage` runs: no login, no figures, no tips), the Tips tab and Settings say so. `tools/preview.html?provider=bedrock`
+  draws it. Found on the user's work Mac on Bedrock.
 - **Compaction.** /compact (or an automatic compaction) writes a `system` record with `subtype: "compact_boundary"`
   and `compactMetadata` (`preTokens`, `postTokens`), and no reply until the next message (seen on 2026-12-09). The
   scanner sets the context to `postTokens` there, or the Cache tab showed the old size until the next reply.

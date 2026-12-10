@@ -233,3 +233,32 @@ test("the weekly window uses the forecast instead of the last day's pace when as
     // Steady use: every past week matches, so the band has no width.
     assert.ok(Math.abs(v.forecast.high.at(-1)[1] - v.forecast.low.at(-1)[1]) < 1);
 });
+
+test('spendByKind: each MCP server and skill with its tokens and cost, in its group', () => {
+    const { spendByKind } = require('../out/usageMath');
+    const { KIND_BUCKET_MS } = require('../out/scanner');
+    const block = 10 * KIND_BUCKET_MS;
+    // [input, output, cache writes, cache reads, replies, cost]
+    const file = {
+        kind: 'session', sessionId: 's', pending: null,
+        kinds: {
+            [block]: {
+                'mcp:github': [100, 50, 0, 1000, 1, 0.5],
+                'mcp:claude_ai_Linear': [10, 5, 0, 0, 1, 0.1],
+                'skill:pdf': [20, 0, 0, 0, 0, 0.2],
+                shell: [300, 0, 0, 0, 0, 1],
+            },
+            [block + KIND_BUCKET_MS]: { 'mcp:github': [50, 0, 0, 0, 0, 0.25] },
+        },
+    };
+    const kinds = spendByKind([file], block, block + 2 * KIND_BUCKET_MS);
+    const mcp = kinds.find((k) => k.key === 'mcp');
+    assert.equal(mcp.used, 215);
+    assert.ok(Math.abs(mcp.cost - 0.85) < 1e-9);
+    assert.equal(mcp.cacheReads, 1000);
+    assert.deepEqual(mcp.items.map((i) => [i.name, i.used]), [['github', 200], ['claude_ai_Linear', 15]], 'largest first, both blocks added');
+    assert.ok(Math.abs(mcp.items[0].cost - 0.75) < 1e-9);
+    assert.deepEqual(kinds.find((k) => k.key === 'skills').items, [{ name: 'pdf', used: 20, cost: 0.2 }]);
+    assert.deepEqual(kinds.find((k) => k.key === 'shell').items, [], 'a kind without items');
+    assert.deepEqual(spendByKind([file], block + KIND_BUCKET_MS, block + 2 * KIND_BUCKET_MS).find((k) => k.key === 'mcp').items.map((i) => i.name), ['github'], 'only the period');
+});

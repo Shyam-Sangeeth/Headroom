@@ -68,6 +68,8 @@
           ],
           plan: { name: 'Pro', price: 20, fromSetting: false, defaultPrice: 20 },
           pricesAsOf: '3 Nov 2026',
+          // ?prices=custom: the Prices setting changes some prices.
+          customPrices: new URLSearchParams(location.search).get('prices') === 'custom',
         };
       })(),
       biggest: [
@@ -135,14 +137,14 @@
           { key: 'agent', used: 0.3e6, cacheReads: 4e6, items: [] },
           { key: 'reply', used: 0.22e6, cacheReads: 9e6, items: [] },
           { key: 'prompt', used: 0.13e6, cacheReads: 3e6, items: [] },
-          { key: 'mcp', used: 0.05e6, cacheReads: 1e6, items: [{ name: 'github', used: 0.05e6 }] },
-          { key: 'skills', used: 0.02e6, cacheReads: 0.5e6, items: [{ name: 'dataviz', used: 0.013e6 }, { name: 'loop', used: 0.007e6 }] },
+          { key: 'mcp', used: 0.41e6, cacheReads: 9e6, cost: 2.38, items: [{ name: 'github', used: 0.23e6, cost: 1.31 }, { name: 'claude_ai_Google_Drive', used: 0.12e6, cost: 0.74 }, { name: 'playwright', used: 0.06e6, cost: 0.33 }] },
+          { key: 'skills', used: 0.02e6, cacheReads: 0.5e6, cost: 0.11, items: [{ name: 'dataviz', used: 0.013e6, cost: 0.07 }, { name: 'loop', used: 0.007e6, cost: 0.04 }] },
         ];
-        const scale = (f) => week.map((k) => ({ ...k, used: k.used * f }));
+        const scale = (f) => week.map((k) => ({ ...k, used: k.used * f, cost: k.cost && k.cost * f, items: k.items.map((it) => ({ ...it, used: it.used * f, cost: it.cost * f })) }));
         const session = (id, title, project, f) => ({ id, title, project, lastAt: now - f * hr, week: scale(f), days: Array.from({ length: 7 }, () => scale(f / 7)) });
         return {
           week,
-          days: Array.from({ length: 7 }, () => week.map((k) => ({ ...k, used: k.used / 7 }))),
+          days: Array.from({ length: 7 }, () => scale(1 / 7)),
           sessions: [
             session('a', 'Add dark mode to the settings window', 'WeatherApp', 0.45),
             session('b', 'Fix the installer upgrade path', 'PhotoSorter', 0.3),
@@ -166,7 +168,7 @@
     ],
     // The next background /usage runs: the figures in 4 minutes, the tips' report with them.
     refresh: { running: false, lastRunAt: now - min, error: null, next: { figures: now + 4 * min + 10000, report: now + 4 * min + 10000 } },
-    settings: { autoContinue: true, settingsPath: '', hook: { installed: true, logExists: true }, remindAtReset: true, notifyContinued: true, refreshUsageMinutes: 5, limitAlerts: true, alertPercent: 95, planPrice: 0, reminderDelaySeconds: 120, continueMessage: 'Continue' },
+    settings: { prices: { builtIn: {"claude-fable-5-2":{"input":8,"output":40,"cacheWrite5m":10,"cacheWrite1h":16,"cacheRead":0.2},"claude-mythos-5-2":{"input":8,"output":40,"cacheWrite5m":10,"cacheWrite1h":16,"cacheRead":0.2},"claude-fable-5-1":{"input":10,"output":50,"cacheWrite5m":12.5,"cacheWrite1h":20,"cacheRead":0.25},"claude-mythos-5-1":{"input":10,"output":50,"cacheWrite5m":12.5,"cacheWrite1h":20,"cacheRead":0.25},"claude-fable-5":{"input":10,"output":50,"cacheWrite5m":12.5,"cacheWrite1h":20,"cacheRead":1},"claude-mythos-5":{"input":10,"output":50,"cacheWrite5m":12.5,"cacheWrite1h":20,"cacheRead":1},"claude-opus-5-5":{"input":4,"output":20,"cacheWrite5m":5,"cacheWrite1h":8,"cacheRead":0.2},"claude-opus-5":{"input":5,"output":25,"cacheWrite5m":6.25,"cacheWrite1h":10,"cacheRead":0.5},"claude-opus-4-8":{"input":5,"output":25,"cacheWrite5m":6.25,"cacheWrite1h":10,"cacheRead":0.5},"claude-opus-4-7":{"input":5,"output":25,"cacheWrite5m":6.25,"cacheWrite1h":10,"cacheRead":0.5},"claude-opus-4-6":{"input":5,"output":25,"cacheWrite5m":6.25,"cacheWrite1h":10,"cacheRead":0.5},"claude-sonnet-5-5":{"input":2,"output":10,"cacheWrite5m":2.5,"cacheWrite1h":4,"cacheRead":0.1},"claude-sonnet-5":{"input":2,"output":10,"cacheWrite5m":2.5,"cacheWrite1h":4,"cacheRead":0.2},"claude-sonnet-4-6":{"input":3,"output":15,"cacheWrite5m":3.75,"cacheWrite1h":6,"cacheRead":0.3},"claude-haiku-5-5":{"input":0.1,"output":0.5,"cacheWrite5m":0.125,"cacheWrite1h":0.2,"cacheRead":0.01,"longPrompt":{"over":100000,"input":0.5,"output":2.5,"cacheWrite5m":0.625,"cacheWrite1h":1,"cacheRead":0.05}},"claude-haiku-4-5":{"input":1,"output":5,"cacheWrite5m":1.25,"cacheWrite1h":2,"cacheRead":0.1}}, models: new URLSearchParams(location.search).get('prices') === 'custom' ? {"claude-fable-5-2":{"input":8,"output":40,"cacheWrite5m":10,"cacheWrite1h":16,"cacheRead":0.2},"claude-mythos-5-2":{"input":8,"output":40,"cacheWrite5m":10,"cacheWrite1h":16,"cacheRead":0.2},"claude-fable-5-1":{"input":10,"output":50,"cacheWrite5m":12.5,"cacheWrite1h":20,"cacheRead":0.25},"claude-mythos-5-1":{"input":10,"output":50,"cacheWrite5m":12.5,"cacheWrite1h":20,"cacheRead":0.25},"claude-fable-5":{"input":10,"output":50,"cacheWrite5m":12.5,"cacheWrite1h":20,"cacheRead":1},"claude-mythos-5":{"input":10,"output":50,"cacheWrite5m":12.5,"cacheWrite1h":20,"cacheRead":1},"claude-opus-5-5":{"input":4,"output":20,"cacheWrite5m":5,"cacheWrite1h":8,"cacheRead":0.2},"claude-opus-5":{"input":5,"output":25,"cacheWrite5m":6.25,"cacheWrite1h":10,"cacheRead":0.5},"claude-opus-4-8":{"input":5,"output":25,"cacheWrite5m":6.25,"cacheWrite1h":10,"cacheRead":0.5},"claude-opus-4-7":{"input":5,"output":25,"cacheWrite5m":6.25,"cacheWrite1h":10,"cacheRead":0.5},"claude-opus-4-6":{"input":5,"output":25,"cacheWrite5m":6.25,"cacheWrite1h":10,"cacheRead":0.5},"claude-sonnet-5-5":{"input":2.2,"output":11,"cacheWrite5m":2.75,"cacheWrite1h":4.4,"cacheRead":0.22},"claude-sonnet-5":{"input":2,"output":10,"cacheWrite5m":2.5,"cacheWrite1h":4,"cacheRead":0.2},"claude-sonnet-4-6":{"input":3,"output":15,"cacheWrite5m":3.75,"cacheWrite1h":6,"cacheRead":0.3},"claude-haiku-5-5":{"input":0.1,"output":0.5,"cacheWrite5m":0.125,"cacheWrite1h":0.2,"cacheRead":0.01,"longPrompt":{"over":100000,"input":0.5,"output":2.5,"cacheWrite5m":0.625,"cacheWrite1h":1,"cacheRead":0.05}},"claude-haiku-4-5":{"input":1,"output":5,"cacheWrite5m":1.25,"cacheWrite1h":2,"cacheRead":0.1}} : {"claude-fable-5-2":{"input":8,"output":40,"cacheWrite5m":10,"cacheWrite1h":16,"cacheRead":0.2},"claude-mythos-5-2":{"input":8,"output":40,"cacheWrite5m":10,"cacheWrite1h":16,"cacheRead":0.2},"claude-fable-5-1":{"input":10,"output":50,"cacheWrite5m":12.5,"cacheWrite1h":20,"cacheRead":0.25},"claude-mythos-5-1":{"input":10,"output":50,"cacheWrite5m":12.5,"cacheWrite1h":20,"cacheRead":0.25},"claude-fable-5":{"input":10,"output":50,"cacheWrite5m":12.5,"cacheWrite1h":20,"cacheRead":1},"claude-mythos-5":{"input":10,"output":50,"cacheWrite5m":12.5,"cacheWrite1h":20,"cacheRead":1},"claude-opus-5-5":{"input":4,"output":20,"cacheWrite5m":5,"cacheWrite1h":8,"cacheRead":0.2},"claude-opus-5":{"input":5,"output":25,"cacheWrite5m":6.25,"cacheWrite1h":10,"cacheRead":0.5},"claude-opus-4-8":{"input":5,"output":25,"cacheWrite5m":6.25,"cacheWrite1h":10,"cacheRead":0.5},"claude-opus-4-7":{"input":5,"output":25,"cacheWrite5m":6.25,"cacheWrite1h":10,"cacheRead":0.5},"claude-opus-4-6":{"input":5,"output":25,"cacheWrite5m":6.25,"cacheWrite1h":10,"cacheRead":0.5},"claude-sonnet-5-5":{"input":2,"output":10,"cacheWrite5m":2.5,"cacheWrite1h":4,"cacheRead":0.1},"claude-sonnet-5":{"input":2,"output":10,"cacheWrite5m":2.5,"cacheWrite1h":4,"cacheRead":0.2},"claude-sonnet-4-6":{"input":3,"output":15,"cacheWrite5m":3.75,"cacheWrite1h":6,"cacheRead":0.3},"claude-haiku-5-5":{"input":0.1,"output":0.5,"cacheWrite5m":0.125,"cacheWrite1h":0.2,"cacheRead":0.01,"longPrompt":{"over":100000,"input":0.5,"output":2.5,"cacheWrite5m":0.625,"cacheWrite1h":1,"cacheRead":0.05}},"claude-haiku-4-5":{"input":1,"output":5,"cacheWrite5m":1.25,"cacheWrite1h":2,"cacheRead":0.1}}, names: {"claude-fable-5-2":"Fable 5.2","claude-mythos-5-2":"Mythos 5.2","claude-fable-5-1":"Fable 5.1","claude-mythos-5-1":"Mythos 5.1","claude-fable-5":"Fable 5","claude-mythos-5":"Mythos 5","claude-opus-5-5":"Opus 5.5","claude-opus-5":"Opus 5","claude-opus-4-8":"Opus 4.8","claude-opus-4-7":"Opus 4.7","claude-opus-4-6":"Opus 4.6","claude-sonnet-5-5":"Sonnet 5.5","claude-sonnet-5":"Sonnet 5","claude-sonnet-4-6":"Sonnet 4.6","claude-haiku-5-5":"Haiku 5.5","claude-haiku-4-5":"Haiku 4.5"}, asOf: '3 Nov 2026' }, autoContinue: true, settingsPath: '', hook: { installed: true, logExists: true }, remindAtReset: true, notifyContinued: true, refreshUsageMinutes: 5, limitAlerts: true, alertPercent: 95, planPrice: 0, reminderDelaySeconds: 120, continueMessage: 'Continue' },
     paused: [
       lim({ id: 'a', sessionId: 'a', title: 'Add dark mode to the settings window', project: 'WeatherApp', hitAt: now - 2 * hr, resetsAt: now + 1 * hr + 23 * min + 41000, limitLabel: '5-hour limit', outcome: 'waiting', continuedAt: null }),
     ],
@@ -194,6 +196,17 @@
   // &menu=models: that section's ⋯ menu open.
   if (params.get('menu')) sectionMenu = params.get('menu');
   if (params.get('sections') !== null) sampleState.usageSections = params.get('sections').split(',').filter(Boolean);
+  // &open=mcp,skills: those rows of Where tokens went opened to show each server or skill.
+  if (new URLSearchParams(location.search).get('open')) spendOpen = new URLSearchParams(location.search).get('open').split(',');
+  // &priceModel=claude-sonnet-5-5: the model the Settings tab's prices editor shows.
+  if (new URLSearchParams(location.search).get('priceModel')) priceModel = new URLSearchParams(location.search).get('priceModel');
+  // ?provider=bedrock: Claude Code through Amazon Bedrock: API billing, no Claude sign-in, no /usage (so no tips).
+  if (new URLSearchParams(location.search).get('provider') === 'bedrock') {
+    Object.assign(sampleState, { billing: 'api', provider: 'Amazon Bedrock' });
+    sampleState.usage.report = null;
+    Object.assign(sampleState.accounts[0], { email: null, plan: null, billing: 'api', signedIn: false, provider: 'Amazon Bedrock', usage: null });
+    sampleState.accounts.splice(1);
+  }
   // ?section=1,2: only those sections of the tab (counted from 1), for the README's per-section screenshots; &nav=on
   // keeps the tab bar too, and &banner=on the sign-in banner (section=0&banner=on: the banner alone).
   const only = new URLSearchParams(location.search).get('section');

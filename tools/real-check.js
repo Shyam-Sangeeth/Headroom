@@ -42,6 +42,9 @@ s.on('progress', () => {
         }
         console.log(`Tokens used per day: ${v.days.map((d) => k(d.tokens[0] + d.tokens[1] + d.tokens[2])).join(' ')}`);
         console.log(`Where tokens went (7 days): ${v.spend.week.slice(0, 6).map((x) => `${x.key} ${k(x.used)}`).join(', ')}`);
+        for (const g of v.spend.week.filter((x) => x.items.length)) {
+            console.log(`    ${g.key} ${k(g.used)} $${g.cost.toFixed(2)}: ${g.items.slice(0, 6).map((i) => `${i.name} ${k(i.used)} $${i.cost.toFixed(2)}`).join(', ')}`);
+        }
         const m = v.models;
         for (const p of m.periods) {
             const month = p.coveredMs > 0 ? (p.cost * 30 * DAY) / p.coveredMs : 0;

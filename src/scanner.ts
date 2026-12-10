@@ -2,7 +2,7 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { EventEmitter } from 'events';
-import { dollars, FALLBACK_PRICE, priceOf } from './prices';
+import { dollars, FALLBACK_PRICE, priceKey, priceOf } from './prices';
 import { claudeHome } from './claudeDir';
 
 // One usage limit that stopped a session: the record Claude Code writes when a request is refused with a
@@ -125,7 +125,8 @@ export interface SessionFile {
     cwds: Record<string, [number, string]>;
 }
 
-const CACHE_VERSION = 13;
+// 14: Bedrock's and Vertex's model ids are known models now (2026-12-10), so their replies are costed again.
+const CACHE_VERSION = 14;
 
 // How often the scan cache is saved at most.
 const SAVE_EVERY_MS = 2 * 60_000;
@@ -563,8 +564,9 @@ export class Scanner extends EventEmitter {
             // Not there yet: the sweep watches for it.
         }
         this.root = root;
-        const cached = load() as { v?: number; sessions?: SessionFile[] } | undefined;
-        if (cached?.v === CACHE_VERSION && Array.isArray(cached.sessions)) {
+        // Each reply's cost is worked out when its file is read: a cache made with other prices is read again.
+        const cached = load() as { v?: number; prices?: string; sessions?: SessionFile[] } | undefined;
+        if (cached?.v === CACHE_VERSION && cached.prices === priceKey() && Array.isArray(cached.sessions)) {
             for (const s of cached.sessions) this.sessions.set(s.file, s);
         }
     }
@@ -771,6 +773,6 @@ export class Scanner extends EventEmitter {
     private flushSave(): void {
         if (this.saveTimer) clearTimeout(this.saveTimer);
         this.saveTimer = undefined;
-        this.save({ v: CACHE_VERSION, sessions: this.all() });
+        this.save({ v: CACHE_VERSION, prices: priceKey(), sessions: this.all() });
     }
 }

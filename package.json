@@ -2,7 +2,7 @@
   "name": "headroom-for-claude-code",
   "displayName": "Headroom for Claude Code",
   "description": "How much of your Claude Code usage limits is left and how long it lasts at your pace, where your tokens go, each chat's cache and context window, and several Claude accounts side by side.",
-  "version": "0.4.4",
+  "version": "0.4.5",
   "publisher": "shyam-sangeeth",
   "license": "MIT",
   "icon": "media/icon.png",
@@ -144,6 +144,167 @@
           "uniqueItems": true,
           "default": ["limits", "credits", "tokens", "models"],
           "markdownDescription": "The sections the Usage tab shows, in order. A section left out is hidden. Plan limits and Usage credits show only with a Claude plan. The Settings tab's **Usage sections** changes this for you."
+        },
+        "headroom.prices": {
+          "type": "object",
+          "default": {
+            "claude-fable-5-2": {
+              "input": 8,
+              "output": 40,
+              "cacheWrite5m": 10,
+              "cacheWrite1h": 16,
+              "cacheRead": 0.2
+            },
+            "claude-mythos-5-2": {
+              "input": 8,
+              "output": 40,
+              "cacheWrite5m": 10,
+              "cacheWrite1h": 16,
+              "cacheRead": 0.2
+            },
+            "claude-fable-5-1": {
+              "input": 10,
+              "output": 50,
+              "cacheWrite5m": 12.5,
+              "cacheWrite1h": 20,
+              "cacheRead": 0.25
+            },
+            "claude-mythos-5-1": {
+              "input": 10,
+              "output": 50,
+              "cacheWrite5m": 12.5,
+              "cacheWrite1h": 20,
+              "cacheRead": 0.25
+            },
+            "claude-fable-5": {
+              "input": 10,
+              "output": 50,
+              "cacheWrite5m": 12.5,
+              "cacheWrite1h": 20,
+              "cacheRead": 1
+            },
+            "claude-mythos-5": {
+              "input": 10,
+              "output": 50,
+              "cacheWrite5m": 12.5,
+              "cacheWrite1h": 20,
+              "cacheRead": 1
+            },
+            "claude-opus-5-5": {
+              "input": 4,
+              "output": 20,
+              "cacheWrite5m": 5,
+              "cacheWrite1h": 8,
+              "cacheRead": 0.2
+            },
+            "claude-opus-5": {
+              "input": 5,
+              "output": 25,
+              "cacheWrite5m": 6.25,
+              "cacheWrite1h": 10,
+              "cacheRead": 0.5
+            },
+            "claude-opus-4-8": {
+              "input": 5,
+              "output": 25,
+              "cacheWrite5m": 6.25,
+              "cacheWrite1h": 10,
+              "cacheRead": 0.5
+            },
+            "claude-opus-4-7": {
+              "input": 5,
+              "output": 25,
+              "cacheWrite5m": 6.25,
+              "cacheWrite1h": 10,
+              "cacheRead": 0.5
+            },
+            "claude-opus-4-6": {
+              "input": 5,
+              "output": 25,
+              "cacheWrite5m": 6.25,
+              "cacheWrite1h": 10,
+              "cacheRead": 0.5
+            },
+            "claude-sonnet-5-5": {
+              "input": 2,
+              "output": 10,
+              "cacheWrite5m": 2.5,
+              "cacheWrite1h": 4,
+              "cacheRead": 0.1
+            },
+            "claude-sonnet-5": {
+              "input": 2,
+              "output": 10,
+              "cacheWrite5m": 2.5,
+              "cacheWrite1h": 4,
+              "cacheRead": 0.2
+            },
+            "claude-sonnet-4-6": {
+              "input": 3,
+              "output": 15,
+              "cacheWrite5m": 3.75,
+              "cacheWrite1h": 6,
+              "cacheRead": 0.3
+            },
+            "claude-haiku-5-5": {
+              "input": 0.1,
+              "output": 0.5,
+              "cacheWrite5m": 0.125,
+              "cacheWrite1h": 0.2,
+              "cacheRead": 0.01,
+              "longPrompt": {
+                "over": 100000,
+                "input": 0.5,
+                "output": 2.5,
+                "cacheWrite5m": 0.625,
+                "cacheWrite1h": 1,
+                "cacheRead": 0.05
+              }
+            },
+            "claude-haiku-4-5": {
+              "input": 1,
+              "output": 5,
+              "cacheWrite5m": 1.25,
+              "cacheWrite1h": 2,
+              "cacheRead": 0.1
+            }
+          },
+          "additionalProperties": {
+            "type": "object",
+            "properties": {
+              "input": {
+                "type": "number",
+                "minimum": 0
+              },
+              "output": {
+                "type": "number",
+                "minimum": 0
+              },
+              "cacheWrite5m": {
+                "type": "number",
+                "minimum": 0
+              },
+              "cacheWrite1h": {
+                "type": "number",
+                "minimum": 0
+              },
+              "cacheRead": {
+                "type": "number",
+                "minimum": 0
+              },
+              "longPrompt": {
+                "type": "object"
+              }
+            },
+            "required": [
+              "input",
+              "output",
+              "cacheWrite5m",
+              "cacheWrite1h",
+              "cacheRead"
+            ]
+          },
+          "markdownDescription": "What each model costs, in US dollars per million tokens, for **Cost** (**Models and API cost** on a plan), **Biggest requests** and the estimates. Filled in with Anthropic's list prices of 3 Nov 2026. Change a model's figures to match your cloud provider's or a negotiated price, or add a model by its id (`claude-…`; Bedrock and Vertex spellings count as the same model). A model left out keeps the built-in prices. Remove the setting to go back to them. Changing it reads the session files again to cost every reply (a few seconds)."
         },
         "headroom.historyDays": {
           "type": "number",

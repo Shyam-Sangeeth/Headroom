@@ -310,9 +310,11 @@ function settingsSection() {
             h(
                 'span',
                 { class: 'desc' },
-                "How your Claude Code use is paid for. Automatic reads it from Claude Code's sign-in. A Claude plan (Pro, Max, Team, Enterprise) has usage limits and no charge per token; API billing charges per token and has no usage limits, so Headroom then hides the plan limits and the Limits tab, and shows what you're billed.",
+                "How your Claude Code use is paid for. Automatic reads it from Claude Code's sign-in, and counts Claude Code through Amazon Bedrock, Google Vertex AI or Microsoft Foundry as API billing. A Claude plan (Pro, Max, Team, Enterprise) has usage limits and no charge per token; API billing charges per token and has no usage limits, so Headroom then hides the plan limits and the Limits tab, and shows what you're billed.",
             ),
         ),
+        // Through a cloud provider (Amazon Bedrock and the like) there's no /usage to run.
+        !state.provider &&
         toggle(
             apiBilling() ? 'Refresh usage tips' : 'Refresh usage figures',
             s.refreshUsageMinutes > 0,
@@ -335,8 +337,11 @@ function settingsSection() {
                 value: s.planPrice > 0 ? String(s.planPrice) : '',
                 placeholder: planPlaceholder(),
                 onchange: (/** @type {any} */ e) => {
-                    const v = parseFloat(String(e.target.value).replace(/[^0-9.]/g, ''));
-                    vscode.postMessage({ type: 'setOption', key: 'planPrice', value: v > 0 ? v : undefined });
+                    // Empty: the plan's own price. Anything that isn't a number goes back to what was there.
+                    if (String(e.target.value).trim() === '') return vscode.postMessage({ type: 'setOption', key: 'planPrice', value: undefined });
+                    const v = typedNumber(e.target.value);
+                    if (v === null) e.target.value = s.planPrice > 0 ? String(s.planPrice) : '';
+                    else vscode.postMessage({ type: 'setOption', key: 'planPrice', value: v > 0 ? v : undefined });
                 },
             }),
             h(
@@ -345,8 +350,94 @@ function settingsSection() {
                 "For the comparison in Models and API cost; with several accounts, what all their plans cost together. Leave it empty to use the plans' US monthly prices: Pro $20, Max 5x $100, Max 20x $200. Set it if you pay another price, for example billed yearly.",
             ),
         ),
+        pricesEditor(),
         ),
         !apiBilling() && h('p', { class: 'desc' }, 'The settings for usage limits (continuing automatically, alerts and reminders) are on the Limits tab.'),
+    );
+}
+
+// The model the prices editor shows, kept like the panel's other choices (it starts at the model used most).
+/** @type {string | null} */
+let priceModel = typeof saved.priceModel === 'string' ? saved.priceModel : null;
+
+// A number as typed: "2.5", "2,5" (a decimal comma), " $20 "; null for anything else, such as "-3" or "2.5.1".
+/** @param {string} text */
+function typedNumber(text) {
+    const t = String(text).trim().replace(/^\$\s*/, '').replace(',', '.');
+    return /^(\d+(\.\d*)?|\.\d+)$/.test(t) ? parseFloat(t) : null;
+}
+
+const PRICE_FIELDS = [
+    ['input', 'Input'],
+    ['output', 'Output'],
+    ['cacheWrite5m', 'Cache write, 5 minutes'],
+    ['cacheWrite1h', 'Cache write, 1 hour'],
+    ['cacheRead', 'Cache read'],
+];
+
+// headroom.prices in the Settings tab: one model at a time, its prices per million tokens filled in, each change saved
+// at once; a model whose prices differ from the list prices is marked, with a way back.
+function pricesEditor() {
+    const p = state.settings.prices;
+    if (!p) return null;
+    const models = Object.keys(p.models);
+    const used = (state.usage.models?.periods?.[0]?.rows || []).map((/** @type {any} */ r) => r.model).find((/** @type {string} */ k) => models.includes(k));
+    if (!priceModel || !models.includes(priceModel)) priceModel = used ?? models[0];
+    const model = /** @type {string} */ (priceModel);
+    const changed = (/** @type {string} */ k) => JSON.stringify(p.models[k]) !== JSON.stringify(p.builtIn[k]);
+    const anyChanged = models.some(changed);
+    const entry = p.models[model];
+    const base = p.builtIn[model];
+    /** @param {string} field @param {string} label @param {number} value @param {number | undefined} listed */
+    const field = (field, label, value, listed) =>
+        h(
+            'label',
+            { class: 'price-field' },
+            h('span', {}, label),
+            h('input', {
+                type: 'text',
+                inputmode: 'decimal',
+                value: String(value),
+                class: listed !== undefined && listed !== value ? 'changed' : '',
+                title: listed !== undefined && listed !== value ? `List price: $${listed}` : '',
+                onchange: (/** @type {any} */ e) => {
+                    const v = typedNumber(e.target.value);
+                    if (v !== null) vscode.postMessage({ type: 'setPrice', model, field, value: v });
+                    else e.target.value = String(value);
+                },
+            }),
+        );
+    return h(
+        'div',
+        { class: 'setting text' },
+        h('span', { class: 'setting-label' }, 'Prices (US$ per million tokens)'),
+        h(
+            'select',
+            { class: 'period', onchange: (/** @type {any} */ e) => ((priceModel = e.target.value), remember(), render()) },
+            ...models.map((k) => h('option', { value: k, selected: k === model }, `${p.names[k] || k}${changed(k) ? ' · changed' : ''}`)),
+        ),
+        h('div', { class: 'price-grid' }, ...PRICE_FIELDS.map(([f, label]) => field(f, label, entry[f], base?.[f]))),
+        entry.longPrompt
+            ? h(
+                  'div',
+                  {},
+                  h('div', { class: 'meta' }, `For a prompt over ${Math.round(entry.longPrompt.over / 1000)}K tokens`),
+                  h('div', { class: 'price-grid' }, ...PRICE_FIELDS.map(([f, label]) => field(`longPrompt.${f}`, label, entry.longPrompt[f], base?.longPrompt?.[f]))),
+              )
+            : null,
+        changed(model) || anyChanged
+            ? h(
+                  'div',
+                  { class: 'actions' },
+                  changed(model) ? h('button', { onclick: () => vscode.postMessage({ type: 'resetPrice', model }) }, base ? 'Back to list prices' : 'Remove this model') : null,
+                  anyChanged ? h('button', { class: 'link', onclick: () => vscode.postMessage({ type: 'resetPrice' }) }, 'Reset all prices') : null,
+              )
+            : null,
+        h(
+            'span',
+            { class: 'desc' },
+            `Filled in with Anthropic's list prices of ${p.asOf}. Change them to match your cloud provider's or a negotiated price; Cost, Biggest requests and the estimates use them. A change costs every reply again, which takes a few seconds. To add a model, use headroom.prices in settings.json.`,
+        ),
     );
 }
 
@@ -947,6 +1038,20 @@ let spendSession = typeof saved.spendSession === 'string' ? saved.spendSession :
 // resolved to its index in render(), or the 7 days when it's no longer among them.
 /** @type {number | null} */
 let spendDayStart = typeof saved.spendDay === 'number' ? saved.spendDay : null;
+// The kinds whose rows are open to show each MCP server, skill or tool in them (keys of KINDS).
+/** @type {string[]} */
+let spendOpen = Array.isArray(saved.spendOpen) ? saved.spendOpen : [];
+
+// An item's name as people know it: claude.ai's connectors are MCP servers named claude_ai_<Name>.
+/** @param {string} key @param {string} name */
+function itemName(key, name) {
+    if (key === 'mcp' && name.startsWith('claude_ai_')) return `claude.ai ${name.slice(10).replace(/_/g, ' ')}`;
+    return name;
+}
+
+// What a kind's items are called, for the toggle's spoken label.
+/** @type {Record<string, string>} */
+const ITEM_KINDS = { mcp: 'MCP servers', skills: 'skills', tools: 'tools' };
 
 /** @type {Record<string, [string, string]>} each kind of work: its name and what it covers */
 const KINDS = {
@@ -972,6 +1077,11 @@ const KINDS = {
  */
 function totalOf(kinds) {
     return kinds.reduce((/** @type {number} */ a, /** @type {any} */ k) => a + k.used, 0);
+}
+
+// "at your prices" when the Prices setting changes a model, as Models and API cost says.
+function spendPrices() {
+    return state && state.usage && state.usage.models && state.usage.models.customPrices ? 'at your prices' : 'at API prices';
 }
 
 /**
@@ -1086,14 +1196,36 @@ function spendSection(spend, days) {
                 : h(
                       'div',
                       { class: 'spend-list' },
-                      ...kinds.map((/** @type {any} */ k) => {
+                      ...kinds.flatMap((/** @type {any} */ k) => {
                           const [name, about] = KINDS[k.key] ?? [k.key, ''];
                           const bar = h('div', { class: `spend-bar kind-${k.key}` });
                           bar.style.width = `${Math.max(1, (k.used / max) * 100)}%`;
+                          // MCP tools, skills and other tools open to show each server, skill or tool in them.
+                          const items = k.items || [];
+                          const open = items.length > 0 && spendOpen.includes(k.key);
+                          const label =
+                              items.length > 0
+                                  ? h(
+                                        'button',
+                                        {
+                                            class: 'spend-toggle',
+                                            'aria-expanded': String(open),
+                                            'aria-label': `${name}: ${open ? 'hide' : 'show'} each of its ${items.length} ${ITEM_KINDS[k.key] ?? 'items'}`,
+                                            onclick: () => {
+                                                spendOpen = open ? spendOpen.filter((x) => x !== k.key) : [...spendOpen, k.key];
+                                                hideTip();
+                                                render();
+                                            },
+                                        },
+                                        h('span', { class: 'spend-chevron', 'aria-hidden': 'true' }, open ? '▾' : '▸'),
+                                        name,
+                                        h('span', { class: 'quiet' }, ` (${items.length})`),
+                                    )
+                                  : h('span', {}, name);
                           const row = h(
                               'div',
-                              { class: 'spend-row', tabindex: 0 },
-                              h('div', { class: 'meter-head' }, h('span', {}, name), h('span', { class: 'spend-figure' }, `${compact(k.used)} · ${pct((k.used / total) * 100)}`)),
+                              { class: 'spend-row', tabindex: items.length > 0 ? undefined : 0 },
+                              h('div', { class: 'meter-head' }, label, h('span', { class: 'spend-figure' }, `${compact(k.used)} · ${pct((k.used / total) * 100)}`)),
                               bar,
                           );
                           const tip = (/** @type {MouseEvent} */ e) =>
@@ -1101,18 +1233,48 @@ function spendSection(spend, days) {
                                   h('div', { class: 'tip-title' }, `${full(k.used)} tokens`),
                                   h('div', {}, name),
                                   h('div', { class: 'tip-sub' }, about),
-                                  ...k.items.slice(0, 5).map((/** @type {any} */ it) => h('div', { class: 'tip-sub' }, `${it.name}: ${full(it.used)}`)),
+                                  typeof k.cost === 'number' && h('div', { class: 'tip-sub' }, `${usd(k.cost)} ${spendPrices()}`),
                                   h('div', { class: 'tip-sub' }, `Cache reads: ${full(k.cacheReads)} (not counted in the total)`),
+                                  items.length > 0 && h('div', { class: 'tip-sub' }, open ? 'Click to hide each one.' : `Click to see each of the ${items.length}.`),
                               ]);
                           row.addEventListener('mousemove', tip);
                           row.addEventListener('mouseleave', hideTip);
-                          return row;
+                          if (!open) return [row];
+                          const top = items[0].used || 1;
+                          const list = h(
+                              'div',
+                              { class: 'spend-items', role: 'list', 'aria-label': `${name}: each of its ${ITEM_KINDS[k.key] ?? 'items'}` },
+                              ...items.map((/** @type {any} */ it) => {
+                                  const shown = itemName(k.key, it.name);
+                                  const itemBar = h('div', { class: `spend-bar item kind-${k.key}` });
+                                  itemBar.style.width = `${Math.max(1, (it.used / top) * 100)}%`;
+                                  const cost = typeof it.cost === 'number' ? ` · ${usd(it.cost)}` : '';
+                                  const el = h(
+                                      'div',
+                                      { class: 'spend-item', role: 'listitem', tabindex: 0, 'aria-label': `${shown}: ${compact(it.used)} tokens, ${pct((it.used / total) * 100)}${cost}` },
+                                      h('div', { class: 'meter-head' }, h('span', { class: 'session-title' }, shown), h('span', { class: 'spend-figure' }, `${compact(it.used)}${cost}`)),
+                                      itemBar,
+                                  );
+                                  el.addEventListener('mousemove', (e) =>
+                                      showTip(/** @type {MouseEvent} */ (e), [
+                                          h('div', { class: 'tip-title' }, `${full(it.used)} tokens · ${pct((it.used / total) * 100)} of the period`),
+                                          h('div', {}, shown),
+                                          shown !== it.name && h('div', { class: 'tip-sub' }, it.name),
+                                          typeof it.cost === 'number' && h('div', { class: 'tip-sub' }, `${usd(it.cost)} ${spendPrices()}, from each request's own model`),
+                                          h('div', { class: 'tip-sub' }, `${pct((it.used / k.used) * 100)} of ${name}`),
+                                      ]),
+                                  );
+                                  el.addEventListener('mouseleave', hideTip);
+                                  return el;
+                              }),
+                          );
+                          return [row, list];
                       }),
                   ),
             h(
                 'p',
                 { class: 'desc chart-note' },
-                'Each request\'s output counts toward what Claude did (a reply, or the tool it called). Its input counts toward what it received: your message, or the result of the tool called before. Click a day in the chart above to see that day, or a session below to see that session.',
+                'Each request\'s output counts toward what Claude did (a reply, or the tool it called). Its input counts toward what it received: your message, or the result of the tool called before. Click a day in the chart above to see that day, or a session below to see that session. Open MCP tools, Skills or Other tools to see each server, skill or tool, with what it would cost at API prices.',
             ),
             bySession,
         ),
@@ -1357,7 +1519,7 @@ function modelsSection(m) {
             ...(p.rows.length === 0
                 ? [h('p', { class: 'empty' }, 'No requests in this period.')]
                 : [
-                      h('div', { class: 'meter-detail' }, `at Claude API list prices · ${full(p.requests)} requests`),
+                      h('div', { class: 'meter-detail' }, `${m.customPrices ? 'at your prices' : 'at Claude API list prices'} · ${full(p.requests)} requests`),
                       compare,
                       partsTotal > 0 && stack,
                       partsTotal > 0 &&
@@ -1402,9 +1564,11 @@ function modelsSection(m) {
             h(
                 'p',
                 { class: 'desc chart-note' },
-                (apiBilling()
-                    ? `About what Anthropic bills for these requests, at its list prices of ${m.pricesAsOf}. Your invoice can differ: discounts, the Batch API, fast mode, data residency and cloud providers' own prices aren't counted.`
-                    : `What the same requests would cost on the Claude API, at Anthropic's list prices of ${m.pricesAsOf}. Your plan doesn't charge per token, so this is the value of your use, not a bill, and the comparison holds only if you'd use as much on the API.`) +
+                (m.customPrices
+                    ? `What these requests cost at the prices in Headroom's Prices setting (Anthropic's list prices of ${m.pricesAsOf}, with your changes).${apiBilling() ? '' : " Your plan doesn't charge per token, so this is the value of your use, not a bill."}`
+                    : apiBilling()
+                      ? `About what Anthropic bills for these requests, at its list prices of ${m.pricesAsOf}. Your invoice can differ: discounts, the Batch API, fast mode, data residency and cloud providers' own prices aren't counted. To use other prices, change the Prices setting.`
+                      : `What the same requests would cost on the Claude API, at Anthropic's list prices of ${m.pricesAsOf}. Your plan doesn't charge per token, so this is the value of your use, not a bill, and the comparison holds only if you'd use as much on the API.`) +
                     (unpriced.length ? ` ${unpriced.map((/** @type {any} */ r) => r.name).join(', ')} ${unpriced.length === 1 ? 'has' : 'have'} no price here, so ${unpriced.length === 1 ? "it isn't" : "they aren't"} in the total.` : ''),
             ),
         ),
@@ -1959,7 +2123,7 @@ let tab = saved.tab || 'usage';
 // Saves the tab and the choices made in the panel (see `saved`).
 function remember() {
     const day = typeof spendPeriod === 'number' && state && state.usage ? state.usage.days[spendPeriod] : null;
-    vscode.setState({ tab, historyOpen, spendSession, showTable, modelPeriod, spendDay: day ? day.start : null });
+    vscode.setState({ tab, historyOpen, spendSession, spendOpen, showTable, modelPeriod, spendDay: day ? day.start : null, priceModel });
 }
 
 /** @param {Tab} t */
@@ -2042,7 +2206,13 @@ function render() {
                     'section',
                     {},
                     h('h2', {}, 'Claude Code' + "'" + 's tips', accountPill()),
-                    h('p', { class: 'empty' }, `No tips yet. The dashboard gets them from Claude Code's /usage, which it runs in the background when ${apiBilling() ? 'Refresh usage tips' : 'Refresh usage figures'} is on (Settings tab).`),
+                    h(
+                        'p',
+                        { class: 'empty' },
+                        state.provider
+                            ? `No tips: they come from Claude Code's /usage, which needs a Claude sign-in. Claude Code runs through ${state.provider} here.`
+                            : `No tips yet. The dashboard gets them from Claude Code's /usage, which it runs in the background when ${apiBilling() ? 'Refresh usage tips' : 'Refresh usage figures'} is on (Settings tab).`,
+                    ),
                 ),
         ];
     else body = [settingsSection(), usageSectionsSettings()];
@@ -2119,8 +2289,12 @@ function historyLine(a) {
 function accountCard(a) {
     const u = a.usage;
     const busy = (state.running || []).length > 0;
-    const details = [a.email, a.plan ? `${a.plan} plan` : a.billing === 'api' && a.signedIn ? 'API billing' : null].filter(Boolean).join(' · ');
-    const figures = !a.signedIn
+    // Through a cloud provider there's no Claude sign-in to ask for: billing goes through the cloud account.
+    const signedIn = a.signedIn || !!a.provider;
+    const details = [a.email, a.provider ? a.provider : a.plan ? `${a.plan} plan` : a.billing === 'api' && a.signedIn ? 'API billing' : null].filter(Boolean).join(' · ');
+    const figures = a.provider
+        ? h('p', { class: 'desc' }, `Claude Code runs through ${a.provider}, billed by your cloud account: no Claude sign-in and no usage limits.`)
+        : !a.signedIn
         ? h('p', { class: 'desc' }, 'Not signed in yet. Sign in, and Claude Code saves the account in its folder.')
         : u
           ? h(
@@ -2145,11 +2319,11 @@ function accountCard(a) {
             { class: 'account-head' },
             h('span', { class: 'card-title' }, a.name),
             a.active ? h('span', { class: 'badge auto', title: 'The Claude Code panel uses this account for new and reopened sessions.' }, 'Active') : null,
-            !a.signedIn ? h('span', { class: 'badge none' }, 'Not signed in') : null,
+            !signedIn ? h('span', { class: 'badge none' }, 'Not signed in') : null,
         ),
         details ? h('div', { class: 'meta' }, details) : null,
         h('div', { class: 'meta folder', title: a.folder }, a.folder),
-        a.signedIn
+        a.signedIn && !a.provider
             ? h(
                   'div',
                   { class: 'meta', title: "Claude Code keeps this setting per account. Switch to the account, then turn it on in the Limits tab." },
@@ -2175,7 +2349,7 @@ function accountCard(a) {
                       'Switch',
                   )
                 : null,
-            !a.signedIn ? h('button', { class: a.active ? 'primary' : '', onclick: () => vscode.postMessage({ type: 'signInAccount', id: a.id }) }, 'Sign in') : null,
+            !signedIn ? h('button', { class: a.active ? 'primary' : '', onclick: () => vscode.postMessage({ type: 'signInAccount', id: a.id }) }, 'Sign in') : null,
             h('button', { onclick: () => vscode.postMessage({ type: 'renameAccount', id: a.id }) }, 'Rename'),
             a.added ? h('button', { class: 'link', title: 'Stop listing it in Headroom. Its folder stays on your computer.', onclick: () => vscode.postMessage({ type: 'removeAccount', id: a.id }) }, 'Remove') : null,
         ),

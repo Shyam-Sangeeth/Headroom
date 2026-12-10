@@ -27,6 +27,8 @@ export class UsageRefresher {
         private readonly onChange: () => void,
         private readonly apiBilling: () => boolean = () => false,
         private readonly configDir: string | null = null,
+        // True while the account runs through a cloud provider (provider.ts): no /usage runs at all.
+        private readonly off: () => boolean = () => false,
     ) {
         this.lockFile = path.join(storageDir, 'usage-refresh.lock');
     }
@@ -107,7 +109,7 @@ export class UsageRefresher {
 
     private input(fetchedAt: number | null, lastReplyAt: number): UsageRunInput | null {
         const minutes = this.minutes();
-        if (minutes === 0) return null;
+        if (minutes === 0 || this.off()) return null;
         const report = readUsageReport(this.storageDir);
         return {
             intervalMs: minutes * 60_000,
@@ -122,14 +124,14 @@ export class UsageRefresher {
 
     // For a new limit stop: runs at once, but not more than once a minute across all windows.
     runNow(): void {
-        if (this.minutes() === 0 || this.running || this.apiBilling()) return;
+        if (this.minutes() === 0 || this.running || this.apiBilling() || this.off()) return;
         if (this.claim(60_000)) this.run();
     }
 
     // The banner's "Check again": runs at once, but not more than once a minute across all windows. False when a check
     // ran (or is running) in the last minute, so its result is already the latest.
     checkNow(): boolean {
-        if (this.running) return true;
+        if (this.running || this.off()) return true;
         if (!this.claim(60_000)) return false;
         this.run();
         return true;
