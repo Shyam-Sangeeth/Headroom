@@ -123,9 +123,13 @@ export interface SessionFile {
     // Replies per folder (key: the folder in lower case on Windows; value: [replies, the folder as written]). The
     // session's project is the folder most of its replies ran in: a session can start in one folder and move.
     cwds: Record<string, [number, string]>;
+    // The chat's Remote Control link: the bridgeSessionId of its latest bridge-session record. null when that id is
+    // empty (Claude Code writes an empty one when the chat closes or Remote Control is turned off) or there is none.
+    // Whether it's live needs the Claude process too (remoteControlLinks in claudeUsage.ts).
+    remote?: string | null;
 }
 
-const CACHE_VERSION = 13;
+const CACHE_VERSION = 14;
 
 // How often the scan cache is saved at most.
 const SAVE_EVERY_MS = 2 * 60_000;
@@ -148,6 +152,7 @@ const LAST_PROMPT = Buffer.from('"type":"last-prompt"');
 const TYPE_USER = Buffer.from('"type":"user"');
 const TYPE_ASSISTANT = Buffer.from('"type":"assistant"');
 const SESSION_OWNER = Buffer.from('"type":"session-owner"');
+const BRIDGE_SESSION = Buffer.from('"type":"bridge-session"');
 // /compact (or Claude Code's own compaction) writes this record with the context's new size, but no reply until the
 // next message: `compactMetadata.postTokens`.
 const COMPACT_BOUNDARY = Buffer.from('"subtype":"compact_boundary"');
@@ -399,6 +404,16 @@ function handleLine(s: SessionFile, line: Buffer): void {
                 const owners = s.owners ?? (s.owners = []);
                 if (owners[owners.length - 1]?.[1] !== r.accountUuid) owners.push([s.lastAt + 1, r.accountUuid]);
             }
+        } catch {
+            // A broken line: skip it.
+        }
+        return;
+    }
+    // Remote Control: Claude Code writes the chat's link (bridgeSessionId) as it goes, and an empty one when it ends.
+    if (line.indexOf(BRIDGE_SESSION) !== -1) {
+        try {
+            const r = JSON.parse(line.toString('utf8'));
+            if (r?.type === 'bridge-session' && typeof r.bridgeSessionId === 'string') s.remote = r.bridgeSessionId || null;
         } catch {
             // A broken line: skip it.
         }
@@ -746,7 +761,7 @@ export class Scanner extends EventEmitter {
             this.sessions.set(file, s);
         }
         // turnOpen too: Esc or a tool's result changes whether the chat is running without a reply's tokens.
-        const before = JSON.stringify([s.limits, s.aiTitle, s.customTitle, s.turnOpen, s.owners?.length, s.context]);
+        const before = JSON.stringify([s.limits, s.aiTitle, s.customTitle, s.turnOpen, s.owners?.length, s.context, s.remote]);
         const tokensBefore = tokenRecords;
         const session = s;
         const read = await readLines(file, s.offset, (line) => handleLine(session, line));
@@ -756,7 +771,7 @@ export class Scanner extends EventEmitter {
             s.size = st.size;
             s.mtimeMs = st.mtimeMs;
         }
-        return tokenRecords !== tokensBefore || JSON.stringify([s.limits, s.aiTitle, s.customTitle, s.turnOpen, s.owners?.length, s.context]) !== before;
+        return tokenRecords !== tokensBefore || JSON.stringify([s.limits, s.aiTitle, s.customTitle, s.turnOpen, s.owners?.length, s.context, s.remote]) !== before;
     }
 
     // At most every 2 minutes, and when the scanner stops. The cache only spares a full read at the next start, so a

@@ -8,7 +8,7 @@ import * as vscode from 'vscode';
 import { Scanner, SessionFile } from './scanner';
 import { readAutoContinue, settingsPath, watchSettings, writeAutoContinue } from './claudeSettings';
 import { hookedFolders, hookLogPath, hookScriptPath, hookStatus, installHook, refreshHook, removeHook, restoreHooks } from './autoContinueHook';
-import { Billing, LimitWindow, readAccount, readUsage, watchUsage } from './claudeUsage';
+import { Billing, LimitWindow, readAccount, readUsage, remoteControlLinks, watchUsage } from './claudeUsage';
 import { claudeExecutable, UsageRefresher } from './usageRefresh';
 import { readUsageReport, reportPath } from './usageReport';
 import { activeStops, cacheStates, DAY, ownedBy } from './usageMath';
@@ -22,6 +22,10 @@ import { accountEntries, AccountEntry, accountId, activeConfigDir, AccountView, 
 // Alert and reminder markers older than this are deleted at startup: their limit windows are long over.
 const MARKER_MAX_AGE_MS = 30 * DAY;
 const CLAUDE_OPEN = 'claude-vscode.editor.open';
+// The Claude Code panel's own command (alias /rc) that toggles Remote Control for the chat (checked in the 2.1.341
+// webview on 2026-12-10). Headroom can't turn it on itself: the panel asks its Claude process to, over a channel only
+// the panel has. So Chats opens the chat with this typed in, and the user presses Enter.
+const REMOTE_CONTROL = '/remote-control';
 
 function config() {
     return vscode.workspace.getConfiguration('headroom');
@@ -456,10 +460,12 @@ class Dashboard {
         // The activity sections take every account's files; the other accounts' plans go into the plan comparison.
         // Every other signed-in account's plan, also those sharing Main's chats (their replies are in the cost too).
         const others = list.filter((a) => !a.active && a.signedIn);
+        // Every account's Remote Control links still held by a running Claude process, for the Chats section.
+        const links = new Set(list.flatMap((a) => [...remoteControlLinks(configFileOf(a.configDir))]));
         return {
             billing: billing(),
             billingSetting: c.get<string>('billing', 'auto'),
-            usage: usageView(this.allFiles(list), snap, readUsageReport(this.runtime.storageDir), os.homedir(), Date.now(), planPrice(), files, others.map((a) => a.plan)),
+            usage: usageView(this.allFiles(list), snap, readUsageReport(this.runtime.storageDir), os.homedir(), Date.now(), planPrice(), files, others.map((a) => a.plan), links),
             paused: this.paused(),
             history: this.history(list, Date.now() - historyDays() * DAY),
             historyDays: historyDays(),
@@ -537,8 +543,10 @@ class Dashboard {
             case 'dismiss':
                 await this.dismiss(m.id);
                 break;
-            case 'openSession': {
-                // From "Biggest requests": opens the session without typing anything.
+            case 'openSession':
+            case 'remoteControl': {
+                // From "Biggest requests" and Chats: opens the session without typing anything. Remote Control types
+                // the panel's /remote-control command, which turns it on (the user presses Enter).
                 const s = this.allFiles().find((f) => f.kind === 'session' && f.sessionId === m.sessionId);
                 if (s) {
                     await this.openSession(
@@ -551,7 +559,7 @@ class Dashboard {
                             account: s.account ?? null,
                             accountId: s.accountId ?? null,
                         },
-                        false,
+                        m.type === 'remoteControl' ? REMOTE_CONTROL : false,
                     );
                 }
                 break;
@@ -685,7 +693,9 @@ class Dashboard {
 
     // Claude Code only types a prompt into the session's input; it never sends one for another extension. If the
     // session is already open in a panel, Claude Code brings that panel forward and leaves its input alone.
-    async openSession(l: Pick<ViewLimit, 'sessionId' | 'cwd' | 'title' | 'project' | 'inThisWindow'> & { account?: string | null; accountId?: string | null }, withMessage: boolean): Promise<void> {
+    // `withMessage`: true types the continue message, a string types that prompt (REMOTE_CONTROL).
+    async openSession(l: Pick<ViewLimit, 'sessionId' | 'cwd' | 'title' | 'project' | 'inThisWindow'> & { account?: string | null; accountId?: string | null }, withMessage: boolean | string): Promise<void> {
+        const verb = withMessage === REMOTE_CONTROL ? 'turn on Remote Control in' : withMessage ? 'continue' : 'open';
         // A session on another account that doesn't share Main's chats is in that account's folder: the panel finds it
         // only after switching back. One in the active account's chat folder (shared) opens as it is, and goes on with
         // the active account.
@@ -694,7 +704,7 @@ class Dashboard {
             const target = accounts().find((a) => !a.active && a.id === l.accountId);
             if (!target) return;
             const pick = await vscode.window.showInformationMessage(
-                `"${l.title}" is a session on your ${target.name} account, and the Claude Code panel uses another one now. Switch to ${target.name} to ${withMessage ? 'continue' : 'open'} it?`,
+                `"${l.title}" is a session on your ${target.name} account, and the Claude Code panel uses another one now. Switch to ${target.name} to ${verb} it?`,
                 'Switch and Open',
             );
             if (pick !== 'Switch and Open') return;
@@ -703,7 +713,7 @@ class Dashboard {
         }
         if (!l.inThisWindow && l.cwd) {
             const pick = await vscode.window.showInformationMessage(
-                `"${l.title}" is a session in ${l.project}. Open that folder to ${withMessage ? 'continue' : 'open'} it there.`,
+                `"${l.title}" is a session in ${l.project}. Open that folder to ${verb} it there.`,
                 'Open Folder',
             );
             if (pick === 'Open Folder') {
@@ -711,9 +721,12 @@ class Dashboard {
             }
             return;
         }
-        const message = withMessage ? config().get<string>('continueMessage', 'Continue') || 'Continue' : undefined;
+        const message = typeof withMessage === 'string' ? withMessage : withMessage ? config().get<string>('continueMessage', 'Continue') || 'Continue' : undefined;
         try {
             await vscode.commands.executeCommand(CLAUDE_OPEN, l.sessionId, message);
+            if (withMessage === REMOTE_CONTROL) {
+                vscode.window.setStatusBarMessage(`Press Enter in the Claude Code panel to send ${REMOTE_CONTROL}. If the chat was open already, type it there.`, 15000);
+            }
         } catch (e) {
             void vscode.window.showErrorMessage(`Couldn't open the session in Claude Code: ${(e as Error).message}`);
         }

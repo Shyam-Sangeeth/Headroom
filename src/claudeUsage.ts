@@ -104,6 +104,37 @@ export function readAccount(file?: string): Account {
     return { billing: 'api', plan: null, email, signedIn, accountUuid };
 }
 
+// The Remote Control links whose Claude process is still running. Claude Code keeps each link it holds open in
+// ~/.claude.json's replBridgePlaceholders ({ <bridgeSessionId>: { pid, ... } }), with the process that holds it (seen
+// on 2026-12-10, Claude Code 2.1.341: the two entries were the two chats with Remote Control on, and their pids two
+// running claude processes). A chat's own file says which link it has (SessionFile.remote), but a process that was
+// killed never writes the empty record that ends it, so the process has to be running too.
+export function remoteControlLinks(file?: string, alive: (pid: number) => boolean = processAlive): Set<string> {
+    const out = new Set<string>();
+    let cfg: any;
+    try {
+        cfg = readConfig(file);
+    } catch {
+        return out;
+    }
+    const links = cfg?.replBridgePlaceholders;
+    if (!links || typeof links !== 'object') return out;
+    for (const [id, v] of Object.entries<any>(links)) {
+        if (typeof v?.pid === 'number' && alive(v.pid)) out.add(id);
+    }
+    return out;
+}
+
+// Signal 0 only checks: it throws ESRCH when there is no such process, EPERM when there is one we may not signal.
+function processAlive(pid: number): boolean {
+    try {
+        process.kill(pid, 0);
+        return true;
+    } catch (e) {
+        return (e as NodeJS.ErrnoException).code === 'EPERM';
+    }
+}
+
 function windowOf(label: string, w: any): LimitWindow | null {
     if (!w || typeof w !== 'object') return null;
     const precise = typeof w.utilization_precise === 'number' ? w.utilization_precise : null;

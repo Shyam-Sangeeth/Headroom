@@ -3,7 +3,7 @@
 import { BigRequest, SessionFile, Tokens, tokensOf, topOf } from './scanner';
 import { UsageSnapshot } from './claudeUsage';
 import { UsageReport } from './usageReport';
-import { activeStops, cacheStates, CacheState, DAY, HOUR, limitWindowKey, ModelSpend, projectOf, spendByKind, spendByModel, spendBySession, sumTokens, used, windowView, WindowView } from './usageMath';
+import { activeStops, cacheStates, chatList, CacheState, DAY, HOUR, limitWindowKey, ModelSpend, projectOf, spendByKind, spendByModel, spendBySession, sumTokens, used, windowView, WindowView } from './usageMath';
 import { PLAN_PRICES, PRICES_AS_OF } from './prices';
 
 // A cache expiring this soon shows in the status bar.
@@ -192,6 +192,7 @@ export function usageView(
     planPrice = 0,
     limitFiles: SessionFile[] = files,
     otherPlans: (string | null)[] = [],
+    remoteLinks: Set<string> = new Set(),
 ) {
     const buckets = tokenBuckets(files);
     const limitBuckets = limitFiles === files ? buckets : tokenBuckets(limitFiles);
@@ -221,6 +222,8 @@ export function usageView(
         models: modelsView(files, buckets, snap, planPrice, now, otherPlans),
         // The largest single requests of the 7 days.
         biggest: biggestRequests(files, buckets, starts[0], now + 1, home),
+        // Every chat, most recent first, with whether Remote Control is on.
+        chats: chatList(files, home, remoteLinks),
     };
 }
 

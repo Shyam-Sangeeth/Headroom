@@ -15,6 +15,7 @@ $shots = @(
     @('where-tokens-went', 'tab=usage&section=4'),
     @('models', 'tab=usage&section=5'),
     @('biggest', 'tab=usage&section=6'),
+    @('chats', 'tab=usage&section=7'),
     @('cost-api', 'tab=usage&billing=api&section=3'),
     @('cache', 'tab=cache&section=1,2'),
     @('tips', 'tab=tips&section=1'),

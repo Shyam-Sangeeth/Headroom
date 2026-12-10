@@ -1,7 +1,7 @@
 // The Usage tab's estimates, the limit-reached view, the stops in force, and the alert keys.
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { windowView, activeStops, limitWindowKey, weeklyForecast, ownedBy, ownerAt, HOUR, DAY, WEEK } = require('../out/usageMath');
+const { windowView, activeStops, limitWindowKey, weeklyForecast, ownedBy, ownerAt, chatList, HOUR, DAY, WEEK } = require('../out/usageMath');
 const { BUCKET_MS, costOf } = require('../out/scanner');
 
 const MIN = 60_000;
@@ -232,4 +232,22 @@ test("the weekly window uses the forecast instead of the last day's pace when as
     assert.equal(v.runsOutAt, v.forecast.midRunsOutAt);
     // Steady use: every past week matches, so the band has no width.
     assert.ok(Math.abs(v.forecast.high.at(-1)[1] - v.forecast.low.at(-1)[1]) < 1);
+});
+
+test('chatList: every chat once, most recent first, Remote Control on only while its link is live', () => {
+    const chat = (o) => ({ kind: 'session', sessionId: 's', file: 'x', lastAt: 0, mtimeMs: 0, aiTitle: null, customTitle: null, lastPrompt: null, lastModel: null, cwds: {}, ...o });
+    const files = [
+        chat({ sessionId: 'old', lastAt: 1000, aiTitle: 'Old chat', remote: 'cse_dead' }),
+        chat({ sessionId: 'new', lastAt: 5000, customTitle: 'New chat', remote: 'cse_live', cwds: { 'c:/p/app': [3, 'C:/p/App'] } }),
+        chat({ sessionId: 'new', lastAt: 5000, account: 'Work' }), // the same chat through another account's scanner
+        chat({ sessionId: 'empty', mtimeMs: 3000 }),                // no reply yet: its file's time
+        { ...chat({ sessionId: 'new', lastAt: 9000 }), kind: 'subagent' },
+    ];
+    const rows = chatList(files, 'C:/home', new Set(['cse_live']));
+    assert.deepEqual(rows.map((r) => r.id), ['new', 'empty', 'old']);
+    assert.equal(rows[0].title, 'New chat');
+    assert.equal(rows[0].project, 'App');
+    assert.equal(rows[0].remote, true);
+    assert.equal(rows[2].remote, false, "a link whose Claude process isn't running");
+    assert.equal(rows[1].title, 'Untitled session');
 });

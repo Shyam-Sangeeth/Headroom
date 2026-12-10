@@ -858,6 +858,46 @@ body.vscode-light {
 /* Sessions aren't kinds of work: their bars stay neutral, so none reads as "reloads". */
 .spend-bar.session-bar { background: var(--kind-other); }
 
+/* ---- Chats ---- */
+.chat-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 8px;
+}
+
+.chat-main {
+    flex: 1;
+    min-width: 0;
+    cursor: pointer;
+}
+
+.chat-main:hover .session-title {
+    text-decoration: underline;
+}
+
+.chat-row .session-project {
+    margin: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.remote-on {
+    flex-shrink: 0;
+    white-space: nowrap;
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--vscode-charts-green, var(--vscode-foreground));
+}
+
+.remote-add {
+    flex-shrink: 0;
+    white-space: nowrap;
+    padding: 1px 7px;
+    font-size: 11px;
+}
+
 /* ---- Conversation caches ---- */
 .cache-row {
     margin-bottom: 10px;

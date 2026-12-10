@@ -554,3 +554,43 @@ export function cacheStates(files: SessionFile[], now: number, withinMs: number,
     }
     return out.sort((a, b) => b.expiresAt - a.expiresAt);
 }
+
+export interface ChatRow {
+    id: string;
+    title: string;
+    project: string;
+    lastAt: number;             // its latest reply, or when its file last changed for a chat with no reply yet
+    model: string | null;
+    account: string | null;     // the account, when it isn't the active one (see SessionFile.account)
+    // Remote Control is on: the chat's file names a link (SessionFile.remote) that a running Claude process holds
+    // (`live`, from remoteControlLinks in claudeUsage.ts).
+    remote: boolean;
+}
+
+// Every chat, most recent first, for the Usage tab's Chats section. One row per session, even when another account's
+// scanner holds a copy of it.
+export function chatList(files: SessionFile[], home: string, live: Set<string>): ChatRow[] {
+    const groups = new Map<string, SessionFile[]>();
+    for (const f of files) {
+        const g = groups.get(f.sessionId);
+        if (g) g.push(f);
+        else groups.set(f.sessionId, [f]);
+    }
+    const seen = new Set<string>();
+    const out: ChatRow[] = [];
+    const recent = (s: SessionFile) => s.lastAt || s.mtimeMs;
+    for (const s of files.filter((f) => f.kind === 'session').sort((a, b) => recent(b) - recent(a))) {
+        if (seen.has(s.sessionId)) continue;
+        seen.add(s.sessionId);
+        out.push({
+            id: s.sessionId,
+            title: s.customTitle || s.aiTitle || s.lastPrompt || 'Untitled session',
+            project: projectOf(groups.get(s.sessionId)!, home),
+            lastAt: recent(s),
+            model: s.lastModel ? modelName(s.lastModel) : null,
+            account: s.account ?? null,
+            remote: !!s.remote && live.has(s.remote),
+        });
+    }
+    return out;
+}

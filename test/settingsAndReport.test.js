@@ -8,7 +8,7 @@ const path = require('path');
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'headroom-test-'));
 process.env.CLAUDE_CONFIG_DIR = dir;
 const settings = require('../out/claudeSettings');
-const { readUsage, readAccount } = require('../out/claudeUsage');
+const { readUsage, readAccount, remoteControlLinks } = require('../out/claudeUsage');
 const { parseUsageReport, signInRecheck, usageRunDue, nextUsageRuns, REPORT_MAX_AGE_MS, IDLE_MAX_AGE_MS, SIGN_IN_RECHECK_MS } = require('../out/usageReport');
 const FILE = path.join(dir, 'settings.json');
 
@@ -178,4 +178,15 @@ test("the background /usage run's schedule, which the countdowns show", () => {
     assert.equal(nextUsageRuns(base, justRan).figures, justRan + 5 * MIN, 'a run a minute ago holds the next back 5 minutes');
     assert.deepEqual(nextUsageRuns({ ...base, apiBilling: true }, null), { figures: null, report: base.reportAt + REPORT_MAX_AGE_MS });
     assert.equal(nextUsageRuns({ ...base, apiBilling: true, recheck: true }, justRan).report, justRan + SIGN_IN_RECHECK_MS);
+});
+
+test('remoteControlLinks: the links in replBridgePlaceholders whose Claude process is running', () => {
+    const file = path.join(dir, 'rc.claude.json');
+    fs.writeFileSync(file, JSON.stringify({ replBridgePlaceholders: { cse_live: { pid: 11, createdAt: 1 }, cse_dead: { pid: 22 }, cse_bad: {} } }));
+    assert.deepEqual([...remoteControlLinks(file, (pid) => pid === 11)], ['cse_live']);
+    fs.writeFileSync(file, JSON.stringify({ replBridgePlaceholders: { cse_gone: { pid: 2147483000 } } }));
+    assert.deepEqual([...remoteControlLinks(file)], [], 'by default it checks the real processes: no such pid');
+    fs.writeFileSync(file, JSON.stringify({ replBridgePlaceholders: { cse_me: { pid: process.pid } } }));
+    assert.deepEqual([...remoteControlLinks(file)], ['cse_me'], 'this test is running');
+    assert.deepEqual([...remoteControlLinks(path.join(dir, 'missing.json'))], [], 'no file');
 });

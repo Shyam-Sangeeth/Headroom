@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- **Chats** on the Usage tab: every chat, most recent first, with whether Remote Control is on. Click a chat to open
+  it; **+ Remote** opens a chat with `/remote-control` typed in, so pressing Enter turns it on. (#22)
+
 ## 0.4.4
 
 ### Fixed

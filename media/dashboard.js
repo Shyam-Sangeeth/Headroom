@@ -1611,6 +1611,76 @@ function contextSection(contexts) {
     );
 }
 
+// ---- Chats ----
+
+// How many chats the Chats section shows before "Show all".
+const CHATS_SHOWN = 10;
+let chatsAll = saved.chatsAll === true;
+
+// Every chat, most recent first, with whether Remote Control is on. A chat without it gets a button that opens it with
+// the panel's /remote-control typed in: only the panel can turn it on, so the user presses Enter there.
+/** @param {any[] | undefined} chats */
+function chatsSection(chats) {
+    if (!chats) return null;
+    const shown = chatsAll ? chats : chats.slice(0, CHATS_SHOWN);
+    const remote = chats.filter((c) => c.remote).length;
+    const open = (/** @type {any} */ c) => vscode.postMessage({ type: 'openSession', sessionId: c.id });
+    return h(
+        'section',
+        {},
+        sectionHead('Chats', lastReply(), REPLY_TIP),
+        h(
+            'div',
+            { class: 'group' },
+            chats.length === 0 ? h('p', { class: 'empty' }, 'No chats yet.') : null,
+            chats.length > 0 && h('p', { class: 'meter-detail' }, `${chats.length} ${chats.length === 1 ? 'chat' : 'chats'}${remote ? ` · Remote Control on in ${remote}` : ''}`),
+            ...shown.map((c) =>
+                h(
+                    'div',
+                    { class: 'chat-row' },
+                    h(
+                        'div',
+                        {
+                            class: 'chat-main',
+                            tabindex: 0,
+                            role: 'button',
+                            title: 'Open this chat in Claude Code',
+                            onclick: () => open(c),
+                            onkeydown: (/** @type {KeyboardEvent} */ e) => (e.key === 'Enter' || e.key === ' ') && (e.preventDefault(), open(c)),
+                        },
+                        h('div', { class: 'session-title' }, c.title),
+                        h('div', { class: 'session-project' }, `${whereOf(c)}${c.model ? ` · ${c.model}` : ''} · ${when(c.lastAt)}`),
+                    ),
+                    c.remote
+                        ? h('span', { class: 'remote-on', title: 'Remote Control is on: you can carry on with this chat from claude.ai or the Claude app.' }, '● Remote')
+                        : h(
+                              'button',
+                              {
+                                  class: 'remote-add',
+                                  title: 'Opens this chat in Claude Code with /remote-control typed in. Press Enter there to turn Remote Control on.',
+                                  'aria-label': `Turn on Remote Control for ${c.title}`,
+                                  onclick: () => vscode.postMessage({ type: 'remoteControl', sessionId: c.id }),
+                              },
+                              '+ Remote',
+                          ),
+                ),
+            ),
+            chats.length > CHATS_SHOWN &&
+                h(
+                    'div',
+                    { class: 'actions' },
+                    h('button', { class: 'link', onclick: () => ((chatsAll = !chatsAll), render()) }, chatsAll ? 'Show fewer' : `Show all ${chats.length}`),
+                ),
+            chats.length > 0 &&
+                h(
+                    'p',
+                    { class: 'desc chart-note' },
+                    'Click a chat to open it in Claude Code. Remote Control lets you carry on with a chat from claude.ai or the Claude app while it runs here. Headroom can' + "'" + 't turn it on by itself: + Remote opens the chat with /remote-control typed in, and you press Enter. If the chat is open already, type /remote-control there.',
+                ),
+        ),
+    );
+}
+
 // ---- Claude Code's tips ----
 
 // The tips /usage gives ("What's contributing to your usage?"), saved from the dashboard's background runs.
@@ -1679,7 +1749,7 @@ function signInBanner() {
 function usageTab() {
     const snap = state.usage.snapshot;
     if (apiBilling()) {
-        return [tokensSection(state.usage.days), spendSection(state.usage.spend, state.usage.days), modelsSection(state.usage.models), biggestSection(state.usage.biggest)];
+        return [tokensSection(state.usage.days), spendSection(state.usage.spend, state.usage.days), modelsSection(state.usage.models), biggestSection(state.usage.biggest), chatsSection(state.usage.chats)];
     }
     return [
         snap
@@ -1695,6 +1765,7 @@ function usageTab() {
         spendSection(state.usage.spend, state.usage.days),
         modelsSection(state.usage.models),
         biggestSection(state.usage.biggest),
+        chatsSection(state.usage.chats),
     ];
 }
 
@@ -1707,7 +1778,7 @@ let tab = saved.tab || 'usage';
 // Saves the tab and the choices made in the panel (see `saved`).
 function remember() {
     const day = typeof spendPeriod === 'number' && state && state.usage ? state.usage.days[spendPeriod] : null;
-    vscode.setState({ tab, historyOpen, spendSession, showTable, modelPeriod, spendDay: day ? day.start : null });
+    vscode.setState({ tab, historyOpen, spendSession, showTable, modelPeriod, chatsAll, spendDay: day ? day.start : null });
 }
 
 /** @param {Tab} t */

@@ -18,7 +18,9 @@ hook out of every folder. So while an old-ID folder is on disk the new copy note
 `inConfigDir`). Turning the switch on or off drops the note: the user's choice wins. Dismissed stopped sessions
 don't carry over: `globalState` is per extension ID. It has six tabs:
 - **Usage:** plan-limit meters with charts and estimates (the weekly one from your usual week), usage credits, tokens
-  per day, where tokens went (by kind and by session), models and API cost, and the biggest requests.
+  per day, where tokens went (by kind and by session), models and API cost, the biggest requests, and Chats (since
+  2026-12-10: every chat, most recent first, with Remote Control on or a "+ Remote" button; `chatList` in
+  `usageMath.ts`, see "Remote Control" below).
 - **Cache:** each conversation's cache expiry (since 2026-12-07; it was the last Usage section), and below it each
   conversation of the last 7 days with how full its context window is (`contexts`: `cacheStates` over 7 days, with
   the model and `contextWindowOf` from `prices.ts`). The status bar's
@@ -301,6 +303,15 @@ Facts it relies on, checked on 2026-12-07 against Claude Code 2.1.337:
 - **Compaction.** /compact (or an automatic compaction) writes a `system` record with `subtype: "compact_boundary"`
   and `compactMetadata` (`preTokens`, `postTokens`), and no reply until the next message (seen on 2026-12-09). The
   scanner sets the context to `postTokens` there, or the Cache tab showed the old size until the next reply.
+- **Remote Control** (checked on 2026-12-10 against Claude Code 2.1.341). A chat's file holds `bridge-session` records
+  (`bridgeSessionId`, `lastSequenceNum`): the link's id while it's on, and an empty id when the chat closes or it's
+  turned off. The scanner keeps the latest as `SessionFile.remote`. Several chats of one Claude process can share an
+  id, and a killed process never writes the empty one, so a link counts as on only while `~/.claude.json`'s
+  `replBridgePlaceholders` lists it with a `pid` that's running (`remoteControlLinks` in `claudeUsage.ts`; on that
+  day its two entries were exactly the two chats with it on, both pids live `claude` processes). Headroom can't turn
+  it on: the panel sends its Claude process a `remote_control` control request. The panel's `/remote-control` (alias
+  `/rc`) toggles it, so "+ Remote" opens the chat with `/remote-control` typed in (`REMOTE_CONTROL` in
+  `extension.ts`) and the user presses Enter. Offer it only on chats that are off: on an open chat it would turn it off.
 - **The setting.** `autoContinueAtUsageLimit` is a documented Claude Code setting, offered in the terminal's
   `/config` but not in the VS Code panel's. It does nothing in the panel: on 2026-12-07 a panel session hit its
   5-hour limit with the setting on, and nothing happened at the reset (no records until the user typed).

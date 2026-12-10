@@ -5,7 +5,7 @@ const os = require('os');
 const path = require('path');
 const out = path.join(__dirname, '..', 'out');
 const { Scanner } = require(path.join(out, 'scanner'));
-const { readUsage, readAccount } = require(path.join(out, 'claudeUsage'));
+const { readUsage, readAccount, remoteControlLinks } = require(path.join(out, 'claudeUsage'));
 const { usageView, limitsView, limitAlerts, cacheWarning } = require(path.join(out, 'usageView'));
 const { pausedLimits, limitHistory, pausedStatus } = require(path.join(out, 'limitList'));
 const { cacheStates, DAY } = require(path.join(out, 'usageMath'));
@@ -28,7 +28,7 @@ s.on('progress', () => {
     const now = Date.now();
     const snap = readUsage();
     const account = readAccount();
-    const [v, viewMs] = time(() => usageView(files, snap, null, os.homedir(), now));
+    const [v, viewMs] = time(() => usageView(files, snap, null, os.homedir(), now, 0, files, [], remoteControlLinks()));
     const [, limitsMs] = time(() => limitsView(snap, files, now));
     console.log(`${files.length} files read in ${((Date.now() - started) / 1000).toFixed(1)} s | usageView ${viewMs.toFixed(1)} ms, limitsView ${limitsMs.toFixed(1)} ms | state ${Math.round(JSON.stringify(v).length / 1024)} KB`);
     console.log(`Account: ${account.billing}${account.plan ? `, ${account.plan}` : ''} | figures from ${when(snap?.fetchedAt)}`);
@@ -50,6 +50,8 @@ s.on('progress', () => {
         }
         console.log('Biggest requests:');
         for (const r of v.biggest) console.log(`    ${when(r.at)} ${(r.share * 100).toFixed(1)}% ${r.feed}${r.gapMs ? ` after ${Math.round(r.gapMs / 60000)}m` : ''}${r.subagent ? ' (subagent)' : ''} | ${k(r.used)} | ${r.project}`);
+        console.log(`Chats: ${v.chats.length}, Remote Control on in ${v.chats.filter((c) => c.remote).length}`);
+        for (const c of v.chats.slice(0, 10)) console.log(`    ${when(c.lastAt)} ${c.remote ? '[RC] ' : ''}${c.title.slice(0, 50)} (${c.project})`);
     }
 
     if (show('cache')) {

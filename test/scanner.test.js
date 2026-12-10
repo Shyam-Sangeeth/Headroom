@@ -180,6 +180,15 @@ test("a compaction sets the context to its new size until the next reply", async
     assert.equal(await get('compact-3', [typed(0, 'hi'), reply(1, 'c1', [{ type: 'text', text: 'ok' }], big), boundary(2, 25000), typed(3, 'go on'), reply(4, 'c2', [{ type: 'text', text: 'ok' }], small)]), 30000, 'the next reply');
 });
 
+test('remote: the latest bridge-session record says which Remote Control link the chat has, and an empty one ends it', async () => {
+    const bridge = (id) => ({ type: 'bridge-session', sessionId: 'rc', bridgeSessionId: id, lastSequenceNum: 0 });
+    const u = usage(10, 10, 0, 0);
+    const get = async (name, records) => (await scan({ [name]: records })).find((f) => path.basename(f.file) === `${name}.jsonl`).remote ?? null;
+    assert.equal(await get('rc-none', [typed(0, 'hi'), reply(1, 'r1', [{ type: 'text', text: 'ok' }], u)]), null, 'never on');
+    assert.equal(await get('rc-on', [bridge('cse_a'), typed(0, 'hi'), reply(1, 'r1', [{ type: 'text', text: 'ok' }], u), bridge('cse_a')]), 'cse_a', 'on');
+    assert.equal(await get('rc-off', [bridge('cse_a'), typed(0, 'hi'), reply(1, 'r1', [{ type: 'text', text: 'ok' }], u), bridge('')]), null, 'turned off, or the chat closed');
+});
+
 test('sorts tools into kinds', () => {
     assert.equal(kindOfTool('Read', {}), 'read');
     assert.equal(kindOfTool('Grep', {}), 'read');

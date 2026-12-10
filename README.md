@@ -19,7 +19,7 @@ Open it from the Headroom icon in the activity bar (a line rising toward a limit
 has six tabs:
 
 - **[Usage](#usage):** your plan limits with estimates, tokens per day, where they went, what they'd cost on the
-  API, and your biggest requests.
+  API, your biggest requests, and all your chats with their Remote Control.
 - **[Cache](#cache):** when each conversation's cache expires, and how full each context window is.
 - **[Tips](#tips):** Claude Code's own tips from `/usage`.
 - **[Limits](#limits):** sessions a limit stopped, a countdown to the reset, continuing automatically, and the limit
@@ -215,6 +215,21 @@ request it was and what made it big, for example "Mon 05:32 · reload after 3h �
 reloads, a line above the list says so: those are the ones a habit can avoid, by sending the next message before the
 cache expires (see the **Cache** tab) or by starting fresh with `/clear`. Hover a row for its full token counts, or
 click it to open the session in Claude Code.
+
+### Chats
+
+<img src="docs/screenshots/chats.png" width="340" alt="Chats: every chat, most recent first, with Remote Control on or a button to turn it on">
+
+Every chat, most recent first: its title, project, model and when it last replied. The first 10 show; **Show all**
+lists the rest. Click a chat to open it in Claude Code.
+
+**● Remote** marks a chat with Remote Control on, so you can go on with it from claude.ai or the Claude app. A chat
+counts as on while Claude Code's file for it names a Remote Control link and the Claude process that holds the link
+is still running: closing the chat, or VS Code, ends it.
+
+**+ Remote** on any other chat turns it on with Claude Code's own command. Only the Claude Code panel can do that, so
+the button opens the chat with `/remote-control` typed in, and you press Enter. If the chat is open already, Claude
+Code only brings its panel forward: type `/remote-control` there yourself.
 
 ### Sign-in warning
 
@@ -540,8 +555,9 @@ check, which Headroom asks Claude Code to run (see **Refresh usage figures**). C
 figures from Anthropic itself, as it does when you type `/usage`.
 
 What the extension touches:
-- It reads the session files, `~/.claude.json` (the usage figures Claude Code saved, and your account's type and
-  email, to tell a plan from API billing and to name the account in the Accounts tab) and `~/.claude/settings.json`,
+- It reads the session files, `~/.claude.json` (the usage figures Claude Code saved, your account's type and
+  email, to tell a plan from API billing and to name the account in the Accounts tab, and which Remote Control links
+  are open) and `~/.claude/settings.json`,
   in each account's folder. It never writes the session files or `~/.claude.json`.
 - In `~/.claude/settings.json` it writes only `autoContinueAtUsageLimit` and its own two hook entries, and only when
   you use the switch (or when VS Code starts, to keep an installed hook working). It keeps the hook's script, its log
