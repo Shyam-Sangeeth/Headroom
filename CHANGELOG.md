@@ -10,10 +10,19 @@
 - **Where tokens went:** MCP tools, Skills and Other tools open to list each server, skill or tool, with its tokens
   and what they would cost at API prices, cache reads left out like the tokens. Until now only a tooltip showed them:
   the five largest, by tokens. (#26)
-- **RC tab (beta),** off until you turn on **Remote Control tab** in Settings (`headroom.remoteControlTab`): your
-  chats of the last 30 days, with whether Remote Control is on. Click a chat to open it; **+ Remote** opens a chat
-  with `/remote-control` typed in, so pressing Enter turns it on. It's a beta because Claude Code doesn't document
-  where it keeps its open links, so an update can stop it working. (#22)
+- **RC tab (beta),** after Usage, off until you turn on **Remote Control tab** under **Beta features** in Settings
+  (`headroom.remoteControlTab`): your chats of the last 30 days, with whether Remote Control is on. Click a chat to
+  open it; **+ Remote** opens a chat with `/remote-control` typed in, so pressing Enter turns it on. Remote Control
+  needs a Claude plan, so with API billing the switch is greyed out; on Team and Enterprise the tab says an Owner has
+  to turn it on first. (#22)
+
+### Changed
+
+- **Settings** is in sections: Plan and billing, Usage figures, API prices, Usage sections and Beta features.
+- **Billing** and **Plan price** show what Headroom found, for example "Claude Pro plan, from your Claude Code
+  sign-in" and "$40 a month: 2 Pro plans (Main and Work) at $20 each", with **Change** to set them yourself. Until now
+  they were a dropdown and a field, as if they had to be filled in.
+- **Shorter notes** under Where tokens went and Models and API cost.
 
 ### Fixed
 

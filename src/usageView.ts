@@ -137,7 +137,8 @@ export interface ModelPeriod {
 // "Models and API cost": which models did the work today, in the last 7 days and in the last 30, and what it would
 // cost on the Claude API; and what the plan costs, to compare. `otherPlans`: the plans of the other accounts whose
 // files are in `files`, so the cost of all of them is set against all their plans together.
-export function modelsView(files: SessionFile[], buckets: Map<number, Tokens>, snap: UsageSnapshot | null, planPriceSetting: number, now: number, otherPlans: (string | null)[] = []) {
+// `activePlan`: the active account's plan from its sign-in, for when no usage figures are saved yet (`snap` is null).
+export function modelsView(files: SessionFile[], buckets: Map<number, Tokens>, snap: UsageSnapshot | null, planPriceSetting: number, now: number, otherPlans: (string | null)[] = [], activePlan: string | null = null) {
     let dataFrom = now;
     for (const b of buckets.keys()) if (b < dataFrom) dataFrom = b;
     const midnight = (daysBack: number) => {
@@ -166,7 +167,7 @@ export function modelsView(files: SessionFile[], buckets: Map<number, Tokens>, s
             parts,
         };
     });
-    const plans = [snap?.plan ?? null, ...otherPlans];
+    const plans = [snap?.plan ?? activePlan, ...otherPlans];
     const known = plans.map((p) => (p ? PLAN_PRICES[p] ?? null : null));
     // Several accounts: their plans' prices added up, and only when every one is known.
     const defaultPrice = known.every((p) => p !== null) ? known.reduce((a, p) => a! + p!, 0) : null;
@@ -194,6 +195,7 @@ export function usageView(
     limitFiles: SessionFile[] = files,
     otherPlans: (string | null)[] = [],
     windowOf?: (model: string | null, file: SessionFile) => number | null,
+    activePlan: string | null = null,
 ) {
     const buckets = tokenBuckets(files);
     const limitBuckets = limitFiles === files ? buckets : tokenBuckets(limitFiles);
@@ -220,7 +222,7 @@ export function usageView(
             // The sessions used in these 7 days, each with its own breakdown.
             sessions: spendBySession(files, starts[0], now, starts, DAY, home),
         },
-        models: modelsView(files, buckets, snap, planPrice, now, otherPlans),
+        models: modelsView(files, buckets, snap, planPrice, now, otherPlans, activePlan),
         // The largest single requests of the 7 days.
         biggest: biggestRequests(files, buckets, starts[0], now + 1, home),
     };
@@ -301,4 +303,17 @@ export function usageSections(setting: unknown): string[] {
 // The collapsed sections, as stored or as the panel sends them: known keys only, each once. Anything else is none.
 export function collapsedSections(value: unknown): string[] {
     return Array.isArray(value) ? usageSections(value) : [];
+}
+
+// The plans the plan price adds up (the active account's first, then the other signed-in accounts'), each with its US
+// price, or null when Headroom knows none (Team, Enterprise): the Settings tab's "$40 a month: 2 Pro plans (Main and
+// Work) at $20 each".
+export function planPricesOf(accounts: { name: string; plan: string | null }[]): { name: string; plan: string | null; price: number | null }[] {
+    return accounts.map((a) => ({ name: a.name, plan: a.plan, price: a.plan ? PLAN_PRICES[a.plan] ?? null : null }));
+}
+
+// The RC tab (a beta) shows when it's turned on and the account is on a Claude plan: Remote Control needs a claude.ai
+// sign-in, so not with an API key or a cloud provider (Claude Code's docs, read on 2026-12-11).
+export function remoteControlAvailable(turnedOn: boolean, billing: 'plan' | 'api'): boolean {
+    return turnedOn && billing !== 'api';
 }

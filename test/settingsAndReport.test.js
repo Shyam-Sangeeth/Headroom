@@ -228,6 +228,7 @@ test('processStarts: when each pid started, as Claude Code writes procStart', as
         return;
     }
     const starts = await processStarts([process.pid, 2147483000]);
+    assert.ok(starts, 'a pid with no process is no failure');
     assert.match(starts.get(process.pid) ?? '', /^\d{17,}$/, 'this test is running');
     assert.equal(starts.has(2147483000), false, 'no such pid');
 });

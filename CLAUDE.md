@@ -44,8 +44,13 @@ don't carry over: `globalState` is per extension ID. It has six tabs, and a seve
   shown after Usage as "RC" with a β in a blue circle (`.beta-mark`). The last 30 days' chats (`chatList` and `CHAT_DAYS` in `usageMath.ts`) with
   whether Remote Control is on, and "+ Remote" on the others. The user asked for its own tab rather than a Usage
   section. Off, `state().remoteControl` is null and Headroom doesn't read the links. See "Remote Control" below.
-- **Settings** (the ⚙ at the end of the tab bar, so six tabs fit 316 px; seven fit with `.tabs.tight`): billing (plan
-  or API), the usage refresh and the plan price.
+- **Settings** (the ⚙ at the end of the tab bar, so six tabs fit 316 px; seven fit with `.tabs.tight`), in five
+  sections since 2026-12-11 (the user asked for categories): Plan and billing (`planSettings`: billing and the plan
+  price as text with a Change link that opens the control, `billingFound`, `planPriceFound`, `changeLink`: Headroom
+  knows both, so they shouldn't look like questions; the price is each signed-in plan's US price added up,
+  `state().planPrices`), Usage figures (`refreshSettings`, the background /usage run), API prices
+  (`pricesSettings`), Usage sections, and Beta features (`betaSettings`: the Remote Control tab switch, and any
+  later beta's). The screenshot script picks them by number (`section=1` and so on), one picture each.
 
 With API billing (`readAccount` or `headroom.billing`) the plan-limit sections, usage credits, the Limits tab, the
 alerts, reminders and the reset countdown are hidden, and "Models and API cost" is called "Cost".
@@ -55,7 +60,7 @@ it, keeps it current and removes it. The user plans to publish Headroom, so noth
 paths, no Node.js, and macOS and Linux must work too.
 
 The README describes it for the user. Keep it current. Each README section that shows part of the view has its own
-screenshot in `docs/screenshots/` (21 on 2026-12-11, one per section rather than one tall picture per tab):
+screenshot in `docs/screenshots/` (24 on 2026-12-11, one per section rather than one tall picture per tab):
 redraw them with `tools/screenshot.ps1` when the view changes, which renders `tools/preview.html?tab=..&section=..`
 and cuts each to its content. A new README section with a picture means a new line in the script's list. VS Code's
 own notifications and status bar items can't come from the panel's preview, so `tools/notifications.html?shot=..`
@@ -157,6 +162,7 @@ session on macOS or Linux is still untried. The Marketplace icon is `media/icon.
 `docs/logo.svg` (since 2026-12-07: a usage line rising toward a limit line, with room left under it; it was a
 stopwatch). The activity bar uses `media/icon.svg`, a one-colour version.
 `tools/preview.html` takes `?theme=light` for VS Code's Light Modern colours: check both themes when colours change.
+It also takes `&rc=on` (or `unknown`) for the RC tab and `&change=billing,plan-price` for Settings' opened controls.
 
 ## Releasing
 
@@ -381,7 +387,15 @@ Facts it relies on, checked on 2026-12-07 against Claude Code 2.1.337:
   on: the panel sends its Claude process a `remote_control` control request. The panel's `/remote-control` (alias
   `/rc`) toggles it, so "+ Remote" opens the chat with `/remote-control` typed in (`REMOTE_CONTROL` in
   `extension.ts`) and the user presses Enter. Offer it only on chats that are off: on an open chat it would turn it
-  off. Clicking it in a real VS Code hasn't been tried yet.
+  off. Clicking it in a real VS Code hasn't been tried yet. Who can use it (Claude Code's docs, read on 2026-12-11):
+  Pro, Max, Ultra, Team and Enterprise signed in through claude.ai; not API keys, Bedrock, Google Cloud, Foundry, a
+  non-Anthropic `ANTHROPIC_BASE_URL`, or with `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC`/`_DISABLE_FEATURE_FLAGS` set;
+  on Team and Enterprise an Owner turns it on in admin settings (off by default). So with API billing
+  `state().remoteControl` is null and the Beta switch is greyed with the reason (`settings.remoteControlTab` keeps
+  the setting's own value; `remoteControlAvailable` in `usageView.ts`), and on Team or Enterprise the tab says an
+  Owner must turn it on (`teamPlan`). The environment variables and the org toggle aren't checked. The process checks
+  run as one PowerShell call for every link that needs one (`checkProcesses`, one at a time), and a failed call caches
+  nothing: `processStarts` gives null then, not an empty map, which would have shown live links as off.
 - **Marker text inside other records** (found in review on 2026-12-10, #34). The scanner finds `session-owner`,
   `bridge-session` and `compact_boundary` records by their text before parsing, but that text can sit unescaped in a
   tool call's input object. Until `CACHE_VERSION` 16 such a reply was skipped (its tokens, cost and model lost);

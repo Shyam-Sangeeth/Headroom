@@ -195,12 +195,13 @@ function pausedCard(p) {
  * @param {boolean} checked
  * @param {(v: boolean) => void} onChange
  * @param {(Node|string)[]} desc
+ * @param {boolean} [disabled]
  */
-function toggle(label, checked, onChange, desc) {
+function toggle(label, checked, onChange, desc, disabled = false) {
     return h(
         'label',
-        { class: 'setting' },
-        h('input', { type: 'checkbox', checked, onchange: (/** @type {any} */ e) => onChange(e.target.checked) }),
+        { class: disabled ? 'setting disabled' : 'setting' },
+        h('input', { type: 'checkbox', checked, disabled, onchange: (/** @type {any} */ e) => onChange(e.target.checked) }),
         h('span', { class: 'setting-text' }, h('span', { class: 'setting-label' }, label), h('span', { class: 'desc' }, ...desc)),
     );
 }
@@ -284,83 +285,177 @@ function limitSettingsSection() {
     );
 }
 
-function settingsSection() {
+// Billing and the plan price show what Headroom found, as text: most people never change them. Change opens the
+// control. Not kept in the panel's state: a closed control is the usual view.
+let billingOpen = false;
+let planPriceOpen = false;
+
+/** @param {string} key @param {boolean} open @param {() => void} toggle */
+function changeLink(key, open, toggle) {
+    return h('button', { class: 'link', 'data-focus': `change-${key}`, 'aria-expanded': open ? 'true' : 'false', onclick: () => (toggle(), render()) }, open ? 'Done' : 'Change');
+}
+
+// "Claude Pro plan, from your Claude Code sign-in.", or what the Billing setting forces.
+function billingFound() {
+    if (state.billingSetting === 'plan') return 'A Claude plan, as you chose.';
+    if (state.billingSetting === 'api') return 'API billing, as you chose.';
+    const active = (state.accounts || []).find((/** @type {any} */ a) => a.active);
+    if (state.billing === 'api') {
+        if (state.provider) return `API billing, through ${state.provider}.`;
+        return active && active.signedIn ? 'API billing, from your Claude Code sign-in.' : 'API billing: no Claude plan sign-in found.';
+    }
+    return `${active && active.plan ? `Claude ${active.plan} plan` : 'A Claude plan'}, from your Claude Code sign-in.`;
+}
+
+// "$40 a month: 2 Pro plans (Main and Work) at $20 each.", or null when a plan has no known price.
+function planPriceFound() {
     const s = state.settings;
+    if (s.planPrice > 0) return `${planUsd(s.planPrice)} a month, as you set it.`;
+    /** @type {{ name: string, plan: string | null, price: number | null }[]} */
+    const list = state.planPrices || [];
+    if (list.length === 0 || list.some((p) => p.price === null)) return null;
+    const total = list.reduce((a, p) => a + /** @type {number} */ (p.price), 0);
+    /** @param {string[]} xs */
+    const and = (xs) => (xs.length < 2 ? xs.join('') : `${xs.slice(0, -1).join(', ')} and ${xs[xs.length - 1]}`);
+    if (list.length === 1) return `${planUsd(total)} a month: ${list[0].plan}'s US price.`;
+    if (list.every((p) => p.plan === list[0].plan))
+        return `${planUsd(total)} a month: ${list.length} ${list[0].plan} plans (${and(list.map((p) => p.name))}) at ${planUsd(/** @type {number} */ (list[0].price))} each.`;
+    return `${planUsd(total)} a month: ${and(list.map((p) => `${p.name}'s ${p.plan} (${planUsd(/** @type {number} */ (p.price))})`))}.`;
+}
+
+// The Settings tab, in sections: plan and billing, the background /usage runs, API prices, then (built elsewhere) the
+// Usage tab's sections and the beta features. The limit settings are on the Limits tab.
+function settingsSections() {
+    return [planSettings(), refreshSettings(), pricesSettings()];
+}
+
+// What Headroom found about the plan, each with Change for when it's wrong.
+function planSettings() {
+    const s = state.settings;
+    const priceFound = planPriceFound();
     return h(
         'section',
         {},
-        h('h2', {}, 'Settings'),
+        h('h2', {}, 'Plan and billing'),
         h(
             'div',
             { class: 'group settings-group' },
+            h(
+                'div',
+                { class: 'setting text' },
+                h('span', { class: 'setting-label' }, 'Billing'),
+                h('span', { class: 'found' }, billingFound(), ' ', changeLink('billing', billingOpen, () => (billingOpen = !billingOpen))),
+                billingOpen &&
+                    h(
+                        'select',
+                        {
+                            class: 'period',
+                            'aria-label': 'Billing',
+                            onchange: (/** @type {any} */ e) => vscode.postMessage({ type: 'setOption', key: 'billing', value: e.target.value === 'auto' ? undefined : e.target.value }),
+                        },
+                        h('option', { value: 'auto', selected: state.billingSetting !== 'plan' && state.billingSetting !== 'api' }, `Automatic: ${state.billing === 'api' ? 'API billing' : 'a Claude plan'}`),
+                        h('option', { value: 'plan', selected: state.billingSetting === 'plan' }, 'A Claude plan'),
+                        h('option', { value: 'api', selected: state.billingSetting === 'api' }, 'API billing'),
+                    ),
+                billingOpen &&
+                    h(
+                        'span',
+                        { class: 'desc' },
+                        'Change it only if this is wrong, for example when you use an API key but are still signed in to a plan. With a plan, Headroom shows your usage limits. With API billing, it hides them and the Limits tab, and shows what you' + "'" + 're billed.',
+                    ),
+            ),
+            !apiBilling() &&
+                h(
+                    'div',
+                    { class: 'setting text' },
+                    h('span', { class: 'setting-label' }, 'Plan price'),
+                    // What Headroom found, unless it knows no price (a Team or Enterprise plan): then the field shows at once.
+                    priceFound !== null && h('span', { class: 'found' }, priceFound, ' ', changeLink('plan-price', planPriceOpen, () => (planPriceOpen = !planPriceOpen))),
+                    (priceFound === null || planPriceOpen) &&
+                        h('input', {
+                            'aria-label': 'Plan price per month in US dollars',
+                            type: 'text',
+                            inputmode: 'decimal',
+                            value: s.planPrice > 0 ? String(s.planPrice) : '',
+                            placeholder: planPlaceholder(),
+                            'data-focus': 'plan-price',
+                            onchange: (/** @type {any} */ e) => {
+                                // The field stays open until Done, also when it showed because no price was known.
+                                planPriceOpen = true;
+                                // Empty: the plan's own price. Anything that isn't a number goes back to what was there.
+                                if (String(e.target.value).trim() === '') return vscode.postMessage({ type: 'setOption', key: 'planPrice', value: undefined });
+                                const v = typedNumber(e.target.value);
+                                if (v === null) e.target.value = s.planPrice > 0 ? String(s.planPrice) : '';
+                                else vscode.postMessage({ type: 'setOption', key: 'planPrice', value: v > 0 ? v : undefined });
+                            },
+                        }),
+                    (priceFound === null || planPriceOpen) &&
+                        h(
+                            'span',
+                            { class: 'desc' },
+                            'What you pay a month in US dollars, with all your accounts' + "'" + ' plans added up. Set it if you pay a different price, for example billed yearly; leave it empty for the US list prices (Pro $20, Max 5x $100, Max 20x $200). Headroom uses it only to compare with what your use would cost on the API, in Models and API cost.',
+                        ),
+                ),
+        ),
+    );
+}
+
+// The background /usage run. Through a cloud provider there's none, so the section says that instead.
+function refreshSettings() {
+    const s = state.settings;
+    const minutes = s.refreshUsageMinutes > 0 ? s.refreshUsageMinutes : 5;
+    return h(
+        'section',
+        {},
+        h('h2', {}, apiBilling() ? 'Usage tips' : 'Usage figures'),
         h(
-            'label',
-            { class: 'setting text' },
-            h('span', { class: 'setting-label' }, 'Billing'),
-            h(
-                'select',
-                {
-                    class: 'period',
-                    onchange: (/** @type {any} */ e) => vscode.postMessage({ type: 'setOption', key: 'billing', value: e.target.value === 'auto' ? undefined : e.target.value }),
-                },
-                h('option', { value: 'auto', selected: state.billingSetting !== 'plan' && state.billingSetting !== 'api' }, `Automatic: ${state.billing === 'api' ? 'API billing' : 'a Claude plan'}`),
-                h('option', { value: 'plan', selected: state.billingSetting === 'plan' }, 'A Claude plan'),
-                h('option', { value: 'api', selected: state.billingSetting === 'api' }, 'API billing'),
-            ),
-            h(
-                'span',
-                { class: 'desc' },
-                "How your Claude Code use is paid for. Automatic reads it from Claude Code's sign-in, and counts Claude Code through Amazon Bedrock, Google Vertex AI or Microsoft Foundry as API billing. A Claude plan (Pro, Max, Team, Enterprise) has usage limits and no charge per token; API billing charges per token and has no usage limits, so Headroom then hides the plan limits and the Limits tab, and shows what you're billed.",
-            ),
+            'div',
+            { class: 'group settings-group' },
+            state.provider
+                ? h('p', { class: 'desc' }, `Claude Code runs through ${state.provider} here, so there are no plan-limit figures or tips to fetch.`)
+                : toggle(
+                      apiBilling() ? 'Refresh usage tips' : 'Refresh usage figures',
+                      s.refreshUsageMinutes > 0,
+                      // On goes back to the default (5 minutes).
+                      (v) => vscode.postMessage({ type: 'setOption', key: 'refreshUsageMinutes', value: v ? undefined : 0 }),
+                      [
+                          apiBilling()
+                              ? "Runs Claude Code's /usage in the background once an hour, for the Tips tab. It uses no tokens."
+                              : `Runs Claude Code's /usage in the background to keep the plan-limit figures current: every ${minutes} minutes while you use Claude Code, every 30 minutes otherwise, and straight after a limit stops a chat. It uses no tokens.`,
+                      ],
+                  ),
         ),
-        // Through a cloud provider (Amazon Bedrock and the like) there's no /usage to run.
-        !state.provider &&
-        toggle(
-            apiBilling() ? 'Refresh usage tips' : 'Refresh usage figures',
-            s.refreshUsageMinutes > 0,
-            // On goes back to the default (5 minutes).
-            (v) => vscode.postMessage({ type: 'setOption', key: 'refreshUsageMinutes', value: v ? undefined : 0 }),
-            [
-                apiBilling()
-                    ? "Run Claude Code's /usage in the background once an hour for the Tips tab. It uses no tokens and saves no session."
-                    : `While you're using Claude Code, run its /usage in the background every ${s.refreshUsageMinutes > 0 ? s.refreshUsageMinutes : 5} minutes to update the plan-limit figures, and right after a limit stops a session. When you aren't using it, every 30 minutes. It uses no tokens and saves no session.`,
-            ],
-        ),
-        !apiBilling() &&
+        !apiBilling() && h('p', { class: 'desc' }, 'Limit alerts, reminders and continuing automatically are on the Limits tab.'),
+    );
+}
+
+// The API prices per model, for Cost, Biggest requests and the estimates.
+function pricesSettings() {
+    return h('section', {}, h('h2', {}, 'API prices'), h('div', { class: 'group settings-group' }, pricesEditor()));
+}
+
+// The Settings tab's last section: features that are still a beta, each off until turned on here.
+function betaSettings() {
+    return h(
+        'section',
+        {},
+        h('h2', {}, 'Beta features'),
         h(
-            'label',
-            { class: 'setting text' },
-            h('span', { class: 'setting-label' }, 'Plan price per month (US$)'),
-            h('input', {
-                type: 'text',
-                inputmode: 'decimal',
-                value: s.planPrice > 0 ? String(s.planPrice) : '',
-                placeholder: planPlaceholder(),
-                onchange: (/** @type {any} */ e) => {
-                    // Empty: the plan's own price. Anything that isn't a number goes back to what was there.
-                    if (String(e.target.value).trim() === '') return vscode.postMessage({ type: 'setOption', key: 'planPrice', value: undefined });
-                    const v = typedNumber(e.target.value);
-                    if (v === null) e.target.value = s.planPrice > 0 ? String(s.planPrice) : '';
-                    else vscode.postMessage({ type: 'setOption', key: 'planPrice', value: v > 0 ? v : undefined });
-                },
-            }),
-            h(
-                'span',
-                { class: 'desc' },
-                "For the comparison in Models and API cost; with several accounts, what all their plans cost together. Leave it empty to use the plans' US monthly prices: Pro $20, Max 5x $100, Max 20x $200. Set it if you pay another price, for example billed yearly.",
+            'div',
+            { class: 'group settings-group' },
+            // Remote Control needs a Claude plan's sign-in: with API billing the switch is greyed and says why.
+            toggle(
+                h('span', {}, 'Remote Control tab', h('span', { class: 'beta-pill', title: BETA_TIP }, 'Beta')),
+                !apiBilling() && state.settings.remoteControlTab === true,
+                (v) => vscode.postMessage({ type: 'setOption', key: 'remoteControlTab', value: v || undefined }),
+                [
+                    apiBilling()
+                        ? 'Not available with API billing: Remote Control needs a Claude plan (Pro, Max, Ultra, Team or Enterprise) signed in through claude.ai, not an API key or a cloud provider.'
+                        : 'Show the RC tab after Usage: your chats of the last 30 days, with whether Remote Control is on, and a button that turns it on.',
+                ],
+                apiBilling(),
             ),
         ),
-        pricesEditor(),
-        toggle(
-            h('span', {}, 'Remote Control tab', h('span', { class: 'beta-pill', title: BETA_TIP }, 'Beta')),
-            !!state.remoteControl,
-            (v) => vscode.postMessage({ type: 'setOption', key: 'remoteControlTab', value: v || undefined }),
-            [
-                "Show the RC tab: your chats of the last 30 days, with whether Remote Control is on and a button that turns it on. It reads which Remote Control links are open from a part of Claude Code's files that isn't documented, so a Claude Code update can stop it working.",
-            ],
-        ),
-        ),
-        !apiBilling() && h('p', { class: 'desc' }, 'The settings for usage limits (continuing automatically, alerts and reminders) are on the Limits tab.'),
     );
 }
 
@@ -418,10 +513,10 @@ function pricesEditor() {
     return h(
         'div',
         { class: 'setting text' },
-        h('span', { class: 'setting-label' }, 'Prices (US$ per million tokens)'),
+        h('span', { class: 'setting-label' }, 'Model'),
         h(
             'select',
-            { class: 'period', onchange: (/** @type {any} */ e) => ((priceModel = e.target.value), remember(), render()) },
+            { class: 'period', 'aria-label': 'Model', onchange: (/** @type {any} */ e) => ((priceModel = e.target.value), remember(), render()) },
             ...models.map((k) => h('option', { value: k, selected: k === model }, `${p.names[k] || k}${changed(k) ? ' · changed' : ''}`)),
         ),
         h('div', { class: 'price-grid' }, ...PRICE_FIELDS.map(([f, label]) => field(f, label, entry[f], base?.[f]))),
@@ -444,7 +539,7 @@ function pricesEditor() {
         h(
             'span',
             { class: 'desc' },
-            `Filled in with Anthropic's list prices of ${p.asOf}. Change them to match your cloud provider's or a negotiated price; Cost, Biggest requests and the estimates use them. A change costs every reply again, which takes a few seconds. To add a model, use headroom.prices in settings.json.`,
+            `US dollars per million tokens, filled in with Anthropic's list prices of ${p.asOf}. Cost, Biggest requests and the estimates use them. Change them if you pay different prices, for example through a cloud provider. A change recalculates every reply, which takes a few seconds. To add a model, add it to headroom.prices in settings.json.`,
         ),
     );
 }
@@ -457,6 +552,9 @@ function whereOf(x) {
 
 // The plan price field's hint: the price Headroom uses when the field is empty.
 function planPlaceholder() {
+    // The plans' US prices added up, as the line above the field says.
+    const list = state.planPrices || [];
+    if (list.length > 0 && list.every((/** @type {any} */ p) => p.price !== null)) return String(list.reduce((/** @type {number} */ a, /** @type {any} */ p) => a + p.price, 0));
     const plan = state.usage.models && state.usage.models.plan;
     const name = state.usage.snapshot && state.usage.snapshot.plan;
     if (plan && plan.defaultPrice) return plan.count > 1 ? `${plan.defaultPrice} (${plan.name ?? `${plan.count} plans`})` : `${plan.defaultPrice} (${name} plan)`;
@@ -1287,8 +1385,8 @@ function spendSection(spend, days) {
             h(
                 'p',
                 { class: 'desc chart-note' },
-                'Each request\'s output counts toward what Claude did (a reply, or the tool it called). Its input counts toward what it received: your message, or the result of the tool called before. Cache reads (the conversation read again) count in neither. Click a day in the chart above to see that day, or a session below to see that session. ' +
-                    `Open MCP tools, Skills or Other tools to see each server, skill or tool, with ${apiBilling() ? 'what it cost' : 'what it would cost at API prices'}. A subagent's own tool calls count under Subagents.`,
+                'Output counts toward what Claude did (a reply or a tool call), input toward what it received (your message or a tool' + "'" + 's result). Cache reads count in neither. Click a day in the chart or a session below to narrow it down. ' +
+                    `Open MCP tools, Skills or Other tools to see each one and ${apiBilling() ? 'its cost' : 'its cost at API prices'}. Subagents' own tool calls count under Subagents.`,
             ),
             bySession,
         ),
@@ -1579,10 +1677,10 @@ function modelsSection(m) {
                 'p',
                 { class: 'desc chart-note' },
                 (m.customPrices
-                    ? `What these requests cost at the prices in Headroom's Prices setting (Anthropic's list prices of ${m.pricesAsOf}, with your changes).${apiBilling() ? '' : " Your plan doesn't charge per token, so this is the value of your use, not a bill."}`
+                    ? `What these requests cost at your prices (the Prices setting).${apiBilling() ? '' : " It's the value of your use, not a bill: your plan doesn't charge per token."}`
                     : apiBilling()
-                      ? `About what Anthropic bills for these requests, at its list prices of ${m.pricesAsOf}. Your invoice can differ: discounts, the Batch API, fast mode, data residency and cloud providers' own prices aren't counted. To use other prices, change the Prices setting.`
-                      : `What the same requests would cost on the Claude API, at Anthropic's list prices of ${m.pricesAsOf}. Your plan doesn't charge per token, so this is the value of your use, not a bill, and the comparison holds only if you'd use as much on the API.`) +
+                      ? `About what Anthropic bills, at its list prices of ${m.pricesAsOf}. Your invoice can differ (discounts, the Batch API, cloud providers' prices); the Prices setting takes your own.`
+                      : `What the same requests would cost on the Claude API, at Anthropic's list prices of ${m.pricesAsOf}. It's the value of your use, not a bill: your plan doesn't charge per token.`) +
                     (unpriced.length ? ` ${unpriced.map((/** @type {any} */ r) => r.name).join(', ')} ${unpriced.length === 1 ? 'has' : 'have'} no price here, so ${unpriced.length === 1 ? "it isn't" : "they aren't"} in the total.` : ''),
             ),
         ),
@@ -1806,6 +1904,14 @@ function rcSection(rc) {
         h(
             'div',
             { class: 'group' },
+            // On Team and Enterprise an Owner turns Remote Control on for the organization first; Headroom can't see
+            // that setting, so it says so.
+            teamPlan() &&
+                h(
+                    'p',
+                    { class: 'desc' },
+                    `On a ${teamPlan()} plan, an Owner has to turn on Remote Control in Claude Code's admin settings first. Until then, /remote-control says it isn't enabled.`,
+                ),
             !rc.readable &&
                 h(
                     'p',
@@ -1855,15 +1961,20 @@ function rcSection(rc) {
                 { class: 'desc chart-note' },
                 'Click a chat to open it in Claude Code. Remote Control lets you carry on with a chat from claude.ai or the Claude app while it runs here. Headroom can' +
                     "'" +
-                    't turn it on by itself: + Remote opens the chat with /remote-control typed in, and you press Enter. If the chat is open already, type /remote-control there. ' +
-                    BETA_TIP,
+                    't turn it on by itself: + Remote opens the chat with /remote-control typed in, and you press Enter. If the chat is open already, type /remote-control there.',
             ),
         ),
     );
 }
 
+// "Team" or "Enterprise" when the active account is on one, else null.
+function teamPlan() {
+    const active = (state.accounts || []).find((/** @type {any} */ a) => a.active);
+    return active && (active.plan === 'Team' || active.plan === 'Enterprise') ? active.plan : null;
+}
+
 const BETA_TIP =
-    "A beta: Headroom reads which links are open from a part of Claude Code's files that isn't documented, so a Claude Code update can stop this working. Turn the tab off in Settings.";
+    'A beta feature: it may change in a later version.';
 
 // ---- Claude Code's tips ----
 
@@ -2265,7 +2376,7 @@ function tabBar() {
     // The Limits tab doesn't exist with API billing.
     if (apiBilling()) tabs.splice(3, 1);
     // The RC tab, a beta, after Usage and only when it's turned on in Settings; a β in a blue circle marks it.
-    if (state.remoteControl) tabs.splice(1, 0, ['rc', h('span', {}, 'RC', h('span', { class: 'beta-mark', 'aria-hidden': 'true' }, 'β'))]);
+    if (state.remoteControl && !apiBilling()) tabs.splice(1, 0, ['rc', h('span', {}, 'RC', h('span', { class: 'beta-mark', 'aria-hidden': 'true' }, 'β'))]);
     return h(
         'nav',
         // Seven tabs need tighter spacing to stay on one line in a narrow sidebar.
@@ -2306,7 +2417,7 @@ function render() {
     // The Limits tab doesn't exist with API billing.
     if (tab === 'limits' && apiBilling()) tab = 'usage';
     // Nor the RC tab once it's turned off.
-    if (tab === 'rc' && !state.remoteControl) tab = 'usage';
+    if (tab === 'rc' && (!state.remoteControl || apiBilling())) tab = 'usage';
     if (tab === 'usage') body = usageTab();
     else if (tab === 'cache') body = [cacheSection(state.usage.caches || []), contextSection(state.usage.contexts || [])];
     else if (tab === 'limits')
@@ -2340,7 +2451,7 @@ function render() {
                     ),
                 ),
         ];
-    else body = [settingsSection(), usageSectionsSettings()];
+    else body = [...settingsSections(), usageSectionsSettings(), betaSettings()];
     // Every element is rebuilt, so the focused control would be lost (and a keyboard user's place with it): one with
     // a data-focus key gets the focus back on its new copy.
     // Only while the panel has the focus: restoring it otherwise could take it from wherever the user is typing.

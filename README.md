@@ -28,7 +28,7 @@ has six tabs, and a seventh in beta:
 - **[RC](#rc-beta)** (beta, shown once you turn it on in Settings): your chats of the last 30 days, with whether
   Remote Control is on.
 - **[Settings](#settings)** (the ⚙ at the end of the tab bar): billing, the usage refresh, your plan's price, each
-  model's prices, and which Usage sections show.
+  model's prices, which Usage sections show, and beta features.
 
 The panel remembers the open tab and the choices you make in it (periods, the session you narrowed to, the table
 view, a collapsed history, collapsed sections), also when you switch the sidebar to another view and back.
@@ -88,13 +88,13 @@ Headroom works out from Claude Code's sign-in how your use is paid for, and show
   like, in Claude Code's `settings.json`, the Claude Code extension's environment variables or VS Code's environment)
   counts as API billing. There's no Claude sign-in, so the Accounts tab names the provider instead of asking you to
   sign in, and no `/usage`, so Headroom doesn't run it and the Tips tab has no tips. **Cost** uses Anthropic's list
-  prices; your cloud provider's can differ, and you can set them in the **Prices** setting (see [Settings](#settings)). Model names as these providers write them (`us.anthropic.claude-sonnet-5-5`)
+  prices; your cloud provider's can differ, and you can set them in Settings' [API prices](#api-prices). Model names as these providers write them (`us.anthropic.claude-sonnet-5-5`)
   count as the models they are.
 
 <img src="docs/screenshots/cost-api.png" width="340" alt="The Cost section with API billing">
 
-If Headroom gets it wrong, for example when you're signed in to a plan but Claude Code uses an API key, set
-**Billing** in Settings.
+Settings shows what Headroom found under [Plan and billing](#plan-and-billing). If it's wrong, for example when you're
+signed in to a plan but Claude Code uses an API key, click **Change** beside **Billing**.
 
 ## Usage
 
@@ -145,7 +145,7 @@ Pictured at the top of this page.
   reached at about 3:05", or on to the reset. Hover the chart for the % used at any time.
 
   Both estimates weigh each reply by what it would cost on the Claude API, at its own model's price (see
-  **Models and API cost**, and **Prices** in Settings). On Opus 5.5, for example, output costs 5× an input token, a write to the 1-hour cache 2×
+  **Models and API cost**, and [API prices](#api-prices) in Settings). On Opus 5.5, for example, output costs 5× an input token, a write to the 1-hour cache 2×
   and a cache read 0.05×. The cost of your use so far in the window, against the percentage used, gives the cost of
   1% of the limit. Hover the estimate's text for how it was worked out. Switching model changes both estimates.
 - **Weekly forecast.** One day's pace swings a lot: a busy evening projects running out, and a quiet night projects
@@ -233,10 +233,11 @@ cache writes, output and input; cache reads are usually the biggest part, becaus
 conversation. Each model has a row with its requests and cost, and says when subagents made most of them. Your plan
 doesn't charge per token, so this is the value of your use, not a bill. To give it a scale, a line compares it with
 your plan's price, for example "About $120 a month at this rate: 6.0× what your Pro plan costs ($20)". The plan
-price is its US monthly price (Pro $20, Max 5x $100, Max 20x $200) unless you set your own (see Settings). The
+price is its US monthly price (Pro $20, Max 5x $100, Max 20x $200), with several accounts all their plans added up,
+unless you set your own ([Plan price](#plan-and-billing) in Settings). The
 prices are Anthropic's list prices of 3 November 2026, and the section says so; a model Headroom has no price for
 shows "price unknown" and isn't in the total. To use other prices, for example your cloud provider's, change them
-in **Prices** in Settings; the section then says it uses your prices.
+in [API prices](#api-prices) in Settings; the section then says it uses your prices.
 
 ### Biggest requests
 
@@ -265,7 +266,7 @@ Usage credits that is when Claude Code last checked your usage with Anthropic. F
 tab it is your latest Claude Code reply on this PC.
 
 Plan limits, Usage credits and the Tips tab also show a small timer beside it, for example **↻ 4:08**: the time until
-Headroom's next background `/usage` run updates them (see **Refresh usage figures** in Settings). It reads
+Headroom's next background `/usage` run updates them (see [Usage figures](#usage-figures) in Settings). It reads
 **↻ soon** once the run is due, since the check runs once a minute, and **↻ updating…** while the run is going. Claude
 Code also updates the figures itself while it's running, so they can change before the timer runs out. The token
 sections have no timer: they update within a second of each reply.
@@ -526,9 +527,14 @@ The terminal's `claude` keeps using whatever folder that terminal has.
 
 <img src="docs/screenshots/remote-control.png" width="340" alt="The RC tab: the last 30 days' chats, most recent first, with Remote Control on or a button to turn it on">
 
+Remote Control works on every Claude plan (Pro, Max, Ultra, Team and Enterprise) signed in through claude.ai. It
+doesn't work with an API key, through Amazon Bedrock, Google Cloud or Microsoft Foundry, or through a gateway, so
+Headroom doesn't offer the tab with API billing. On Team and Enterprise an Owner has to turn Remote Control on in
+Claude Code's admin settings first, and the tab says so.
+
 Your chats of the last 30 days, most recent first: each one's title, project, model and when it last replied. Click a
 chat to open it in Claude Code. The tab is a beta and is off until you turn on **Remote Control tab** in
-[Settings](#settings); the tab bar then shows **RC**, with a β in a blue circle, after **Usage**.
+[Settings](#beta-features) (**Beta features**); the tab bar then shows **RC**, with a β in a blue circle, after **Usage**.
 
 **● Remote** marks a chat with Remote Control on, so you can go on with it from claude.ai or the Claude app. A chat
 counts as on while Claude Code's file for it names a Remote Control link and the Claude process that holds the link
@@ -548,37 +554,56 @@ chats have Remote Control on and hides the buttons, rather than guessing.
 
 ## Settings
 
-<img src="docs/screenshots/settings.png" width="340" alt="Settings tab">
+The Settings tab is in five sections. The settings for usage limits (alerts, reminders and continuing automatically)
+are on the [Limits](#limit-settings) tab.
 
-- **Billing** (`headroom.billing`): Automatic (the default), A Claude plan, or API billing. See
-  [Plans and API billing](#plans-and-api-billing).
-- **Refresh usage figures** (`headroom.refreshUsageMinutes`, 5 by default, 0 for off; called **Refresh usage tips**
-  with API billing). Claude Code saves the plan-limit figures only when it checks your usage, about every half hour.
-  While you're using Claude Code, the dashboard keeps them at most 5 minutes behind; when you haven't used it since
-  the last check, it checks every 30 minutes, enough to catch use on claude.ai or another device. To do that it runs
-  Claude Code's own `/usage` in the background (`claude -p /usage --no-session-persistence`, from your home folder,
-  with no window). Claude Code answers `/usage` itself: it fetches the figures from Anthropic and saves them, without
-  sending anything to the model. So it uses no tokens and saves no session. Only one VS Code window runs it at a time.
-  While it runs, Plan limits says "Updating…".
+### Plan and billing
 
-  It also runs:
-  - as soon as a limit stops a session (at most once a minute), so the figures catch up with the limit;
-  - at least once an hour, for the **Tips** tab and the sign-in warning;
-  - while the sign-in banner shows, soon after `~/.claude.json` changes (at most every 5 minutes), so the banner goes
-    once you've signed in again.
-- **Plan price per month** (`headroom.planPrice`). What your plan costs a month in US dollars, for the comparison
-  in **Models and API cost**; with several accounts, what all their plans cost together. Empty (0) uses the plans'
-  US monthly prices.
-- **Prices** (`headroom.prices`). What each model costs per million tokens, in US dollars: input, output, writes to
-  the 5-minute and 1-hour cache, and cache reads, plus Haiku 5.5's higher price for a prompt over 100K tokens. It
-  comes filled in with Anthropic's list prices of 3 Nov 2026, which **Cost** (**Models and API cost** on a plan),
-  **Biggest requests** and the estimates use. Pick a model and change its figures to match your cloud provider's or
-  a negotiated price: a changed figure is outlined, the model is marked "changed" in the list, and **Back to list
-  prices** or **Reset all prices** undoes it. Only the changed models are saved, so later list-price updates still
-  reach the rest. To add a model, add it by its id to `headroom.prices` in settings.json; Bedrock's and Vertex's
-  spellings of an id count as the same model. A change reads the session files again to cost every reply, which
-  takes a few seconds.
-- **Remote Control tab** (`headroom.remoteControlTab`, off by default): shows the [RC](#rc-beta) tab, a beta.
+<img src="docs/screenshots/settings.png" width="340" alt="Settings: Plan and billing, with the billing and plan price Headroom found">
+
+Both show what Headroom found, with **Change** for when it's wrong.
+
+- **Billing** (`headroom.billing`), for example "Claude Pro plan, from your Claude Code sign-in". **Change** offers
+  Automatic (the default), A Claude plan, or API billing. Change it only if Headroom got it wrong, for example when
+  you use an API key while still signed in to a plan. See [Plans and API billing](#plans-and-api-billing).
+- **Plan price** (`headroom.planPrice`), for example "$40 a month: 2 Pro plans (Main and Work) at $20 each": with
+  several accounts, all their plans added up. Headroom uses it only for the comparison in **Models and API cost**.
+  **Change** opens a field for the price you really pay, for example billed yearly; empty (0) goes back to the US
+  list prices. For a plan with no known price (Team, Enterprise) the field shows at once.
+
+### Usage figures
+
+<img src="docs/screenshots/usage-figures.png" width="340" alt="Settings: Usage figures, with the Refresh usage figures switch">
+
+**Refresh usage figures** (`headroom.refreshUsageMinutes`, 5 by default, 0 for off; called **Refresh usage tips**
+with API billing). Claude Code saves the plan-limit figures only when it checks your usage, about every half hour.
+While you're using Claude Code, the dashboard keeps them at most 5 minutes behind; when you haven't used it since the
+last check, it checks every 30 minutes, enough to catch use on claude.ai or another device. To do that it runs Claude
+Code's own `/usage` in the background (`claude -p /usage --no-session-persistence`, from your home folder, with no
+window). Claude Code answers `/usage` itself: it fetches the figures from Anthropic and saves them, without sending
+anything to the model. So it uses no tokens and saves no session. Only one VS Code window runs it at a time. While it
+runs, Plan limits says "Updating…".
+
+It also runs:
+- as soon as a limit stops a session (at most once a minute), so the figures catch up with the limit;
+- at least once an hour, for the **Tips** tab and the sign-in warning;
+- while the sign-in banner shows, soon after `~/.claude.json` changes (at most every 5 minutes), so the banner goes
+  once you've signed in again.
+
+Through Amazon Bedrock, Vertex AI or Foundry there's nothing to fetch, and the section says so.
+
+### API prices
+
+<img src="docs/screenshots/api-prices.png" width="340" alt="Settings: API prices for one model, per million tokens">
+
+**Prices** (`headroom.prices`): what each model costs per million tokens, in US dollars: input, output, writes to the
+5-minute and 1-hour cache, and cache reads, plus Haiku 5.5's higher price for a prompt over 100K tokens. It comes
+filled in with Anthropic's list prices of 3 Nov 2026, which **Cost** (**Models and API cost** on a plan), **Biggest
+requests** and the estimates use. Pick a model and change its figures to match your cloud provider's or a negotiated
+price: a changed figure is outlined, the model is marked "changed" in the list, and **Back to list prices** or
+**Reset all prices** undoes it. Only the changed models are saved, so later list-price updates still reach the rest.
+To add a model, add it by its id to `headroom.prices` in settings.json; Bedrock's and Vertex's spellings of an id
+count as the same model. A change reads the session files again to cost every reply, which takes a few seconds.
 
 ### Usage sections
 
@@ -589,6 +614,13 @@ Which sections the Usage tab shows, and their order (`headroom.usageSections`: t
 ↑ and ↓. Hidden sections are listed after the shown ones. **Reset to default** brings back the default set and order.
 Plan limits and Usage credits show only with a Claude plan, whatever you choose. Hiding a section only hides it: limit
 alerts and the status bar countdowns go on as before.
+
+### Beta features
+
+<img src="docs/screenshots/beta-features.png" width="340" alt="Settings: Beta features, with the Remote Control tab switch">
+
+- **Remote Control tab** (`headroom.remoteControlTab`, off by default): shows the [RC](#rc-beta) tab after **Usage**.
+  Remote Control needs a Claude plan, so with API billing the switch is greyed out and the tab doesn't show.
 
 ### Other settings
 
@@ -694,10 +726,12 @@ Helper scripts in `tools/`. The two that read your Claude Code files only read t
 - `scan-test.js` runs the scanner over your session files outside VS Code and prints every limit it finds.
 - `real-check.js` prints what each tab would show from your real files (the limits and their estimates, the forecast,
   cost per model, biggest requests, caches, context windows, the Limits tab and the alerts), and how long the scan
-  and the view take. `node tools/real-check.js usage` (or `cache`, `limits`) prints one tab.
+  and the view take. `node tools/real-check.js usage` (or `cache`, `limits`, `rc`) prints one tab.
 - `screenshot.ps1` redraws the screenshots in `docs/screenshots/`, one per section of this README, from the sample
   data in `tools/preview.html`. It needs Chrome or Edge. The preview takes `?tab=`, `?section=` (which sections of the
-  tab to show), `&banner=on`, `?billing=api`, `?provider=bedrock`, `?prices=custom` (with `&priceModel=<id>` for the Settings tab's prices editor) and `?theme=light`. The notifications and the status bar are VS Code's
+  tab to show), `&banner=on`, `?billing=api`, `?provider=bedrock`, `?prices=custom` (with `&priceModel=<id>` for the Settings tab's prices editor), `&change=billing,plan-price` (those
+  Settings controls opened, as **Change** does), `&rc=on` (the RC tab; `&rc=unknown` as when its links can't be read)
+  and `?theme=light`. The notifications and the status bar are VS Code's
   own, so `tools/notifications.html` draws them with Headroom's texts (`?shot=alert`, `alert-switch`, `continued`,
   `reminder` or `statusbar`).
 - `readme-preview.js` renders this README to a local page with the screenshots in place, to check the layout before

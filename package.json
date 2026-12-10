@@ -137,7 +137,7 @@
         "headroom.remoteControlTab": {
           "type": "boolean",
           "default": false,
-          "markdownDescription": "Beta: show the **RC** tab, which lists your chats of the last 30 days with whether Remote Control is on, and a button that turns it on. It reads which Remote Control links are open from a part of `~/.claude.json` that Claude Code doesn't document, so a Claude Code update can stop it working."
+          "markdownDescription": "Beta: show the **RC** tab after Usage: your chats of the last 30 days, with whether Remote Control is on, and a button that turns it on. Remote Control needs a Claude plan (Pro, Max, Ultra, Team or Enterprise), so the tab doesn't show with API billing."
         },
         "headroom.usageSections": {
           "type": "array",

@@ -238,6 +238,14 @@ code {
     cursor: pointer;
 }
 
+.setting.disabled {
+    cursor: default;
+}
+
+.setting.disabled .setting-label {
+    opacity: 0.6;
+}
+
 .setting input[type='checkbox'] {
     margin: 2px 0 0;
     accent-color: var(--vscode-button-background);
@@ -985,6 +993,23 @@ body.vscode-light {
 
 /* Sessions aren't kinds of work: their bars stay neutral, so none reads as "reloads". */
 .spend-bar.session-bar { background: var(--kind-other); }
+
+/* Settings that show what Headroom found, with a Change link that opens the control. */
+.setting.text .found {
+    line-height: 1.4;
+}
+
+/* Change sits in the sentence, like a link. */
+.setting.text .found button.link {
+    margin: 0;
+    padding: 0 2px;
+    font: inherit;
+    cursor: pointer;
+}
+
+.setting.text .found button.link:hover {
+    text-decoration: underline;
+}
 
 /* ---- RC (beta) ---- */
 /* "Beta" beside the RC tab's heading and its switch in Settings: an outlined pill, quieter than the account's. */

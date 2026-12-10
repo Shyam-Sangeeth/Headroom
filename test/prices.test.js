@@ -96,8 +96,21 @@ test("the plan's price: its US price, or the setting", () => {
     assert.deepEqual(modelsView(files, buckets, snap, 0, now, ['Max 5x']).plan, { name: 'Pro + Max 5x', count: 2, price: 120, fromSetting: false, defaultPrice: 120 });
     assert.equal(modelsView(files, buckets, snap, 0, now, ['Team']).plan, null, 'one plan without a known price: no sum');
     assert.equal(modelsView(files, buckets, snap, 50, now, ['Team']).plan.price, 50, 'the setting is the total');
+    assert.deepEqual(modelsView(files, buckets, null, 0, now, [], 'Pro').plan, { name: 'Pro', count: 1, price: 20, fromSetting: false, defaultPrice: 20 }, "no saved figures yet: the sign-in's plan");
     assert.deepEqual(v.periods.map((p) => p.key), ['today', 'week', 'month']);
     assert.equal(v.periods[1].cost, 1);
     // The files go back 10 days: the 30-day period covers only those.
     assert.ok(Math.abs(v.periods[2].coveredMs - 10 * DAY) < 60_000);
+});
+
+test('planPricesOf and remoteControlAvailable: the Settings tab\'s plan list, and when the RC tab can show', () => {
+    const { planPricesOf, remoteControlAvailable } = require('../out/usageView');
+    assert.deepEqual(planPricesOf([{ name: 'Main', plan: 'Pro' }, { name: 'Work', plan: 'Team' }, { name: 'Old', plan: null }]), [
+        { name: 'Main', plan: 'Pro', price: 20 },
+        { name: 'Work', plan: 'Team', price: null },
+        { name: 'Old', plan: null, price: null },
+    ]);
+    assert.equal(remoteControlAvailable(true, 'plan'), true);
+    assert.equal(remoteControlAvailable(true, 'api'), false, 'Remote Control needs a Claude plan sign-in');
+    assert.equal(remoteControlAvailable(false, 'plan'), false);
 });

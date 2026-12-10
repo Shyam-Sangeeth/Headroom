@@ -17,7 +17,7 @@ import { readUsageReport, reportPath } from './usageReport';
 import { activeStops, cacheStates, chatList, DAY, ownedBy } from './usageMath';
 import { processStarts } from './processStart';
 import { autoContinued, continuedDueAt, continuedText, RunningChat, runningChats, switchBlockedText, findLimit, limitHistory, pausedLimits, pausedStatus, REMIND_LATE_MS, reminderDueAt, reminderDueNow, reminderText, samePath, ViewLimit } from './limitList';
-import { alertNotice, cacheWarning, collapsedSections, lastReplyAt, limitAlerts, limitsView, usageSections, usageView } from './usageView';
+import { alertNotice, cacheWarning, collapsedSections, lastReplyAt, limitAlerts, limitsView, planPricesOf, remoteControlAvailable, usageSections, usageView } from './usageView';
 import { OnceMarkers } from './onceMarkers';
 import { copyOldStorage, forgetHookRestore, hookRestoreDue, noteHookedFolders, OLD_EXTENSION_ID, oldCopyOnDisk } from './oldCopy';
 import { configFileOf, defaultClaudeHome, setActiveConfigDir } from './claudeDir';
@@ -524,12 +524,22 @@ class Dashboard {
         // Every other signed-in account's plan, also those sharing Main's chats (their replies are in the cost too).
         // An account through a cloud provider bills through it: an old Claude sign-in there isn't a plan you pay for.
         const others = list.filter((a) => !a.active && a.signedIn && !a.provider);
+        const active = list.find((a) => a.active);
+        // Each read once: billing() reads ~/.claude.json and settings.json, and allFiles copies every file's record.
+        const bill = billing();
+        const provider = activeProvider();
+        const all = this.allFiles(list);
+        // The plan the comparison uses: the saved figures' (as modelsView), else the account's sign-in.
+        const activePlan = snap?.plan ?? active?.plan ?? null;
         return {
-            billing: billing(),
+            billing: bill,
             billingSetting: c.get<string>('billing', 'auto'),
-            provider: activeProvider(),
+            // The plans the plan price adds up, each with its US price, for the Settings tab's "$40 a month: 2 Pro plans
+            // (Main and Work) at $20 each". The same plans as the comparison in Models and API cost.
+            planPrices: planPricesOf([...(active ? [{ name: active.name, plan: activePlan }] : []), ...others]),
+            provider,
             // Through a cloud provider /usage doesn't run: a report from before (its tips, a sign-in warning) would stay.
-            usage: usageView(this.allFiles(list), snap, activeProvider() ? null : readUsageReport(this.runtime.storageDir), os.homedir(), Date.now(), planPrice(), files, others.map((a) => a.plan), contextWindows(list)),
+            usage: usageView(all, snap, provider ? null : readUsageReport(this.runtime.storageDir), os.homedir(), Date.now(), planPrice(), files, others.map((a) => a.plan), contextWindows(list), activePlan),
             paused: this.paused(),
             history: this.history(list, Date.now() - historyDays() * DAY),
             historyDays: historyDays(),
@@ -558,10 +568,13 @@ class Dashboard {
                 planPrice: planPrice(),
                 reminderDelaySeconds: c.get<number>('reminderDelaySeconds', 120),
                 continueMessage: c.get<string>('continueMessage', 'Continue'),
+                remoteControlTab: c.get<boolean>('remoteControlTab', false),
             },
             // The RC tab (beta, headroom.remoteControlTab): the last 30 days' chats with whether Remote Control is on.
             // Off, Headroom doesn't read the links at all.
-            remoteControl: c.get<boolean>('remoteControlTab', false) ? this.remoteControl(list) : null,
+            // Remote Control needs a Claude plan's sign-in: with API billing (an API key, a cloud provider) there's none,
+            // so the tab stays away whatever the setting says (from Claude Code's docs, 2026-12-11).
+            remoteControl: remoteControlAvailable(c.get<boolean>('remoteControlTab', false), bill) ? this.remoteControl(list, all) : null,
             // The Usage tab's sections to show, in order (headroom.usageSections), and the ones collapsed to a summary.
             usageSections: usageSections(c.get('usageSections')),
             collapsedSections: collapsedSections(this.ctx.globalState.get(COLLAPSED_KEY)),
@@ -570,9 +583,9 @@ class Dashboard {
 
     // Every account's Remote Control links still held by a running Claude process; when any account's can't be read
     // (Claude Code keeps them another way now), the tab says it can't tell rather than showing every chat as off.
-    private remoteControl(list: AccountView[]) {
+    private remoteControl(list: AccountView[], all: SessionFile[]) {
         const live = this.liveLinks(list);
-        return { readable: live !== null, chats: chatList(this.allFiles(list), os.homedir(), live, Date.now()) };
+        return { readable: live !== null, chats: chatList(all, os.homedir(), live, Date.now()) };
     }
 
     // Each account's file's last answer, kept for when the file can't be read (Claude Code writing it): showing every
@@ -580,49 +593,64 @@ class Dashboard {
     private linksByFile = new Map<string, Set<string> | null>();
     // Whether a link's pid is still the process that made it: `pid:procStart` → the answer and when it was checked.
     private sameProcessChecks = new Map<string, { same: boolean; at: number }>();
-    private sameProcessPending = new Set<string>();
+    private sameProcessRunning = false;
     private liveLinksKey = '';
 
     private liveLinks(list: AccountView[]): Set<string> | null {
+        // Links whose process needs checking, gathered over every account and checked in one PowerShell run.
+        const wanted = new Map<string, [number, string]>();
         const found = list.map((a) => {
             const file = configFileOf(a.configDir);
             try {
-                const links = remoteControlLinks(file, undefined, undefined, (pid, procStart) => this.sameProcess(pid, procStart));
+                const links = remoteControlLinks(file, undefined, undefined, (pid, procStart) => this.sameProcess(pid, procStart, wanted));
                 this.linksByFile.set(file, links);
                 return links;
             } catch {
                 return this.linksByFile.get(file) ?? new Set<string>();
             }
         });
+        this.checkProcesses(wanted);
         const live = found.some((l) => l === null) ? null : new Set(found.flatMap((l) => [...l!]));
         this.liveLinksKey = live === null ? 'unknown' : [...live].sort().join(',');
         return live;
     }
 
-    // Known, or undefined while a check runs (Windows only; elsewhere always undefined). An answer is checked again
-    // after 5 minutes: a process that ended and gave its pid to another in the meantime would fool a lasting answer.
-    private sameProcess(pid: number, procStart: string): boolean | undefined {
+    // Known, or undefined until a check answers (Windows only; elsewhere always undefined, and the boot time decides).
+    // An answer is checked again after 5 minutes: a process that ended and gave its pid to another in the meantime
+    // would fool a lasting answer. Until the new answer comes, the old one stands.
+    private sameProcess(pid: number, procStart: string, wanted: Map<string, [number, string]>): boolean | undefined {
         if (process.platform !== 'win32') return undefined;
         const key = `${pid}:${procStart}`;
         const known = this.sameProcessChecks.get(key);
-        if (known && Date.now() - known.at < 5 * 60_000) return known.same;
-        if (!this.sameProcessPending.has(key)) {
-            this.sameProcessPending.add(key);
-            void processStarts([pid]).then((starts) => {
-                this.sameProcessPending.delete(key);
-                const same = starts.get(pid) === procStart;
-                const changed = known?.same !== same;
-                this.sameProcessChecks.set(key, { same, at: Date.now() });
-                if (changed) this.refresh();
-            });
-        }
+        if (!known || Date.now() - known.at >= 5 * 60_000) wanted.set(key, [pid, procStart]);
         return known?.same;
+    }
+
+    // One PowerShell run for every link that needs it, one run at a time. A run that fails caches nothing, so the links
+    // keep their last answer (or the boot-time rule) and are tried again next time.
+    private checkProcesses(wanted: Map<string, [number, string]>): void {
+        if (wanted.size === 0 || this.sameProcessRunning) return;
+        this.sameProcessRunning = true;
+        void processStarts([...wanted.values()].map(([pid]) => pid)).then((starts) => {
+            this.sameProcessRunning = false;
+            if (!starts) return;
+            const now = Date.now();
+            let changed = false;
+            for (const [key, [pid, procStart]] of wanted) {
+                const same = starts.get(pid) === procStart;
+                if (this.sameProcessChecks.get(key)?.same !== same) changed = true;
+                this.sameProcessChecks.set(key, { same, at: now });
+            }
+            // Answers for links that have gone (their entries left ~/.claude.json) aren't needed again.
+            for (const [key, v] of this.sameProcessChecks) if (now - v.at > 30 * 60_000) this.sameProcessChecks.delete(key);
+            if (changed) this.refresh();
+        });
     }
 
     // A Claude process that was killed writes nothing, so no file change shows its link has gone: every 30 seconds,
     // while the RC tab is on and showing, the links are worked out again and the panel updated when they changed.
     private recheckLinks(): void {
-        if (!this.runtime || !this.view?.visible || !config().get<boolean>('remoteControlTab', false)) return;
+        if (!this.runtime || !this.view?.visible || !remoteControlAvailable(config().get<boolean>('remoteControlTab', false), billing())) return;
         const before = this.liveLinksKey;
         this.liveLinks(accounts());
         if (this.liveLinksKey !== before) this.refresh();
