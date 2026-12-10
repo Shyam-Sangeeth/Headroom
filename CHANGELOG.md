@@ -4,8 +4,59 @@
 
 ### Added
 
-- **Chats** on the Usage tab: every chat, most recent first, with whether Remote Control is on. Click a chat to open
-  it; **+ Remote** opens a chat with `/remote-control` typed in, so pressing Enter turns it on. (#22)
+- **Usage sections:** show or hide each Usage section, move it up or down, and collapse it to a one-line summary,
+  from the ⋯ on its heading or **Usage sections** in Settings (`headroom.usageSections`). By default every section
+  shows, as before. Collapsed sections stay collapsed after VS Code restarts. (#24)
+- **Where tokens went:** MCP tools, Skills and Other tools open to list each server, skill or tool, with its tokens
+  and what they would cost at API prices, cache reads left out like the tokens. Until now only a tooltip showed them:
+  the five largest, by tokens. (#26)
+- **RC tab (beta),** off until you turn on **Remote Control tab** in Settings (`headroom.remoteControlTab`): your
+  chats of the last 30 days, with whether Remote Control is on. Click a chat to open it; **+ Remote** opens a chat
+  with `/remote-control` typed in, so pressing Enter turns it on. It's a beta because Claude Code doesn't document
+  where it keeps its open links, so an update can stop it working. (#22)
+
+### Fixed
+
+- **Tokens:** a reply whose tool call had an input object containing the marker text of an account or compaction
+  record (for example an MCP tool's `"type": "session-owner"` argument) was taken for that record, and its tokens,
+  cost and model weren't counted. Session files are read again once.
+
+## 0.4.5
+
+### Added
+
+- **Prices** in the Settings tab (`headroom.prices`): each model's prices per million tokens, filled in with
+  Anthropic's list prices, for Cost, Biggest requests and the estimates. Pick a model and change its figures to match
+  a cloud provider's or a negotiated price; changed figures are outlined and can be put back. Only changed models are
+  saved. A model can be added in settings.json. A change costs every reply again.
+
+### Fixed
+
+- **Context windows** measured every conversation against its model's full window (1M on most models), so with a
+  smaller auto-compact window set, a conversation that `/context` showed as 12% full showed as 6%. Headroom now uses
+  the same window as Claude Code: `CLAUDE_CODE_AUTO_COMPACT_WINDOW` (from Claude Code's settings, the Claude Code
+  extension's environment variables or VS Code's environment), else the `autoCompactWindow` setting for the model or
+  for all models, but never more than the model's own window. Each account's conversations go by that account's
+  settings, and a value of the variable Claude Code wouldn't accept leaves the settings in charge. (#30)
+- **Claude Code through Amazon Bedrock, Google Vertex AI or Microsoft Foundry:** the Accounts tab said "Not signed
+  in" and offered to sign in, and Headroom ran Claude Code's `/usage` every hour for tips that need a Claude sign-in.
+  Such an account now counts as API billing, its card names the provider, `/usage` doesn't run, and the Tips tab says
+  why it has no tips. Switching to such an account no longer says it isn't signed in, its chats keep counting when
+  another account is active, and tips or a sign-in banner left from an earlier Claude sign-in go away. (#31)
+- The plan price field read a decimal comma as nothing: "17,99" became $1,799 a month. It now takes "17,99" and
+  "17.99" alike, and puts back what was there for anything that isn't a number. (#33)
+- Models named the way Amazon Bedrock and Google Vertex AI name them (`us.anthropic.claude-sonnet-5-5`,
+  `anthropic.claude-haiku-5-5-20261101-v1:0`, `claude-sonnet-5-5@20261101`) and with a `[1m]` suffix are now known
+  models (GovCloud's `us-gov.` too), with their prices, names and context windows, instead of "price unknown".
+  Session files are read again once after the update, so replies scanned before are costed at the right model's
+  prices. (#32)
+
+### For developers
+
+- `tools/preview.html` takes `?provider=bedrock` (Claude Code through Amazon Bedrock), `?prices=custom` and
+  `&priceModel=<id>`.
+- The environment Claude Code runs with, the context window and the provider are worked out in modules the tests
+  load (`provider.ts`, `contextWindow.ts`), with tests; 135 in all.
 
 ## 0.4.4
 

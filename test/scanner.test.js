@@ -7,7 +7,7 @@ const path = require('path');
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'headroom-test-'));
 process.env.CLAUDE_CONFIG_DIR = dir;
-const { Scanner, kindOfTool, tokensOf, topOf, modelsOf, readLines } = require('../out/scanner');
+const { Scanner, kindOfTool, kindsOf, tokensOf, topOf, modelsOf, readLines } = require('../out/scanner');
 const { Readable } = require('stream');
 
 test.after(() => fs.rmSync(dir, { recursive: true, force: true }));
@@ -189,6 +189,18 @@ test('remote: the latest bridge-session record says which Remote Control link th
     assert.equal(await get('rc-off', [bridge('cse_a'), typed(0, 'hi'), reply(1, 'r1', [{ type: 'text', text: 'ok' }], u), bridge('')]), null, 'turned off, or the chat closed');
 });
 
+test("a record's marker text inside another record (a tool call's input) doesn't hide that record", async () => {
+    // JSON.stringify writes the tool's input object unescaped, so its "type":"bridge-session" is the marker's very text.
+    const call = (type) => [{ type: 'tool_use', id: 't1', name: 'mcp__notes__save', input: { type, note: 'x' } }];
+    const get = async (name, type) => (await scan({ [name]: [typed(0, 'hi'), reply(1, 'm1', call(type), usage(1000, 50, 0, 0))] })).find((f) => path.basename(f.file) === `${name}.jsonl`);
+    for (const type of ['bridge-session', 'session-owner']) {
+        const f = await get(`marker-${type}`, type);
+        assert.equal(f.context, 1000, `${type}: the reply is read`);
+        assert.equal(f.remote ?? null, null, `${type}: no Remote Control link`);
+        assert.equal(f.owners?.length ?? 0, 0, `${type}: no owner`);
+    }
+});
+
 test('sorts tools into kinds', () => {
     assert.equal(kindOfTool('Read', {}), 'read');
     assert.equal(kindOfTool('Grep', {}), 'read');
@@ -196,6 +208,24 @@ test('sorts tools into kinds', () => {
     assert.equal(kindOfTool('Bash', {}), 'shell');
     assert.equal(kindOfTool('mcp__rea__open_binary', {}), 'mcp:rea');
     assert.equal(kindOfTool('Skill', { skill: 'dataviz' }), 'skill:dataviz');
+});
+
+test("a kind's dollars leave out its cache reads, as its tokens do", async () => {
+    const all = await scan({
+        mcpCost: [
+            typed(0, 'look it up'),
+            reply(1, 'm1', [{ type: 'tool_use', name: 'mcp__github__search', input: {} }], usage(10, 100, 0, 0)),
+            // Fed by the MCP result: 1,000 input and 2,000 cache writes are the result's; the 500,000 cache reads are
+            // the conversation read again.
+            reply(2, 'm2', [{ type: 'text', text: 'found it' }], usage(1000, 50, 2000, 500000)),
+        ],
+    });
+    const f = all.find((x) => x.sessionId === 'mcpCost');
+    const mcp = Object.values(kindsOf(f)).reduce((a, ks) => (ks['mcp:github'] ? a.map((v, i) => v + ks['mcp:github'][i]) : a), [0, 0, 0, 0, 0, 0]);
+    assert.deepEqual(mcp.slice(0, 4), [1000, 100, 2000, 500000]);
+    // Opus 5.5: m1's output 100 x $20, then m2's input 1,000 x $4 and 1-hour writes 2,000 x $8, per million. The
+    // reads (500,000 x $0.20 = $0.10) aren't in it.
+    assert.ok(Math.abs(mcp[5] - 0.022) < 1e-9, `cost ${mcp[5]}`);
 });
 
 test('readLines: complete lines only, and how far a failed read got', async () => {

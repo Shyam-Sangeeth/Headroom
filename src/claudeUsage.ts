@@ -1,4 +1,5 @@
 import * as fs from 'fs';
+import * as os from 'os';
 import { claudeConfigFile } from './claudeDir';
 
 // The plan-limit figures Claude Code itself keeps in its config file (~/.claude.json, "cachedUsageUtilization"):
@@ -104,12 +105,15 @@ export function readAccount(file?: string): Account {
     return { billing: 'api', plan: null, email, signedIn, accountUuid };
 }
 
-// The Remote Control links whose Claude process is still running. Claude Code keeps each link it holds open in
-// ~/.claude.json's replBridgePlaceholders ({ <bridgeSessionId>: { pid, ... } }), with the process that holds it (seen
-// on 2026-12-10, Claude Code 2.1.341: the two entries were the two chats with Remote Control on, and their pids two
-// running claude processes). A chat's own file says which link it has (SessionFile.remote), but a process that was
-// killed never writes the empty record that ends it, so the process has to be running too.
-export function remoteControlLinks(file?: string, alive: (pid: number) => boolean = processAlive): Set<string> {
+// The Remote Control links whose Claude process is still running, or null when Claude Code keeps them in a form this
+// doesn't know (then the RC tab says it can't tell). Claude Code keeps each link it holds open in ~/.claude.json's
+// replBridgePlaceholders ({ <bridgeSessionId>: { pid, procStart, createdAt, usedAt, ... } }), with the process that
+// holds it (seen on 2026-12-10, Claude Code 2.1.341: the two entries were the two chats with Remote Control on, and their
+// pids two running claude processes; createdAt is in ms and matches procStart, the process's start). This field isn't
+// documented, so the RC tab is a beta. A chat's own file says which link it has (SessionFile.remote), but a process that
+// was killed never writes the empty record that ends it, so the process has to be running too. And a link made before
+// the computer last started is left over from a crash: its pid may belong to another program by now.
+export function remoteControlLinks(file?: string, alive: (pid: number) => boolean = processAlive, bootAt = Date.now() - os.uptime() * 1000): Set<string> | null {
     const out = new Set<string>();
     let cfg: any;
     try {
@@ -118,9 +122,16 @@ export function remoteControlLinks(file?: string, alive: (pid: number) => boolea
         return out;
     }
     const links = cfg?.replBridgePlaceholders;
-    if (!links || typeof links !== 'object') return out;
-    for (const [id, v] of Object.entries<any>(links)) {
-        if (typeof v?.pid === 'number' && alive(v.pid)) out.add(id);
+    if (links === undefined || links === null) return out;
+    if (typeof links !== 'object' || Array.isArray(links)) return null;
+    const entries = Object.entries<any>(links);
+    // Entries without a pid: the form changed.
+    if (entries.length > 0 && entries.every(([, v]) => typeof v?.pid !== 'number')) return null;
+    for (const [id, v] of entries) {
+        if (typeof v?.pid !== 'number') continue;
+        // A minute's leeway: the boot time comes from the uptime, which isn't exact.
+        if (typeof v.createdAt === 'number' && v.createdAt < bootAt - 60_000) continue;
+        if (alive(v.pid)) out.add(id);
     }
     return out;
 }

@@ -1,7 +1,7 @@
 // The Usage tab's estimates, the limit-reached view, the stops in force, and the alert keys.
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { windowView, activeStops, limitWindowKey, weeklyForecast, ownedBy, ownerAt, chatList, HOUR, DAY, WEEK } = require('../out/usageMath');
+const { windowView, activeStops, limitWindowKey, weeklyForecast, ownedBy, ownerAt, HOUR, DAY, WEEK, chatList, CHAT_DAYS } = require('../out/usageMath');
 const { BUCKET_MS, costOf } = require('../out/scanner');
 
 const MIN = 60_000;
@@ -234,20 +234,52 @@ test("the weekly window uses the forecast instead of the last day's pace when as
     assert.ok(Math.abs(v.forecast.high.at(-1)[1] - v.forecast.low.at(-1)[1]) < 1);
 });
 
-test('chatList: every chat once, most recent first, Remote Control on only while its link is live', () => {
+test('spendByKind: each MCP server and skill with its tokens and cost, in its group', () => {
+    const { spendByKind } = require('../out/usageMath');
+    const { KIND_BUCKET_MS } = require('../out/scanner');
+    const block = 10 * KIND_BUCKET_MS;
+    // [input, output, cache writes, cache reads, replies, cost]
+    const file = {
+        kind: 'session', sessionId: 's', pending: null,
+        kinds: {
+            [block]: {
+                'mcp:github': [100, 50, 0, 1000, 1, 0.5],
+                'mcp:claude_ai_Linear': [10, 5, 0, 0, 1, 0.1],
+                'skill:pdf': [20, 0, 0, 0, 0, 0.2],
+                shell: [300, 0, 0, 0, 0, 1],
+            },
+            [block + KIND_BUCKET_MS]: { 'mcp:github': [50, 0, 0, 0, 0, 0.25] },
+        },
+    };
+    const kinds = spendByKind([file], block, block + 2 * KIND_BUCKET_MS);
+    const mcp = kinds.find((k) => k.key === 'mcp');
+    assert.equal(mcp.used, 215);
+    assert.ok(Math.abs(mcp.cost - 0.85) < 1e-9);
+    assert.equal(mcp.cacheReads, 1000);
+    assert.deepEqual(mcp.items.map((i) => [i.name, i.used]), [['github', 200], ['claude_ai_Linear', 15]], 'largest first, both blocks added');
+    assert.ok(Math.abs(mcp.items[0].cost - 0.75) < 1e-9);
+    assert.deepEqual(kinds.find((k) => k.key === 'skills').items, [{ name: 'pdf', used: 20, cost: 0.2 }]);
+    assert.deepEqual(kinds.find((k) => k.key === 'shell').items, [], 'a kind without items');
+    assert.deepEqual(spendByKind([file], block + KIND_BUCKET_MS, block + 2 * KIND_BUCKET_MS).find((k) => k.key === 'mcp').items.map((i) => i.name), ['github'], 'only the period');
+});
+
+test('chatList: the last 30 days, every chat once, most recent first, a live link on one chat only', () => {
+    const NOW = 100 * DAY;
     const chat = (o) => ({ kind: 'session', sessionId: 's', file: 'x', lastAt: 0, mtimeMs: 0, aiTitle: null, customTitle: null, lastPrompt: null, lastModel: null, cwds: {}, ...o });
     const files = [
-        chat({ sessionId: 'old', lastAt: 1000, aiTitle: 'Old chat', remote: 'cse_dead' }),
-        chat({ sessionId: 'new', lastAt: 5000, customTitle: 'New chat', remote: 'cse_live', cwds: { 'c:/p/app': [3, 'C:/p/App'] } }),
-        chat({ sessionId: 'new', lastAt: 5000, account: 'Work' }), // the same chat through another account's scanner
-        chat({ sessionId: 'empty', mtimeMs: 3000 }),                // no reply yet: its file's time
-        { ...chat({ sessionId: 'new', lastAt: 9000 }), kind: 'subagent' },
+        chat({ sessionId: 'old', lastAt: NOW - 2 * DAY, aiTitle: 'Old chat', remote: 'cse_dead' }),
+        chat({ sessionId: 'new', lastAt: NOW - HOUR, customTitle: 'New chat', remote: 'cse_live', cwds: { 'c:/p/app': [3, 'C:/p/App'] } }),
+        chat({ sessionId: 'new', lastAt: NOW - HOUR, account: 'Work' }), // the same chat through another account's scanner
+        chat({ sessionId: 'empty', mtimeMs: NOW - DAY }), // no reply yet: its file's time
+        chat({ sessionId: 'resumed', lastAt: NOW - 3 * DAY, remote: 'cse_live' }), // an older chat naming the same link
+        chat({ sessionId: 'ancient', lastAt: NOW - (CHAT_DAYS + 1) * DAY, remote: 'cse_live' }),
+        { ...chat({ sessionId: 'new', lastAt: NOW }), kind: 'subagent' },
     ];
-    const rows = chatList(files, 'C:/home', new Set(['cse_live']));
-    assert.deepEqual(rows.map((r) => r.id), ['new', 'empty', 'old']);
+    const rows = chatList(files, 'C:/home', new Set(['cse_live']), NOW);
+    assert.deepEqual(rows.map((r) => r.id), ['new', 'empty', 'old', 'resumed'], 'not the one from 31 days ago');
     assert.equal(rows[0].title, 'New chat');
     assert.equal(rows[0].project, 'App');
-    assert.equal(rows[0].remote, true);
-    assert.equal(rows[2].remote, false, "a link whose Claude process isn't running");
+    assert.deepEqual(rows.map((r) => r.remote), [true, false, false, false], "a dead link is off, and a live one is the newest chat's");
     assert.equal(rows[1].title, 'Untitled session');
+    assert.deepEqual(chatList(files, 'C:/home', null, NOW).map((r) => r.remote), [null, null, null, null], "links that can't be read: unknown");
 });

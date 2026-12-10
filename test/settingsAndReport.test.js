@@ -183,10 +183,26 @@ test("the background /usage run's schedule, which the countdowns show", () => {
 test('remoteControlLinks: the links in replBridgePlaceholders whose Claude process is running', () => {
     const file = path.join(dir, 'rc.claude.json');
     fs.writeFileSync(file, JSON.stringify({ replBridgePlaceholders: { cse_live: { pid: 11, createdAt: 1 }, cse_dead: { pid: 22 }, cse_bad: {} } }));
-    assert.deepEqual([...remoteControlLinks(file, (pid) => pid === 11)], ['cse_live']);
+    assert.deepEqual([...remoteControlLinks(file, (pid) => pid === 11, 0)], ['cse_live']);
     fs.writeFileSync(file, JSON.stringify({ replBridgePlaceholders: { cse_gone: { pid: 2147483000 } } }));
     assert.deepEqual([...remoteControlLinks(file)], [], 'by default it checks the real processes: no such pid');
     fs.writeFileSync(file, JSON.stringify({ replBridgePlaceholders: { cse_me: { pid: process.pid } } }));
     assert.deepEqual([...remoteControlLinks(file)], ['cse_me'], 'this test is running');
     assert.deepEqual([...remoteControlLinks(path.join(dir, 'missing.json'))], [], 'no file');
+    fs.writeFileSync(file, JSON.stringify({ other: 1 }));
+    assert.deepEqual([...remoteControlLinks(file)], [], 'no links recorded');
+});
+
+test('remoteControlLinks: a link made before the computer started is a leftover, and an unknown form is null', () => {
+    const file = path.join(dir, 'rc2.claude.json');
+    const boot = 1_000_000_000;
+    const alive = () => true;
+    fs.writeFileSync(file, JSON.stringify({ replBridgePlaceholders: { cse_old: { pid: 11, createdAt: boot - 3_600_000 }, cse_new: { pid: 12, createdAt: boot + 5000 }, cse_nodate: { pid: 13 } } }));
+    assert.deepEqual([...remoteControlLinks(file, alive, boot)].sort(), ['cse_new', 'cse_nodate'], 'its pid may be another program by now');
+    fs.writeFileSync(file, JSON.stringify({ replBridgePlaceholders: { cse_a: { process: { id: 11 } } } }));
+    assert.equal(remoteControlLinks(file, alive, boot), null, 'entries without a pid: the form changed');
+    fs.writeFileSync(file, JSON.stringify({ replBridgePlaceholders: ['cse_a'] }));
+    assert.equal(remoteControlLinks(file, alive, boot), null, 'not an object');
+    fs.writeFileSync(file, JSON.stringify({ replBridgePlaceholders: {} }));
+    assert.deepEqual([...remoteControlLinks(file, alive, boot)], [], 'none open');
 });

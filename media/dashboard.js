@@ -29,7 +29,7 @@ window.addEventListener('message', (e) => {
     if (e.data && e.data.type === 'state') {
         state = e.data.state;
         redraw();
-    } else if (e.data && e.data.type === 'showTab' && ['usage', 'cache', 'tips', 'limits', 'accounts', 'settings'].includes(e.data.tab)) {
+    } else if (e.data && e.data.type === 'showTab' && ['usage', 'cache', 'tips', 'limits', 'accounts', 'rc', 'settings'].includes(e.data.tab)) {
         // From a status bar item: the cache countdown opens the Cache tab, the reset countdown the Limits tab.
         selectTab(e.data.tab);
     }
@@ -310,9 +310,11 @@ function settingsSection() {
             h(
                 'span',
                 { class: 'desc' },
-                "How your Claude Code use is paid for. Automatic reads it from Claude Code's sign-in. A Claude plan (Pro, Max, Team, Enterprise) has usage limits and no charge per token; API billing charges per token and has no usage limits, so Headroom then hides the plan limits and the Limits tab, and shows what you're billed.",
+                "How your Claude Code use is paid for. Automatic reads it from Claude Code's sign-in, and counts Claude Code through Amazon Bedrock, Google Vertex AI or Microsoft Foundry as API billing. A Claude plan (Pro, Max, Team, Enterprise) has usage limits and no charge per token; API billing charges per token and has no usage limits, so Headroom then hides the plan limits and the Limits tab, and shows what you're billed.",
             ),
         ),
+        // Through a cloud provider (Amazon Bedrock and the like) there's no /usage to run.
+        !state.provider &&
         toggle(
             apiBilling() ? 'Refresh usage tips' : 'Refresh usage figures',
             s.refreshUsageMinutes > 0,
@@ -335,8 +337,11 @@ function settingsSection() {
                 value: s.planPrice > 0 ? String(s.planPrice) : '',
                 placeholder: planPlaceholder(),
                 onchange: (/** @type {any} */ e) => {
-                    const v = parseFloat(String(e.target.value).replace(/[^0-9.]/g, ''));
-                    vscode.postMessage({ type: 'setOption', key: 'planPrice', value: v > 0 ? v : undefined });
+                    // Empty: the plan's own price. Anything that isn't a number goes back to what was there.
+                    if (String(e.target.value).trim() === '') return vscode.postMessage({ type: 'setOption', key: 'planPrice', value: undefined });
+                    const v = typedNumber(e.target.value);
+                    if (v === null) e.target.value = s.planPrice > 0 ? String(s.planPrice) : '';
+                    else vscode.postMessage({ type: 'setOption', key: 'planPrice', value: v > 0 ? v : undefined });
                 },
             }),
             h(
@@ -345,8 +350,102 @@ function settingsSection() {
                 "For the comparison in Models and API cost; with several accounts, what all their plans cost together. Leave it empty to use the plans' US monthly prices: Pro $20, Max 5x $100, Max 20x $200. Set it if you pay another price, for example billed yearly.",
             ),
         ),
+        pricesEditor(),
+        toggle(
+            h('span', {}, 'Remote Control tab', h('span', { class: 'beta-pill', title: BETA_TIP }, 'Beta')),
+            !!state.remoteControl,
+            (v) => vscode.postMessage({ type: 'setOption', key: 'remoteControlTab', value: v || undefined }),
+            [
+                "Show the RC tab: your chats of the last 30 days, with whether Remote Control is on and a button that turns it on. It reads which Remote Control links are open from a part of Claude Code's files that isn't documented, so a Claude Code update can stop it working.",
+            ],
+        ),
         ),
         !apiBilling() && h('p', { class: 'desc' }, 'The settings for usage limits (continuing automatically, alerts and reminders) are on the Limits tab.'),
+    );
+}
+
+// The model the prices editor shows, kept like the panel's other choices (it starts at the model used most).
+/** @type {string | null} */
+let priceModel = typeof saved.priceModel === 'string' ? saved.priceModel : null;
+
+// A number as typed: "2.5", "2,5" (a decimal comma), " $20 "; null for anything else, such as "-3" or "2.5.1".
+/** @param {string} text */
+function typedNumber(text) {
+    const t = String(text).trim().replace(/^\$\s*/, '').replace(',', '.');
+    return /^(\d+(\.\d*)?|\.\d+)$/.test(t) ? parseFloat(t) : null;
+}
+
+const PRICE_FIELDS = [
+    ['input', 'Input'],
+    ['output', 'Output'],
+    ['cacheWrite5m', 'Cache write, 5 minutes'],
+    ['cacheWrite1h', 'Cache write, 1 hour'],
+    ['cacheRead', 'Cache read'],
+];
+
+// headroom.prices in the Settings tab: one model at a time, its prices per million tokens filled in, each change saved
+// at once; a model whose prices differ from the list prices is marked, with a way back.
+function pricesEditor() {
+    const p = state.settings.prices;
+    if (!p) return null;
+    const models = Object.keys(p.models);
+    const used = (state.usage.models?.periods?.[0]?.rows || []).map((/** @type {any} */ r) => r.model).find((/** @type {string} */ k) => models.includes(k));
+    if (!priceModel || !models.includes(priceModel)) priceModel = used ?? models[0];
+    const model = /** @type {string} */ (priceModel);
+    const changed = (/** @type {string} */ k) => JSON.stringify(p.models[k]) !== JSON.stringify(p.builtIn[k]);
+    const anyChanged = models.some(changed);
+    const entry = p.models[model];
+    const base = p.builtIn[model];
+    /** @param {string} field @param {string} label @param {number} value @param {number | undefined} listed */
+    const field = (field, label, value, listed) =>
+        h(
+            'label',
+            { class: 'price-field' },
+            h('span', {}, label),
+            h('input', {
+                type: 'text',
+                inputmode: 'decimal',
+                value: String(value),
+                class: listed !== undefined && listed !== value ? 'changed' : '',
+                title: listed !== undefined && listed !== value ? `List price: $${listed}` : '',
+                onchange: (/** @type {any} */ e) => {
+                    const v = typedNumber(e.target.value);
+                    if (v !== null) vscode.postMessage({ type: 'setPrice', model, field, value: v });
+                    else e.target.value = String(value);
+                },
+            }),
+        );
+    return h(
+        'div',
+        { class: 'setting text' },
+        h('span', { class: 'setting-label' }, 'Prices (US$ per million tokens)'),
+        h(
+            'select',
+            { class: 'period', onchange: (/** @type {any} */ e) => ((priceModel = e.target.value), remember(), render()) },
+            ...models.map((k) => h('option', { value: k, selected: k === model }, `${p.names[k] || k}${changed(k) ? ' · changed' : ''}`)),
+        ),
+        h('div', { class: 'price-grid' }, ...PRICE_FIELDS.map(([f, label]) => field(f, label, entry[f], base?.[f]))),
+        entry.longPrompt
+            ? h(
+                  'div',
+                  {},
+                  h('div', { class: 'meta' }, `For a prompt over ${Math.round(entry.longPrompt.over / 1000)}K tokens`),
+                  h('div', { class: 'price-grid' }, ...PRICE_FIELDS.map(([f, label]) => field(`longPrompt.${f}`, label, entry.longPrompt[f], base?.longPrompt?.[f]))),
+              )
+            : null,
+        changed(model) || anyChanged
+            ? h(
+                  'div',
+                  { class: 'actions' },
+                  changed(model) ? h('button', { onclick: () => vscode.postMessage({ type: 'resetPrice', model }) }, base ? 'Back to list prices' : 'Remove this model') : null,
+                  anyChanged ? h('button', { class: 'link', onclick: () => vscode.postMessage({ type: 'resetPrice' }) }, 'Reset all prices') : null,
+              )
+            : null,
+        h(
+            'span',
+            { class: 'desc' },
+            `Filled in with Anthropic's list prices of ${p.asOf}. Change them to match your cloud provider's or a negotiated price; Cost, Biggest requests and the estimates use them. A change costs every reply again, which takes a few seconds. To add a model, use headroom.prices in settings.json.`,
+        ),
     );
 }
 
@@ -947,6 +1046,20 @@ let spendSession = typeof saved.spendSession === 'string' ? saved.spendSession :
 // resolved to its index in render(), or the 7 days when it's no longer among them.
 /** @type {number | null} */
 let spendDayStart = typeof saved.spendDay === 'number' ? saved.spendDay : null;
+// The kinds whose rows are open to show each MCP server, skill or tool in them (keys of KINDS).
+/** @type {string[]} */
+let spendOpen = Array.isArray(saved.spendOpen) ? saved.spendOpen : [];
+
+// An item's name as people know it: claude.ai's connectors are MCP servers named claude_ai_<Name>.
+/** @param {string} key @param {string} name */
+function itemName(key, name) {
+    if (key === 'mcp' && name.startsWith('claude_ai_')) return `claude.ai ${name.slice(10).replace(/_/g, ' ')}`;
+    return name;
+}
+
+// What a kind's items are called, for the toggle's spoken label.
+/** @type {Record<string, string>} */
+const ITEM_KINDS = { mcp: 'MCP servers', skills: 'skills', tools: 'tools' };
 
 /** @type {Record<string, [string, string]>} each kind of work: its name and what it covers */
 const KINDS = {
@@ -972,6 +1085,11 @@ const KINDS = {
  */
 function totalOf(kinds) {
     return kinds.reduce((/** @type {number} */ a, /** @type {any} */ k) => a + k.used, 0);
+}
+
+// "at your prices" when the Prices setting changes a model, as Models and API cost says.
+function spendPrices() {
+    return state && state.usage && state.usage.models && state.usage.models.customPrices ? 'at your prices' : 'at API prices';
 }
 
 /**
@@ -1086,14 +1204,34 @@ function spendSection(spend, days) {
                 : h(
                       'div',
                       { class: 'spend-list' },
-                      ...kinds.map((/** @type {any} */ k) => {
+                      ...kinds.flatMap((/** @type {any} */ k) => {
                           const [name, about] = KINDS[k.key] ?? [k.key, ''];
                           const bar = h('div', { class: `spend-bar kind-${k.key}` });
                           bar.style.width = `${Math.max(1, (k.used / max) * 100)}%`;
+                          // MCP tools, skills and other tools open to show each server, skill or tool in them.
+                          const items = k.items || [];
+                          const open = items.length > 0 && spendOpen.includes(k.key);
+                          // A click anywhere on the row opens it (the tooltip says so); the button is for the keyboard,
+                          // and its click reaches the row too.
+                          const label =
+                              items.length > 0
+                                  ? h(
+                                        'button',
+                                        {
+                                            class: 'spend-toggle',
+                                            'data-focus': `spend-${k.key}`,
+                                            'aria-expanded': String(open),
+                                            'aria-label': `${name}: ${open ? 'hide' : 'show'} each of its ${items.length} ${ITEM_KINDS[k.key] ?? 'items'}`,
+                                        },
+                                        h('span', { class: 'spend-chevron', 'aria-hidden': 'true' }, open ? '▾' : '▸'),
+                                        name,
+                                        h('span', { class: 'quiet' }, ` (${items.length})`),
+                                    )
+                                  : h('span', {}, name);
                           const row = h(
                               'div',
-                              { class: 'spend-row', tabindex: 0 },
-                              h('div', { class: 'meter-head' }, h('span', {}, name), h('span', { class: 'spend-figure' }, `${compact(k.used)} · ${pct((k.used / total) * 100)}`)),
+                              { class: 'spend-row', tabindex: items.length > 0 ? undefined : 0 },
+                              h('div', { class: 'meter-head' }, label, h('span', { class: 'spend-figure' }, `${compact(k.used)} · ${pct((k.used / total) * 100)}`)),
                               bar,
                           );
                           const tip = (/** @type {MouseEvent} */ e) =>
@@ -1101,18 +1239,56 @@ function spendSection(spend, days) {
                                   h('div', { class: 'tip-title' }, `${full(k.used)} tokens`),
                                   h('div', {}, name),
                                   h('div', { class: 'tip-sub' }, about),
-                                  ...k.items.slice(0, 5).map((/** @type {any} */ it) => h('div', { class: 'tip-sub' }, `${it.name}: ${full(it.used)}`)),
-                                  h('div', { class: 'tip-sub' }, `Cache reads: ${full(k.cacheReads)} (not counted in the total)`),
+                                  typeof k.cost === 'number' && h('div', { class: 'tip-sub' }, `${usd(k.cost)} ${spendPrices()}`),
+                                  h('div', { class: 'tip-sub' }, `Cache reads: ${full(k.cacheReads)} (not counted in the tokens or the cost)`),
+                                  items.length > 0 && h('div', { class: 'tip-sub' }, open ? 'Click to hide each one.' : `Click to see each of the ${items.length}.`),
                               ]);
                           row.addEventListener('mousemove', tip);
                           row.addEventListener('mouseleave', hideTip);
-                          return row;
+                          if (items.length > 0) {
+                              row.classList.add('opens');
+                              row.addEventListener('click', () => {
+                                  spendOpen = open ? spendOpen.filter((x) => x !== k.key) : [...spendOpen, k.key];
+                                  render();
+                              });
+                          }
+                          if (!open) return [row];
+                          const top = items[0].used || 1;
+                          const list = h(
+                              'div',
+                              { class: 'spend-items', role: 'list', 'aria-label': `${name}: each of its ${ITEM_KINDS[k.key] ?? 'items'}` },
+                              ...items.map((/** @type {any} */ it) => {
+                                  const shown = itemName(k.key, it.name);
+                                  const itemBar = h('div', { class: `spend-bar item kind-${k.key}` });
+                                  itemBar.style.width = `${Math.max(1, (it.used / top) * 100)}%`;
+                                  const cost = typeof it.cost === 'number' ? ` · ${usd(it.cost)}` : '';
+                                  const el = h(
+                                      'div',
+                                      { class: 'spend-item', role: 'listitem', tabindex: 0, 'aria-label': `${shown}: ${compact(it.used)} tokens, ${pct((it.used / total) * 100)}${cost}` },
+                                      h('div', { class: 'meter-head' }, h('span', { class: 'session-title' }, shown), h('span', { class: 'spend-figure' }, `${compact(it.used)}${cost}`)),
+                                      itemBar,
+                                  );
+                                  el.addEventListener('mousemove', (e) =>
+                                      showTip(/** @type {MouseEvent} */ (e), [
+                                          h('div', { class: 'tip-title' }, `${full(it.used)} tokens · ${pct((it.used / total) * 100)} of ${chosen ? 'the session' : 'the period'}`),
+                                          h('div', {}, shown),
+                                          shown !== it.name && h('div', { class: 'tip-sub' }, it.name),
+                                          typeof it.cost === 'number' && h('div', { class: 'tip-sub' }, `${usd(it.cost)} ${spendPrices()}, from each request's own model`),
+                                          h('div', { class: 'tip-sub' }, `${pct((it.used / k.used) * 100)} of ${name}`),
+                                      ]),
+                                  );
+                                  el.addEventListener('mouseleave', hideTip);
+                                  return el;
+                              }),
+                          );
+                          return [row, list];
                       }),
                   ),
             h(
                 'p',
                 { class: 'desc chart-note' },
-                'Each request\'s output counts toward what Claude did (a reply, or the tool it called). Its input counts toward what it received: your message, or the result of the tool called before. Click a day in the chart above to see that day, or a session below to see that session.',
+                'Each request\'s output counts toward what Claude did (a reply, or the tool it called). Its input counts toward what it received: your message, or the result of the tool called before. Cache reads (the conversation read again) count in neither. Click a day in the chart above to see that day, or a session below to see that session. ' +
+                    `Open MCP tools, Skills or Other tools to see each server, skill or tool, with ${apiBilling() ? 'what it cost' : 'what it would cost at API prices'}. A subagent's own tool calls count under Subagents.`,
             ),
             bySession,
         ),
@@ -1357,7 +1533,7 @@ function modelsSection(m) {
             ...(p.rows.length === 0
                 ? [h('p', { class: 'empty' }, 'No requests in this period.')]
                 : [
-                      h('div', { class: 'meter-detail' }, `at Claude API list prices · ${full(p.requests)} requests`),
+                      h('div', { class: 'meter-detail' }, `${m.customPrices ? 'at your prices' : 'at Claude API list prices'} · ${full(p.requests)} requests`),
                       compare,
                       partsTotal > 0 && stack,
                       partsTotal > 0 &&
@@ -1402,9 +1578,11 @@ function modelsSection(m) {
             h(
                 'p',
                 { class: 'desc chart-note' },
-                (apiBilling()
-                    ? `About what Anthropic bills for these requests, at its list prices of ${m.pricesAsOf}. Your invoice can differ: discounts, the Batch API, fast mode, data residency and cloud providers' own prices aren't counted.`
-                    : `What the same requests would cost on the Claude API, at Anthropic's list prices of ${m.pricesAsOf}. Your plan doesn't charge per token, so this is the value of your use, not a bill, and the comparison holds only if you'd use as much on the API.`) +
+                (m.customPrices
+                    ? `What these requests cost at the prices in Headroom's Prices setting (Anthropic's list prices of ${m.pricesAsOf}, with your changes).${apiBilling() ? '' : " Your plan doesn't charge per token, so this is the value of your use, not a bill."}`
+                    : apiBilling()
+                      ? `About what Anthropic bills for these requests, at its list prices of ${m.pricesAsOf}. Your invoice can differ: discounts, the Batch API, fast mode, data residency and cloud providers' own prices aren't counted. To use other prices, change the Prices setting.`
+                      : `What the same requests would cost on the Claude API, at Anthropic's list prices of ${m.pricesAsOf}. Your plan doesn't charge per token, so this is the value of your use, not a bill, and the comparison holds only if you'd use as much on the API.`) +
                     (unpriced.length ? ` ${unpriced.map((/** @type {any} */ r) => r.name).join(', ')} ${unpriced.length === 1 ? 'has' : 'have'} no price here, so ${unpriced.length === 1 ? "it isn't" : "they aren't"} in the total.` : ''),
             ),
         ),
@@ -1611,30 +1789,33 @@ function contextSection(contexts) {
     );
 }
 
-// ---- Chats ----
+// ---- RC (beta) ----
 
-// How many chats the Chats section shows before "Show all".
-const CHATS_SHOWN = 10;
-let chatsAll = saved.chatsAll === true;
-
-// Every chat, most recent first, with whether Remote Control is on. A chat without it gets a button that opens it with
-// the panel's /remote-control typed in: only the panel can turn it on, so the user presses Enter there.
-/** @param {any[] | undefined} chats */
-function chatsSection(chats) {
-    if (!chats) return null;
-    const shown = chatsAll ? chats : chats.slice(0, CHATS_SHOWN);
-    const remote = chats.filter((c) => c.remote).length;
+// The RC tab, a beta (headroom.remoteControlTab): the last 30 days' chats, most recent first, with whether Remote
+// Control is on. A chat without it gets a button that opens it with the panel's /remote-control typed in: only the
+// panel can turn it on, so the user presses Enter there. Off chats only: on a chat that has it, the command turns it off.
+/** @param {{ readable: boolean, chats: any[] }} rc */
+function rcSection(rc) {
+    const chats = rc.chats;
+    const on = chats.filter((c) => c.remote === true).length;
     const open = (/** @type {any} */ c) => vscode.postMessage({ type: 'openSession', sessionId: c.id });
     return h(
         'section',
         {},
-        sectionHead('Chats', lastReply(), REPLY_TIP),
+        h('h2', { class: 'section-head' }, h('span', {}, 'Remote Control', h('span', { class: 'beta-pill', title: BETA_TIP }, 'Beta'))),
         h(
             'div',
             { class: 'group' },
-            chats.length === 0 ? h('p', { class: 'empty' }, 'No chats yet.') : null,
-            chats.length > 0 && h('p', { class: 'meter-detail' }, `${chats.length} ${chats.length === 1 ? 'chat' : 'chats'}${remote ? ` · Remote Control on in ${remote}` : ''}`),
-            ...shown.map((c) =>
+            !rc.readable &&
+                h(
+                    'p',
+                    { class: 'hook-state warn' },
+                    "Headroom can't tell which chats have Remote Control on: this version of Claude Code keeps its links in a form Headroom doesn't know. Type /remote-control in a chat to turn it on or off.",
+                ),
+            chats.length === 0
+                ? h('p', { class: 'empty' }, 'No chats in the last 30 days.')
+                : h('p', { class: 'meter-detail' }, `${chats.length} ${chats.length === 1 ? 'chat' : 'chats'} in the last 30 days${on ? ` · Remote Control on in ${on}` : ''}`),
+            ...chats.map((c) =>
                 h(
                     'div',
                     { class: 'chat-row' },
@@ -1644,6 +1825,7 @@ function chatsSection(chats) {
                             class: 'chat-main',
                             tabindex: 0,
                             role: 'button',
+                            'data-focus': `chat-${c.id}`,
                             title: 'Open this chat in Claude Code',
                             onclick: () => open(c),
                             onkeydown: (/** @type {KeyboardEvent} */ e) => (e.key === 'Enter' || e.key === ' ') && (e.preventDefault(), open(c)),
@@ -1651,35 +1833,37 @@ function chatsSection(chats) {
                         h('div', { class: 'session-title' }, c.title),
                         h('div', { class: 'session-project' }, `${whereOf(c)}${c.model ? ` · ${c.model}` : ''} · ${when(c.lastAt)}`),
                     ),
-                    c.remote
+                    c.remote === true
                         ? h('span', { class: 'remote-on', title: 'Remote Control is on: you can carry on with this chat from claude.ai or the Claude app.' }, '● Remote')
-                        : h(
-                              'button',
-                              {
-                                  class: 'remote-add',
-                                  title: 'Opens this chat in Claude Code with /remote-control typed in. Press Enter there to turn Remote Control on.',
-                                  'aria-label': `Turn on Remote Control for ${c.title}`,
-                                  onclick: () => vscode.postMessage({ type: 'remoteControl', sessionId: c.id }),
-                              },
-                              '+ Remote',
-                          ),
+                        : c.remote === false
+                          ? h(
+                                'button',
+                                {
+                                    class: 'remote-add',
+                                    'data-focus': `remote-${c.id}`,
+                                    title: 'Opens this chat in Claude Code with /remote-control typed in. Press Enter there to turn Remote Control on.',
+                                    'aria-label': `Turn on Remote Control for ${c.title}`,
+                                    onclick: () => vscode.postMessage({ type: 'remoteControl', sessionId: c.id }),
+                                },
+                                '+ Remote',
+                            )
+                          : null,
                 ),
             ),
-            chats.length > CHATS_SHOWN &&
-                h(
-                    'div',
-                    { class: 'actions' },
-                    h('button', { class: 'link', onclick: () => ((chatsAll = !chatsAll), render()) }, chatsAll ? 'Show fewer' : `Show all ${chats.length}`),
-                ),
-            chats.length > 0 &&
-                h(
-                    'p',
-                    { class: 'desc chart-note' },
-                    'Click a chat to open it in Claude Code. Remote Control lets you carry on with a chat from claude.ai or the Claude app while it runs here. Headroom can' + "'" + 't turn it on by itself: + Remote opens the chat with /remote-control typed in, and you press Enter. If the chat is open already, type /remote-control there.',
-                ),
+            h(
+                'p',
+                { class: 'desc chart-note' },
+                'Click a chat to open it in Claude Code. Remote Control lets you carry on with a chat from claude.ai or the Claude app while it runs here. Headroom can' +
+                    "'" +
+                    't turn it on by itself: + Remote opens the chat with /remote-control typed in, and you press Enter. If the chat is open already, type /remote-control there. ' +
+                    BETA_TIP,
+            ),
         ),
     );
 }
+
+const BETA_TIP =
+    "A beta: Headroom reads which links are open from a part of Claude Code's files that isn't documented, so a Claude Code update can stop this working. Turn the tab off in Settings.";
 
 // ---- Claude Code's tips ----
 
@@ -1746,39 +1930,318 @@ function signInBanner() {
     );
 }
 
-function usageTab() {
-    const snap = state.usage.snapshot;
-    if (apiBilling()) {
-        return [tokensSection(state.usage.days), spendSection(state.usage.spend, state.usage.days), modelsSection(state.usage.models), biggestSection(state.usage.biggest), chatsSection(state.usage.chats)];
+// ---- The Usage tab's sections ----
+
+// Every Usage section in its default order, with its name and whether it needs a Claude plan. The keys are the
+// headroom.usageSections setting's (USAGE_SECTIONS in usageView.ts).
+const USAGE_SECTIONS = ['limits', 'credits', 'tokens', 'spend', 'models', 'biggest'];
+const DEFAULT_SECTIONS = ['limits', 'credits', 'tokens', 'spend', 'models', 'biggest'];
+/** @type {Record<string, string>} */
+const SECTION_NAMES = {
+    limits: 'Plan limits',
+    credits: 'Usage credits',
+    tokens: 'Tokens used',
+    spend: 'Where tokens went',
+    models: 'Models and API cost',
+    biggest: 'Biggest requests',
+};
+const PLAN_ONLY = ['limits', 'credits'];
+
+/** @param {string} key */
+function sectionName(key) {
+    return key === 'models' && apiBilling() ? 'Cost' : SECTION_NAMES[key];
+}
+
+// The sections to show, in order. Without the extension's list (the preview), all of them.
+function shownSections() {
+    return Array.isArray(state.usageSections) ? state.usageSections : USAGE_SECTIONS;
+}
+
+/** @param {string} key */
+function isCollapsed(key) {
+    return Array.isArray(state.collapsedSections) && state.collapsedSections.includes(key);
+}
+
+// The section whose ⋯ menu is open, if any.
+/** @type {string | null} */
+let sectionMenu = null;
+
+// Saves the shown sections (in order) and shows the change at once, before the extension posts it back.
+/** @param {string[] | undefined} list */
+function setSections(list) {
+    state.usageSections = list ?? DEFAULT_SECTIONS;
+    vscode.postMessage({ type: 'setUsageSections', value: list });
+    render();
+}
+
+// Sends the whole list, so two quick clicks can't undo each other in the extension.
+/** @param {string} key */
+function toggleCollapsed(key) {
+    const was = Array.isArray(state.collapsedSections) ? state.collapsedSections : [];
+    state.collapsedSections = isCollapsed(key) ? was.filter((/** @type {string} */ k) => k !== key) : [...was, key];
+    vscode.postMessage({ type: 'setCollapsed', value: state.collapsedSections });
+    render();
+}
+
+// Swaps a section with the next one up or down among `among`: the sections the Usage tab draws, so a move from its
+// ⋯ menu passes over ones that aren't drawn (Plan limits with API billing, Usage credits without credits) instead of
+// seeming to do nothing.
+/** @param {string} key @param {number} by -1 up, 1 down @param {string[]} among */
+function moveSection(key, by, among) {
+    const list = [...shownSections()];
+    const at = among.indexOf(key);
+    const other = among[at + by];
+    if (at < 0 || other === undefined) return;
+    const i = list.indexOf(key);
+    const j = list.indexOf(other);
+    if (i < 0 || j < 0) return;
+    [list[i], list[j]] = [list[j], list[i]];
+    setSections(list);
+}
+
+// The ⋯ menu closes on a click elsewhere or Esc.
+document.addEventListener('click', (e) => {
+    if (sectionMenu === null || /** @type {HTMLElement} */ (e.target).closest('.section-menu, .section-more')) return;
+    sectionMenu = null;
+    render();
+});
+document.addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape' || sectionMenu === null) return;
+    sectionMenu = null;
+    render();
+});
+
+// One line for a collapsed section, from what the panel already has.
+/** @param {string} key @returns {string} */
+function sectionSummary(key) {
+    const u = state.usage;
+    switch (key) {
+        case 'limits': {
+            const snap = u.snapshot;
+            if (!snap) return 'No usage figures yet';
+            const ws = [snap.fiveHour, snap.weekly].filter(Boolean);
+            return ws.length ? ws.map((/** @type {any} */ w) => `${w.label.replace(/ limit$/, '')} ${pct(Math.round(w.percent))}`).join(' · ') : 'No usage figures yet';
+        }
+        case 'credits': {
+            const c = u.snapshot && u.snapshot.credits;
+            if (!c) return 'No figures yet';
+            if (!c.enabled) return 'Off';
+            const used = money(c.used ?? 0, c.currency);
+            return c.limit ? `${used} of ${money(c.limit, c.currency)} spent this month` : `${used} spent this month`;
+        }
+        case 'tokens': {
+            const days = u.days || [];
+            if (!days.length) return 'No use yet';
+            const today = usedOf(days[days.length - 1].tokens);
+            const week = days.reduce((/** @type {number} */ a, /** @type {any} */ d) => a + usedOf(d.tokens), 0);
+            return `${compact(today)} today · ${compact(week)} in 7 days`;
+        }
+        case 'spend': {
+            const kinds = (u.spend && u.spend.week) || [];
+            const total = totalOf(kinds);
+            if (!total) return 'No use in the last 7 days';
+            return kinds
+                .slice(0, 2)
+                .map((/** @type {any} */ k) => `${(KINDS[k.key] || [k.key])[0]} ${pct(Math.round((k.used / total) * 100))}`)
+                .join(' · ');
+        }
+        case 'models': {
+            const p = u.models && u.models.periods.find((/** @type {any} */ x) => x.key === 'week');
+            if (!p || !p.rows.length) return 'No use in the last 7 days';
+            const top = [...p.rows].sort((/** @type {any} */ a, /** @type {any} */ b) => (b.cost ?? 0) - (a.cost ?? 0))[0];
+            return `${usd(p.cost)} in 7 days · mostly ${top.name}`;
+        }
+        case 'biggest': {
+            const r = u.biggest && u.biggest[0];
+            return r ? `Largest: ${requestSize(r.tokens)}, ${requestKind(r)}` : 'No requests in the last 7 days';
+        }
     }
-    return [
-        snap
-            ? limitsSection(snap)
-            : h(
-                  'section',
-                  {},
-                  h('h2', {}, 'Plan limits', accountPill()),
-                  h('p', { class: 'empty' }, 'No usage figures yet. Claude Code saves them when it checks your usage, which it does while it\'s running.'),
-              ),
-        snap && creditsSection(snap.credits),
-        tokensSection(state.usage.days),
-        spendSection(state.usage.spend, state.usage.days),
-        modelsSection(state.usage.models),
-        biggestSection(state.usage.biggest),
-        chatsSection(state.usage.chats),
-    ];
+    return '';
+}
+
+// Gives a section its collapse button and ⋯ menu, and when collapsed keeps only its heading and summary. `drawn` is
+// every section the tab draws, in order, for Move up and Move down.
+/** @param {HTMLElement} el @param {string} key @param {string[]} drawn */
+function decorateSection(el, key, drawn) {
+    el.dataset.section = key;
+    const head = /** @type {HTMLElement | null} */ (el.querySelector('h2'));
+    if (!head) return el;
+    const collapsed = isCollapsed(key);
+    const name = sectionName(key);
+    head.classList.add('collapsible', 'section-head');
+    // The toggle goes inside the title, so the heading's layout (title left, "Updated" right) stays as it was. The
+    // title is the heading's first span that isn't "Updated at"; a heading of plain text takes it at its start.
+    const title = [...head.children].find((c) => c.tagName === 'SPAN' && !c.classList.contains('updated')) || head;
+    title.prepend(
+        h(
+            'button',
+            {
+                class: 'section-toggle',
+                'data-focus': `toggle-${key}`,
+                'aria-expanded': String(!collapsed),
+                'aria-label': `${collapsed ? 'Expand' : 'Collapse'} ${name}`,
+                title: collapsed ? 'Expand' : 'Collapse to a summary',
+                onclick: (/** @type {Event} */ e) => (e.stopPropagation(), toggleCollapsed(key)),
+            },
+            collapsed ? '▸' : '▾',
+        ),
+    );
+    // Beside "Updated at" when the heading has it, so the two stay on one line together.
+    const right = head.querySelector('.updated') || head;
+    right.append(
+        h(
+            'button',
+            {
+                class: 'section-more',
+                'data-focus': `more-${key}`,
+                'aria-label': `${name}: move or hide`,
+                'aria-expanded': String(sectionMenu === key),
+                title: 'Move or hide this section',
+                onclick: (/** @type {Event} */ e) => {
+                    e.stopPropagation();
+                    sectionMenu = sectionMenu === key ? null : key;
+                    render();
+                },
+            },
+            '⋯',
+        ),
+    );
+    // A click on the heading's free space collapses or expands it too; its links and buttons keep their own.
+    head.addEventListener('click', (e) => {
+        if (/** @type {HTMLElement} */ (e.target).closest('a, button, select, input')) return;
+        toggleCollapsed(key);
+    });
+    const i = drawn.indexOf(key);
+    const menu =
+        sectionMenu === key &&
+        h(
+            'div',
+            { class: 'section-menu actions', role: 'group', 'aria-label': `${name} section` },
+            h('button', { 'data-focus': `up-${key}`, disabled: i <= 0, onclick: () => moveSection(key, -1, drawn) }, '↑ Move up'),
+            h('button', { 'data-focus': `down-${key}`, disabled: i < 0 || i >= drawn.length - 1, onclick: () => moveSection(key, 1, drawn) }, '↓ Move down'),
+            h('button', { onclick: () => ((sectionMenu = null), setSections(shownSections().filter((k) => k !== key))) }, 'Hide'),
+            h('button', { class: 'link', onclick: () => ((sectionMenu = null), selectTab('settings')) }, 'All sections…'),
+        );
+    if (collapsed) {
+        el.replaceChildren(head);
+        if (menu) el.append(menu);
+        el.append(h('p', { class: 'section-summary' }, sectionSummary(key)));
+        el.classList.add('collapsed');
+    } else if (menu) {
+        head.after(menu);
+    }
+    return el;
+}
+
+/** @param {string} key @returns {HTMLElement | null | false} */
+function buildSection(key) {
+    const u = state.usage;
+    const snap = u.snapshot;
+    switch (key) {
+        case 'limits':
+            return snap
+                ? limitsSection(snap)
+                : h(
+                      'section',
+                      {},
+                      h('h2', {}, h('span', {}, 'Plan limits', accountPill())),
+                      h('p', { class: 'empty' }, 'No usage figures yet. Claude Code saves them when it checks your usage, which it does while it\'s running.'),
+                  );
+        case 'credits':
+            return snap && snap.credits ? creditsSection(snap.credits) : null;
+        case 'tokens':
+            return tokensSection(u.days);
+        case 'spend':
+            return spendSection(u.spend, u.days);
+        case 'models':
+            return modelsSection(u.models);
+        case 'biggest':
+            return biggestSection(u.biggest);
+    }
+    return null;
+}
+
+function usageTab() {
+    const keys = shownSections().filter((k) => !(apiBilling() && PLAN_ONLY.includes(k)));
+    /** @type {[string, HTMLElement][]} */
+    const built = [];
+    for (const key of keys) {
+        const el = buildSection(key);
+        if (el) built.push([key, el]);
+    }
+    const drawn = built.map(([key]) => key);
+    const out = built.map(([key, el]) => decorateSection(el, key, drawn));
+    if (out.length === 0) {
+        // Hidden by choice, or chosen but with nothing to draw (Plan limits with API billing, Usage credits off).
+        const why = shownSections().length === 0 ? 'Every Usage section is hidden. ' : 'The Usage sections you chose have nothing to show here. ';
+        out.push(
+            h(
+                'section',
+                {},
+                h('p', { class: 'empty' }, why, h('a', { href: '#', onclick: (/** @type {Event} */ e) => (e.preventDefault(), selectTab('settings')) }, 'Choose sections in Settings'), '.'),
+            ),
+        );
+    }
+    return out;
+}
+
+// The Settings tab's list of Usage sections: shown ones in their order, then the hidden ones.
+function usageSectionsSettings() {
+    const shown = shownSections();
+    const hidden = USAGE_SECTIONS.filter((k) => !shown.includes(k));
+    const isDefault = shown.length === DEFAULT_SECTIONS.length && shown.every((k, i) => k === DEFAULT_SECTIONS[i]);
+    const row = (/** @type {string} */ key) => {
+        const i = shown.indexOf(key);
+        const on = i >= 0;
+        const planOnly = apiBilling() && PLAN_ONLY.includes(key);
+        return h(
+            'div',
+            { class: 'section-choice' },
+            h(
+                'label',
+                { class: 'section-choice-name' },
+                h('input', {
+                    type: 'checkbox',
+                    'data-focus': `settings-show-${key}`,
+                    checked: on,
+                    onchange: (/** @type {any} */ e) => setSections(e.target.checked ? [...shown, key] : shown.filter((k) => k !== key)),
+                }),
+                h('span', {}, sectionName(key)),
+                planOnly ? h('span', { class: 'quiet' }, ' · plans only') : null,
+            ),
+            h('button', { class: 'icon', 'data-focus': `settings-up-${key}`, disabled: !on || i === 0, 'aria-label': `Move ${sectionName(key)} up`, onclick: () => moveSection(key, -1, shown) }, '↑'),
+            h('button', { class: 'icon', 'data-focus': `settings-down-${key}`, disabled: !on || i === shown.length - 1, 'aria-label': `Move ${sectionName(key)} down`, onclick: () => moveSection(key, 1, shown) }, '↓'),
+        );
+    };
+    return h(
+        'section',
+        {},
+        h('h2', {}, 'Usage sections'),
+        h(
+            'div',
+            { class: 'group' },
+            ...shown.map(row),
+            ...hidden.map(row),
+            h('div', { class: 'actions' }, h('button', { disabled: isDefault, onclick: () => setSections(undefined) }, 'Reset to default')),
+            h(
+                'p',
+                { class: 'desc chart-note' },
+                'Which sections the Usage tab shows, and in what order. ▾ beside a section' + "'" + 's title collapses it to a one-line summary, and ⋯ moves or hides it. Hiding a section doesn' + "'" + 't stop its alerts or status bar countdowns.',
+            ),
+        ),
+    );
 }
 
 // ---- Tabs ----
 
-/** @typedef {'usage'|'cache'|'tips'|'limits'|'accounts'|'settings'} Tab */
+/** @typedef {'usage'|'cache'|'tips'|'limits'|'accounts'|'rc'|'settings'} Tab */
 /** @type {Tab} */
 let tab = saved.tab || 'usage';
 
 // Saves the tab and the choices made in the panel (see `saved`).
 function remember() {
     const day = typeof spendPeriod === 'number' && state && state.usage ? state.usage.days[spendPeriod] : null;
-    vscode.setState({ tab, historyOpen, spendSession, showTable, modelPeriod, chatsAll, spendDay: day ? day.start : null });
+    vscode.setState({ tab, historyOpen, spendSession, spendOpen, showTable, modelPeriod, spendDay: day ? day.start : null, priceModel });
 }
 
 /** @param {Tab} t */
@@ -1790,7 +2253,7 @@ function selectTab(t) {
 
 function tabBar() {
     const waiting = state.paused.length;
-    /** @type {[Tab, string][]} */
+    /** @type {[Tab, string | Node][]} */
     const tabs = [
         ['usage', 'Usage'],
         ['cache', 'Cache'],
@@ -1799,10 +2262,13 @@ function tabBar() {
         ['accounts', 'Accounts'],
         ['settings', '⚙'],
     ];
+    // The RC tab, a beta, only when it's turned on in Settings; β marks it.
+    if (state.remoteControl) tabs.splice(5, 0, ['rc', h('span', {}, 'RC', h('sup', { class: 'beta-mark', 'aria-hidden': 'true' }, 'β'))]);
     if (apiBilling()) tabs.splice(3, 1);
     return h(
         'nav',
-        { class: 'tabs', role: 'tablist' },
+        // Seven tabs need tighter spacing to stay on one line in a narrow sidebar.
+        { class: tabs.length > 6 ? 'tabs tight' : 'tabs', role: 'tablist' },
         ...tabs.map(([id, label]) =>
             // Settings is a gear at the end, so six tabs fit a sidebar on one line; its name is its tooltip and label.
             h(
@@ -1811,8 +2277,8 @@ function tabBar() {
                     role: 'tab',
                     class: `${id === tab ? 'tab selected' : 'tab'}${id === 'settings' ? ' tab-icon' : ''}`,
                     'aria-selected': id === tab ? 'true' : 'false',
-                    title: id === 'settings' ? 'Settings' : undefined,
-                    'aria-label': id === 'settings' ? 'Settings' : undefined,
+                    title: id === 'settings' ? 'Settings' : id === 'rc' ? 'Remote Control (beta)' : undefined,
+                    'aria-label': id === 'settings' ? 'Settings' : id === 'rc' ? 'Remote Control, beta' : undefined,
                     onclick: () => selectTab(id),
                 },
                 label,
@@ -1838,6 +2304,8 @@ function render() {
     let body;
     // The Limits tab doesn't exist with API billing.
     if (tab === 'limits' && apiBilling()) tab = 'usage';
+    // Nor the RC tab once it's turned off.
+    if (tab === 'rc' && !state.remoteControl) tab = 'usage';
     if (tab === 'usage') body = usageTab();
     else if (tab === 'cache') body = [cacheSection(state.usage.caches || []), contextSection(state.usage.contexts || [])];
     else if (tab === 'limits')
@@ -1854,6 +2322,7 @@ function render() {
             historySection(),
         ];
     else if (tab === 'accounts') body = accountsTab();
+    else if (tab === 'rc') body = [rcSection(state.remoteControl)];
     else if (tab === 'tips')
         body = [
             tipsSection(state.usage.report) ??
@@ -1861,10 +2330,19 @@ function render() {
                     'section',
                     {},
                     h('h2', {}, 'Claude Code' + "'" + 's tips', accountPill()),
-                    h('p', { class: 'empty' }, `No tips yet. The dashboard gets them from Claude Code's /usage, which it runs in the background when ${apiBilling() ? 'Refresh usage tips' : 'Refresh usage figures'} is on (Settings tab).`),
+                    h(
+                        'p',
+                        { class: 'empty' },
+                        state.provider
+                            ? `No tips: they come from Claude Code's /usage, which needs a Claude sign-in. Claude Code runs through ${state.provider} here.`
+                            : `No tips yet. The dashboard gets them from Claude Code's /usage, which it runs in the background when ${apiBilling() ? 'Refresh usage tips' : 'Refresh usage figures'} is on (Settings tab).`,
+                    ),
                 ),
         ];
-    else body = [settingsSection()];
+    else body = [settingsSection(), usageSectionsSettings()];
+    // Every element is rebuilt, so the focused control would be lost (and a keyboard user's place with it): one with
+    // a data-focus key gets the focus back on its new copy.
+    const focused = document.activeElement instanceof HTMLElement ? document.activeElement.dataset.focus : undefined;
     app.replaceChildren(
         ...[signInBanner()].filter((x) => x),
         tabBar(),
@@ -1886,6 +2364,10 @@ function render() {
             h('a', { href: '#', onclick: (/** @type {Event} */ e) => (e.preventDefault(), vscode.postMessage({ type: 'rescan' })) }, 'Rescan'),
         ),
     );
+    if (focused) {
+        const again = /** @type {HTMLElement | null} */ (app.querySelector(`[data-focus="${CSS.escape(focused)}"]`));
+        if (again) again.focus();
+    }
     // Every choice in the panel ends in a render, so this keeps them all.
     remember();
 }
@@ -1938,8 +2420,12 @@ function historyLine(a) {
 function accountCard(a) {
     const u = a.usage;
     const busy = (state.running || []).length > 0;
-    const details = [a.email, a.plan ? `${a.plan} plan` : a.billing === 'api' && a.signedIn ? 'API billing' : null].filter(Boolean).join(' · ');
-    const figures = !a.signedIn
+    // Through a cloud provider there's no Claude sign-in to ask for: billing goes through the cloud account.
+    const signedIn = a.signedIn || !!a.provider;
+    const details = [a.email, a.provider ? a.provider : a.plan ? `${a.plan} plan` : a.billing === 'api' && a.signedIn ? 'API billing' : null].filter(Boolean).join(' · ');
+    const figures = a.provider
+        ? h('p', { class: 'desc' }, `Claude Code runs through ${a.provider}, billed by your cloud account: no Claude sign-in and no usage limits.`)
+        : !a.signedIn
         ? h('p', { class: 'desc' }, 'Not signed in yet. Sign in, and Claude Code saves the account in its folder.')
         : u
           ? h(
@@ -1964,11 +2450,11 @@ function accountCard(a) {
             { class: 'account-head' },
             h('span', { class: 'card-title' }, a.name),
             a.active ? h('span', { class: 'badge auto', title: 'The Claude Code panel uses this account for new and reopened sessions.' }, 'Active') : null,
-            !a.signedIn ? h('span', { class: 'badge none' }, 'Not signed in') : null,
+            !signedIn ? h('span', { class: 'badge none' }, 'Not signed in') : null,
         ),
         details ? h('div', { class: 'meta' }, details) : null,
         h('div', { class: 'meta folder', title: a.folder }, a.folder),
-        a.signedIn
+        a.signedIn && !a.provider
             ? h(
                   'div',
                   { class: 'meta', title: "Claude Code keeps this setting per account. Switch to the account, then turn it on in the Limits tab." },
@@ -1994,7 +2480,7 @@ function accountCard(a) {
                       'Switch',
                   )
                 : null,
-            !a.signedIn ? h('button', { class: a.active ? 'primary' : '', onclick: () => vscode.postMessage({ type: 'signInAccount', id: a.id }) }, 'Sign in') : null,
+            !signedIn ? h('button', { class: a.active ? 'primary' : '', onclick: () => vscode.postMessage({ type: 'signInAccount', id: a.id }) }, 'Sign in') : null,
             h('button', { onclick: () => vscode.postMessage({ type: 'renameAccount', id: a.id }) }, 'Rename'),
             a.added ? h('button', { class: 'link', title: 'Stop listing it in Headroom. Its folder stays on your computer.', onclick: () => vscode.postMessage({ type: 'removeAccount', id: a.id }) }, 'Remove') : null,
         ),

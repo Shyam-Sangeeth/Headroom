@@ -16,11 +16,19 @@ hook out of every folder. So while an old-ID folder is on disk the new copy note
 (`noteHookedFolders`, `hook-restore.json` in its storage), and once it has gone puts the hook back there
 (`watchOldCopyHooks` in `extension.ts`, every minute; `restoreHooks`, which works in each account's folder through
 `inConfigDir`). Turning the switch on or off drops the note: the user's choice wins. Dismissed stopped sessions
-don't carry over: `globalState` is per extension ID. It has six tabs:
+don't carry over: `globalState` is per extension ID. It has six tabs, and a seventh in beta:
 - **Usage:** plan-limit meters with charts and estimates (the weekly one from your usual week), usage credits, tokens
-  per day, where tokens went (by kind and by session), models and API cost, the biggest requests, and Chats (since
-  2026-12-10: every chat, most recent first, with Remote Control on or a "+ Remote" button; `chatList` in
-  `usageMath.ts`, see "Remote Control" below).
+  per day, where tokens went (by kind and by session), models and API cost, and the biggest requests. Since
+  2026-12-10 (#24) each section can be hidden, moved and collapsed to a one-line summary: `headroom.usageSections`
+  lists the shown keys in order (`usageSections` and `USAGE_SECTIONS`/`DEFAULT_USAGE_SECTIONS` in `usageView.ts`;
+  `dashboard.js` and package.json repeat both lists, and `views.test.js` checks they agree). The default is all six
+  (the user's choice on 2026-12-10; #24 had left out Where tokens went and Biggest requests). Collapsed sections live
+  in `globalState` (`collapsedSections`), not the panel's state, so they survive a restart.
+  `decorateSection` in `dashboard.js` adds ▾ and ⋯ to the heading, and `sectionSummary` gives each summary line from
+  data the panel already has. Move up and Move down swap with the next section the tab draws (`moveSection`'s
+  `among`), and the panel sends the whole collapsed list (`collapsedSections` in `usageView.ts` checks it). A
+  `data-focus` key on a control gets it the focus back after `render()` rebuilds the panel. The Settings tab lists the sections (`usageSectionsSettings`). The preview shows every
+  section unless `&sections=` says otherwise, and takes `&collapsed=` and `&menu=` for the screenshots.
 - **Cache:** each conversation's cache expiry (since 2026-12-07; it was the last Usage section), and below it each
   conversation of the last 7 days with how full its context window is (`contexts`: `cacheStates` over 7 days, with
   the model and `contextWindowOf` from `prices.ts`). The status bar's
@@ -31,8 +39,12 @@ don't carry over: `globalState` is per extension ID. It has six tabs:
   continue message, moved from Settings on 2026-12-07); and the limit history.
 - **Accounts** (since 2026-12-08): the user's Claude accounts side by side, which one the panel uses, Switch, Add
   account (sign-in terminal), Rename, Remove, Check now. See "Several accounts" below.
-- **Settings** (the ⚙ at the end of the tab bar, so six tabs fit 316 px): billing (plan or API), the usage refresh and
-  the plan price.
+- **RC** (beta, since 2026-12-11, from Sain's #23 for issue #22): off until `headroom.remoteControlTab` is on, then
+  shown before ⚙ as "RC" with a β. The last 30 days' chats (`chatList` and `CHAT_DAYS` in `usageMath.ts`) with
+  whether Remote Control is on, and "+ Remote" on the others. The user asked for its own tab rather than a Usage
+  section. Off, `state().remoteControl` is null and Headroom doesn't read the links. See "Remote Control" below.
+- **Settings** (the ⚙ at the end of the tab bar, so six tabs fit 316 px; seven fit with `.tabs.tight`): billing (plan
+  or API), the usage refresh and the plan price.
 
 With API billing (`readAccount` or `headroom.billing`) the plan-limit sections, usage credits, the Limits tab, the
 alerts, reminders and the reset countdown are hidden, and "Models and API cost" is called "Cost".
@@ -42,7 +54,7 @@ it, keeps it current and removes it. The user plans to publish Headroom, so noth
 paths, no Node.js, and macOS and Linux must work too.
 
 The README describes it for the user. Keep it current. Each README section that shows part of the view has its own
-screenshot in `docs/screenshots/` (18 on 2026-12-09, one per section rather than one tall picture per tab):
+screenshot in `docs/screenshots/` (21 on 2026-12-11, one per section rather than one tall picture per tab):
 redraw them with `tools/screenshot.ps1` when the view changes, which renders `tools/preview.html?tab=..&section=..`
 and cuts each to its content. A new README section with a picture means a new line in the script's list. VS Code's
 own notifications and status bar items can't come from the panel's preview, so `tools/notifications.html?shot=..`
@@ -70,7 +82,11 @@ Layout:
   fed the request (`feed`): `prompt` after a user message, or the kind of the previous reply's tool. A request whose
   cache writes exceed both its cache reads and 20K tokens is a `reload`. Subagent files count entirely as `agent`.
   Kinds are kept in 15-minute blocks, so every timezone's midnight falls on a block edge and the day totals match
-  the daily chart exactly (checked on 2026-12-07). It doesn't import vscode, so `tools/real-check.js` can
+  the daily chart exactly (checked on 2026-12-07). `spendByKind` groups `mcp:<server>`, `skill:<name>` and `tool:<name>` into
+  `mcp`, `skills` and `tools`, each with `items` (tokens and cost, the sixth figure of `Tokens`); since 2026-12-10
+  (#26) those rows open in the panel to list every item (`spendOpen` in the panel's state). A kind's cost leaves out
+  its cache reads, as its tokens do (`readCost` in `kindsOfReply`, `CACHE_VERSION` 15): with them, an MCP server's
+  cost was mostly the conversation read again after its result. It doesn't import vscode, so `tools/real-check.js` can
   run it on the real files.
 - **Biggest requests:** the scanner keeps each file's 8 largest requests (by input + output + cache writes) per local
   day (`top`, `topOf`), with what fed them and the break since the conversation's previous request. Per day, not per
@@ -126,11 +142,12 @@ Build: `npm run compile`. Package: `npm run package` (`tools/package.js`: writes
 deletes any older `.vsix` there, so the folder holds only the latest; since 2026-12-09). Install:
 `code --install-extension release/headroom-<version>.vsix`.
 The package step rewrites the README's relative links (the screenshots) to the GitHub repository in package.json,
-so the Marketplace page shows them only once the repository is pushed. Release notes go in CHANGELOG.md. Only
-Windows has been used by hand; the README says so. `.github/workflows/test.yml` runs `npm test` on Windows, macOS
+so the Marketplace page shows them only once the repository is pushed. Release notes go in CHANGELOG.md. Windows
+has been used by hand, and on 2026-12-10 the panel on the user's work Mac (Claude Code on Amazon Bedrock, through a
+company gateway: no Claude login, so API billing); the README says so. Linux and the hook on macOS are untried. `.github/workflows/test.yml` runs `npm test` on Windows, macOS
 and Linux (Node 22) for every push and pull request that changes more than docs (Markdown files other than the README,
-and `docs/`, don't run it; since 2026-12-10) (113 tests on 2026-12-09): all 105 then passed on all three on
-2026-12-09, the first run on macOS and Linux, including the folder linking and the settings-link test that Windows skips without
+and `docs/`, don't run it; since 2026-12-10) (145 tests on 2026-12-11). On 2026-12-09 all 105
+then passed on all three, the first run on macOS and Linux, including the folder linking and the settings-link test that Windows skips without
 Developer Mode. A test that can't run on one system must skip there with a reason, not fail. On Linux the workflow also
 builds the `.vsix`, starts the extension from the unpacked package (`HEADROOM_EXTENSION_DIR` in `activate.test.js`),
 so a file `.vscodeignore` leaves out fails the run, and keeps the package as a download on the run's page for 30
@@ -296,22 +313,75 @@ Facts it relies on, checked on 2026-12-07 against Claude Code 2.1.337:
   (on 2026-12-07 the bars still showed the old figure after a stop). So `activeStops` in `usageMath.ts` takes the
   latest `five_hour` and `seven_day*` stop whose reset is ahead and whose session hasn't gone on, and `windowView`
   shows that window as 100% used with `reachedAt`, and runs `/usage` at once (`UsageRefresher.runNow`).
+- **A free limit reset** (seen once, on 2026-12-10; Anthropic offers it one time). The weekly limit stopped a
+  session at 19:25:14 IST (`seven_day`, resets 12 Dec 23:30). The user took the reset in Claude Code a minute later.
+  The saved figures (`cachedUsageUtilization`, recorded every minute by a read-only watcher) went from `seven_day`
+  100% to 0.7% at the next `/usage` (19:30:24) with **the same `resets_at`**; `limits[]`'s `weekly_all` went from
+  `is_active: true`, `severity: critical` to `false`, `normal`. The 5-hour window moved too (7.9% resetting 18:40 UTC,
+  then 6.4% resetting 18:50 UTC). No other field says a reset happened. So an early reset shows only as figures,
+  fetched after a stop, below 100% for that window before its `resets_at`. Not handled yet: Headroom keeps a
+  stopped session's countdown, reminder and hook wait until the original reset, and the 100% bar while a stopped
+  session hasn't gone on (`activeStops`). The fix: treat a stop as lifted when the figures fetched after its `hitAt`
+  show its window under 100%; the hook can read the same figures from `.claude.json`.
 - **Cache lifetime.** A reply's `usage.cache_creation` splits cache writes into `ephemeral_1h_input_tokens` and
   `ephemeral_5m_input_tokens`. Claude Code's sessions write the 1-hour cache (seen in the panel). A conversation's
   cache expires that long after its last request (`cacheStates` in `usageMath.ts`), and its context is the last
   request's input + cache writes + cache reads.
+- **The context window** (checked in Claude Code 2.1.340 on 2026-12-10): `/context` divides by the auto-compact
+  window when one is set, not the model's maximum. Set by `CLAUDE_CODE_AUTO_COMPACT_WINDOW` (env; `/autocompact` then
+  says "from CLAUDE_CODE_AUTO_COMPACT_WINDOW"), or `autoCompactWindow` in settings.json, per model under
+  `modelSettings.<model>` (matches dated and `[1m]` spellings) or top-level; sizes like `500k` or `200000`, at least
+  100000, or `auto`. `src/contextWindow.ts` (`windowFor`) takes the env var from settings.json's `env`, the panel's
+  `claudeCode.environmentVariables`, then VS Code's environment (`claudeEnvs`), and caps it at the model's window; a
+  value it can't read leaves the settings in charge, and "auto" (env or per model) means the model's window.
+  `windowsByAccount` gives each conversation its own account's settings. Unknown: the size
+  "auto" picks (Claude Code calls it "tuned for your model", maybe served per account and cached in `~/.claude.json`'s
+  `autoCompactWindowsCache`, which is null on this PC because the user set `autoCompactWindow` 1000000); Headroom
+  uses the model's window for it. Found on the user's work Mac (Claude Code on Amazon Bedrock through a company
+  gateway, Sonnet 5.5, the variable at 500000 in settings.json's `env`): Headroom said 6%, `/context` 12%. Headroom
+  takes the variable before `modelSettings`; whether Claude Code does too for a model with its own setting is
+  unchecked. `modelKey` in `prices.ts` also reads Bedrock (`us.anthropic.…`, `-v1:0`) and Vertex (`@date`) ids and
+  `[1m]` since then; which spelling Bedrock sessions write into the session files is still unseen.
+- **Prices setting** (since 2026-12-10, `headroom.prices`): `setPrices` in `prices.ts` lays it over `BUILT_IN` (and
+  `BUILT_IN_LONG`, Haiku 5.5's long-prompt price) by `modelKey`; an entry missing a figure is skipped. package.json's
+  default must equal `builtInPriceSetting()` (`pricesSetting.test.js` checks): update both when prices change. Each
+  reply's dollars are worked out when its file is read, so the scan cache keeps `priceKey()` and is read again when
+  it differs; a change of the setting calls `Scanners.rescanAll`. `setPrices` runs in `activate` before any scanner.
+  The Settings tab's editor (`pricesEditor` in `dashboard.js`, one model at a time, starting at the most used) posts
+  `setPrice`/`resetPrice`; `withPrice`/`withoutPrice` keep only models that differ from `BUILT_IN` (and entries
+  they can't read, as written), so a later built-in price change still reaches the others. They write to the scope
+  that holds the setting (`settingScope`: folder, workspace, else user; the Usage sections too); Reset all clears
+  every scope (`clearSetting`). The chosen model is kept in `vscode.setState` (`priceModel`). Typed numbers go through `typedNumber` (a decimal comma is a
+  decimal point; "-3" or "2.5.1" put the old value back), the plan price too.
+- **Cloud providers** (since 2026-12-10, `src/provider.ts`): `CLAUDE_CODE_USE_BEDROCK`, `_VERTEX` or `_FOUNDRY` (names
+  from Claude Code 2.1.340), read like the context window's variable (`claudeEnvs` in `provider.ts`: the account's
+  settings.json `env`, the panel's variables, VS Code's environment; only "1", "true", "yes" and "on" count as on,
+  as in Claude Code's isEnvTruthy). Such an account is API billing (`billing()`,
+  `AccountView.provider`), its card names the provider with no sign-in prompts, `UsageRefresher` gets `off` (no
+  `/usage` runs: no login, no figures, no tips), the Tips tab and Settings say so. `tools/preview.html?provider=bedrock`
+  draws it. Found on the user's work Mac on Bedrock.
+- **Remote Control** (checked on 2026-12-10 against Claude Code 2.1.341, by Sain for #23). A chat's file holds
+  `bridge-session` records (`bridgeSessionId`, `lastSequenceNum`): the link's id while it's on, and an empty id when
+  the chat closes or it's turned off. The scanner keeps the latest as `SessionFile.remote`. A killed process never
+  writes the empty one, so a link counts as on only while `~/.claude.json`'s `replBridgePlaceholders` lists it with a
+  `pid` that's running (`remoteControlLinks` in `claudeUsage.ts`; on that day its two entries were exactly the two
+  chats with it on, both pids live `claude` processes). Each entry also has `procStart` (the process's start as a
+  Windows FILETIME on Windows), `createdAt` and `usedAt` (ms; seen on 2026-12-11), so a link created before the last
+  boot is skipped: after a crash and a reboot its pid can belong to another program, and `process.kill(pid, 0)` says
+  EPERM, which counts as running. PID reuse without a reboot isn't caught. If several chats name one live link, only
+  the most recent shows it. Entries with no `pid` at all, or a field that isn't an object, mean the form changed:
+  `remoteControlLinks` gives null and the tab says it can't tell, with no buttons. Headroom can't turn Remote Control
+  on: the panel sends its Claude process a `remote_control` control request. The panel's `/remote-control` (alias
+  `/rc`) toggles it, so "+ Remote" opens the chat with `/remote-control` typed in (`REMOTE_CONTROL` in
+  `extension.ts`) and the user presses Enter. Offer it only on chats that are off: on an open chat it would turn it
+  off. Clicking it in a real VS Code hasn't been tried yet.
+- **Marker text inside other records** (found in review on 2026-12-10). The scanner finds `session-owner`,
+  `bridge-session` and `compact_boundary` records by their text before parsing, but that text can sit unescaped in a
+  tool call's input object. Until `CACHE_VERSION` 16 such a reply was skipped (its tokens, cost and model lost);
+  now a line is only taken as one of those records when its parsed type says so.
 - **Compaction.** /compact (or an automatic compaction) writes a `system` record with `subtype: "compact_boundary"`
   and `compactMetadata` (`preTokens`, `postTokens`), and no reply until the next message (seen on 2026-12-09). The
   scanner sets the context to `postTokens` there, or the Cache tab showed the old size until the next reply.
-- **Remote Control** (checked on 2026-12-10 against Claude Code 2.1.341). A chat's file holds `bridge-session` records
-  (`bridgeSessionId`, `lastSequenceNum`): the link's id while it's on, and an empty id when the chat closes or it's
-  turned off. The scanner keeps the latest as `SessionFile.remote`. Several chats of one Claude process can share an
-  id, and a killed process never writes the empty one, so a link counts as on only while `~/.claude.json`'s
-  `replBridgePlaceholders` lists it with a `pid` that's running (`remoteControlLinks` in `claudeUsage.ts`; on that
-  day its two entries were exactly the two chats with it on, both pids live `claude` processes). Headroom can't turn
-  it on: the panel sends its Claude process a `remote_control` control request. The panel's `/remote-control` (alias
-  `/rc`) toggles it, so "+ Remote" opens the chat with `/remote-control` typed in (`REMOTE_CONTROL` in
-  `extension.ts`) and the user presses Enter. Offer it only on chats that are off: on an open chat it would turn it off.
 - **The setting.** `autoContinueAtUsageLimit` is a documented Claude Code setting, offered in the terminal's
   `/config` but not in the VS Code panel's. It does nothing in the panel: on 2026-12-07 a panel session hit its
   5-hour limit with the setting on, and nothing happened at the reset (no records until the user typed).

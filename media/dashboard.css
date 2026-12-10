@@ -35,6 +35,79 @@ h2.collapsible {
     user-select: none;
 }
 
+/* A Usage section's collapse toggle (▾ ▸) before its title, and its ⋯ menu at the heading's end. */
+.section-toggle,
+.section-more {
+    padding: 0 3px;
+    border: none;
+    color: var(--vscode-descriptionForeground);
+    background: none;
+    font-size: 12px;
+    line-height: 1;
+}
+
+.section-toggle {
+    width: 16px;
+    margin-right: 3px;
+}
+
+.section-more {
+    margin-left: auto;
+    letter-spacing: 0;
+}
+
+.updated .section-more {
+    margin-left: 0;
+}
+
+.section-toggle:hover,
+.section-more:hover,
+.section-more[aria-expanded='true'] {
+    color: var(--vscode-foreground);
+    background: var(--vscode-toolbar-hoverBackground, rgba(90, 93, 94, 0.31));
+}
+
+.section-menu {
+    gap: 4px;
+    margin: -2px 0 8px;
+}
+
+.section-menu button {
+    padding: 1px 7px;
+    font-size: 11px;
+}
+
+.section-menu button.link {
+    margin-left: 0;
+}
+
+/* A collapsed section: its heading and one line. */
+.section-summary {
+    margin: -4px 0 4px 19px;
+    font-size: 12px;
+    color: var(--vscode-descriptionForeground);
+}
+
+/* Settings: the list of Usage sections. */
+.section-choice {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    margin-bottom: 4px;
+}
+
+.section-choice-name {
+    flex: 1;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+}
+
+button.icon {
+    padding: 0 7px;
+}
+
 h2 .count {
     font-weight: normal;
     opacity: 0.7;
@@ -310,6 +383,15 @@ body.vscode-light {
 .tab:hover {
     color: var(--vscode-foreground);
     background: none;
+}
+
+/* With the RC tab (a beta) there are seven: less space around each name. */
+.tabs.tight .tab {
+    padding: 6px 4px;
+}
+
+.tabs.tight .tab.tab-icon {
+    padding: 6px 2px;
 }
 
 /* Settings: a gear at the end of the bar. */
@@ -685,6 +767,52 @@ table.data td:first-child {
     margin-bottom: 3px;
 }
 
+/* Where tokens went: a kind that opens to show each MCP server, skill or tool in it. */
+.spend-toggle {
+    padding: 0;
+    border: none;
+    color: inherit;
+    background: none;
+    text-align: left;
+}
+
+.spend-toggle:hover,
+.spend-row.opens:hover .spend-toggle {
+    background: none;
+    text-decoration: underline;
+}
+
+/* The whole row opens it, not only the name. */
+.spend-row.opens {
+    cursor: pointer;
+}
+
+.spend-chevron {
+    display: inline-block;
+    width: 12px;
+    color: var(--vscode-descriptionForeground);
+}
+
+.spend-items {
+    margin: 2px 0 8px 12px;
+    padding-left: 8px;
+    border-left: 1px solid var(--vscode-widget-border, rgba(128, 128, 128, 0.35));
+}
+
+.spend-item {
+    margin-bottom: 6px;
+    font-size: 12px;
+}
+
+.spend-item .meter-head > .session-title {
+    min-width: 0;
+}
+
+.spend-bar.item {
+    height: 4px;
+    opacity: 0.75;
+}
+
 .spend-figure {
     font-variant-numeric: tabular-nums;
     color: var(--vscode-descriptionForeground);
@@ -858,7 +986,30 @@ body.vscode-light {
 /* Sessions aren't kinds of work: their bars stay neutral, so none reads as "reloads". */
 .spend-bar.session-bar { background: var(--kind-other); }
 
-/* ---- Chats ---- */
+/* ---- RC (beta) ---- */
+/* "Beta" beside the RC tab's heading and its switch in Settings: an outlined pill, quieter than the account's. */
+.beta-pill {
+    display: inline-block;
+    margin-left: 6px;
+    padding: 0 6px;
+    border: 1px solid var(--vscode-descriptionForeground);
+    border-radius: 9px;
+    font-size: 10px;
+    font-weight: 600;
+    line-height: 14px;
+    letter-spacing: 0;
+    text-transform: none;
+    vertical-align: 1px;
+    color: var(--vscode-descriptionForeground);
+}
+
+/* The β after the tab's name. */
+.beta-mark {
+    margin-left: 1px;
+    font-size: 9px;
+    line-height: 0;
+}
+
 .chat-row {
     display: flex;
     align-items: center;
@@ -1008,4 +1159,30 @@ body.vscode-light {
 
 .meter.mini {
     height: 5px;
+}
+
+/* The prices editor in Settings: label and field side by side, the fields lined up. */
+.price-grid {
+    display: grid;
+    grid-template-columns: 1fr 88px;
+    gap: 4px 8px;
+    margin: 4px 0;
+}
+
+.price-field {
+    display: contents;
+}
+
+.price-field span {
+    align-self: center;
+    color: var(--vscode-descriptionForeground);
+}
+
+.setting.text .price-field input {
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+}
+
+.setting.text .price-field input.changed {
+    border-color: var(--vscode-inputValidation-warningBorder, var(--vscode-focusBorder));
 }

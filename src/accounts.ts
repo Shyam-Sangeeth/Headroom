@@ -38,6 +38,7 @@ export interface AccountView {
     plan: string | null;
     billing: Billing;
     signedIn: boolean;
+    provider: string | null;    // Amazon Bedrock and the like (provider.ts): no sign-in, billed through the cloud account
     autoContinue: boolean;      // Continue automatically at usage limit is on in that folder (setting and hook)
     accountUuid: string | null; // the signed-in account's id, which session files name their owner by
     // Main's chats: 'main' for Main itself, 'shared' when its chat folders link to Main's, 'empty' when they could
@@ -87,9 +88,10 @@ export function accountEntries(setting: unknown): AccountEntry[] {
     return out;
 }
 
-function view(name: string, configDir: string | null, active: boolean, added: boolean): AccountView {
+function view(name: string, configDir: string | null, active: boolean, added: boolean, providerIn: (dir: string) => string | null): AccountView {
     const file = configFileOf(configDir);
     const a = readAccount(file);
+    const provider = providerIn(configDir ?? defaultClaudeHome());
     const u = readUsage(file);
     return {
         id: accountId(configDir),
@@ -100,8 +102,9 @@ function view(name: string, configDir: string | null, active: boolean, added: bo
         added,
         email: a.email,
         plan: a.plan,
-        billing: a.billing,
+        billing: provider ? 'api' : a.billing,
         signedIn: a.signedIn,
+        provider,
         autoContinue: autoContinueIn(configDir ?? defaultClaudeHome()),
         accountUuid: a.accountUuid,
         history: configDir === null ? 'main' : historyState(configDir),
@@ -110,13 +113,14 @@ function view(name: string, configDir: string | null, active: boolean, added: bo
 }
 
 // Every account: Main (the default folder) first, then the added ones, then the panel's folder if it's set by hand to
-// one Headroom doesn't know. `activeDir` is activeConfigDir of the panel's setting.
-export function listAccounts(setting: unknown, activeDir: string | null, mainName = 'Main'): AccountView[] {
+// one Headroom doesn't know. `activeDir` is activeConfigDir of the panel's setting. `providerIn`: the cloud provider an
+// account's folder runs Claude Code through, if any.
+export function listAccounts(setting: unknown, activeDir: string | null, mainName = 'Main', providerIn: (dir: string) => string | null = () => null): AccountView[] {
     const entries = accountEntries(setting);
-    const out = [view(mainName, null, activeDir === null, false)];
-    for (const e of entries) out.push(view(e.name, e.configDir, activeDir !== null && samePath(activeDir, e.configDir), true));
+    const out = [view(mainName, null, activeDir === null, false, providerIn)];
+    for (const e of entries) out.push(view(e.name, e.configDir, activeDir !== null && samePath(activeDir, e.configDir), true, providerIn));
     if (activeDir !== null && !entries.some((e) => samePath(e.configDir, activeDir))) {
-        out.push(view(path.basename(activeDir), activeDir, true, false));
+        out.push(view(path.basename(activeDir), activeDir, true, false, providerIn));
     }
     return out;
 }

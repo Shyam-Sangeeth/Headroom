@@ -428,7 +428,9 @@ export interface KindSpend {
     key: string;                // prompt, reply, shell, read, edit, web, skills, mcp, agent, tools
     used: number;               // input, output and cache writes
     cacheReads: number;
-    items: { name: string; used: number }[]; // for skills, MCP servers and other tools: each one, largest first
+    cost: number;               // what 'used' costs at each request's own model's prices (costOf; cache reads left out)
+    // For skills, MCP servers and other tools: each one, largest first, with its tokens and cost as above.
+    items: { name: string; used: number; cost: number }[];
 }
 
 // Groups a kind (see kindOfTool) for the chart, and names the item inside the group where there is one.
@@ -441,7 +443,7 @@ function groupOf(kind: string): [string, string | null] {
 
 // Tokens per kind of work between `from` and `to`, largest first.
 export function spendByKind(files: SessionFile[], from: number, to: number): KindSpend[] {
-    const groups = new Map<string, { used: number; cacheReads: number; items: Map<string, number> }>();
+    const groups = new Map<string, { used: number; cacheReads: number; cost: number; items: Map<string, [number, number]> }>();
     for (const f of files) {
         for (const [h, ks] of Object.entries(kindsOf(f))) {
             const hour = Number(h);
@@ -449,10 +451,14 @@ export function spendByKind(files: SessionFile[], from: number, to: number): Kin
             for (const [kind, t] of Object.entries(ks)) {
                 const [key, item] = groupOf(kind);
                 let g = groups.get(key);
-                if (!g) groups.set(key, (g = { used: 0, cacheReads: 0, items: new Map() }));
+                if (!g) groups.set(key, (g = { used: 0, cacheReads: 0, cost: 0, items: new Map() }));
                 g.used += used(t);
                 g.cacheReads += t[3];
-                if (item !== null) g.items.set(item, (g.items.get(item) ?? 0) + used(t));
+                g.cost += costOf(t);
+                if (item !== null) {
+                    const it = g.items.get(item) ?? [0, 0];
+                    g.items.set(item, [it[0] + used(t), it[1] + costOf(t)]);
+                }
             }
         }
     }
@@ -461,7 +467,8 @@ export function spendByKind(files: SessionFile[], from: number, to: number): Kin
             key,
             used: g.used,
             cacheReads: g.cacheReads,
-            items: [...g.items.entries()].map(([name, u]) => ({ name, used: u })).sort((a, b) => b.used - a.used),
+            cost: g.cost,
+            items: [...g.items.entries()].map(([name, [u, c]]) => ({ name, used: u, cost: c })).sort((a, b) => b.used - a.used),
         }))
         .filter((g) => g.used > 0)
         .sort((a, b) => b.used - a.used);
@@ -534,7 +541,14 @@ export interface CacheState {
 // The conversations used in the last `withinMs`, with when their cache expires. Anthropic keeps a conversation's
 // cached context for its lifetime (an hour for Claude Code's sessions here) after the last request that used it; the
 // next message after that writes the whole context again, which "Where tokens went" counts as a reload.
-export function cacheStates(files: SessionFile[], now: number, withinMs: number, home: string): CacheState[] {
+// `windowOf`: a conversation's context window as Claude Code measures it (contextWindow.ts), the model's own by default.
+export function cacheStates(
+    files: SessionFile[],
+    now: number,
+    withinMs: number,
+    home: string,
+    windowOf: (model: string | null, file: SessionFile) => number | null = (model) => contextWindowOf(model),
+): CacheState[] {
     const out: CacheState[] = [];
     for (const s of files) {
         if (s.kind !== 'session' || !s.mainAt || now - s.mainAt > withinMs) continue;
@@ -548,7 +562,7 @@ export function cacheStates(files: SessionFile[], now: number, withinMs: number,
             ttlMs: s.cacheTtlMs || 3600_000,
             expiresAt: s.mainAt + (s.cacheTtlMs || 3600_000),
             model: s.lastModel ? modelName(s.lastModel) : null,
-            window: contextWindowOf(s.lastModel),
+            window: windowOf(s.lastModel, s),
             account: s.account ?? null,
         });
     }
@@ -563,13 +577,17 @@ export interface ChatRow {
     model: string | null;
     account: string | null;     // the account, when it isn't the active one (see SessionFile.account)
     // Remote Control is on: the chat's file names a link (SessionFile.remote) that a running Claude process holds
-    // (`live`, from remoteControlLinks in claudeUsage.ts).
-    remote: boolean;
+    // (`live`, from remoteControlLinks in claudeUsage.ts). null when Headroom can't tell (`live` is null).
+    remote: boolean | null;
 }
 
-// Every chat, most recent first, for the Usage tab's Chats section. One row per session, even when another account's
-// scanner holds a copy of it.
-export function chatList(files: SessionFile[], home: string, live: Set<string>): ChatRow[] {
+// The RC tab's chats: the last 30 days.
+export const CHAT_DAYS = 30;
+
+// The chats used in the last `withinMs`, most recent first, for the RC tab. One row per session, even when another
+// account's scanner holds a copy of it. A link is on for one chat only, the most recent that names it: Claude Code's
+// process holds one chat at a time, and a resumed or copied chat can carry an older chat's link.
+export function chatList(files: SessionFile[], home: string, live: Set<string> | null, now: number, withinMs = CHAT_DAYS * DAY): ChatRow[] {
     const groups = new Map<string, SessionFile[]>();
     for (const f of files) {
         const g = groups.get(f.sessionId);
@@ -577,11 +595,17 @@ export function chatList(files: SessionFile[], home: string, live: Set<string>):
         else groups.set(f.sessionId, [f]);
     }
     const seen = new Set<string>();
+    const claimed = new Set<string>();
     const out: ChatRow[] = [];
     const recent = (s: SessionFile) => s.lastAt || s.mtimeMs;
-    for (const s of files.filter((f) => f.kind === 'session').sort((a, b) => recent(b) - recent(a))) {
+    const chats = files.filter((f) => f.kind === 'session' && recent(f) >= now - withinMs).sort((a, b) => recent(b) - recent(a));
+    for (const s of chats) {
         if (seen.has(s.sessionId)) continue;
         seen.add(s.sessionId);
+        // Any copy of the chat may hold the latest record: they're the same file read through different accounts.
+        const link = groups.get(s.sessionId)!.map((f) => f.remote).find((r) => r) ?? null;
+        const on = live !== null && link !== null && live.has(link) && !claimed.has(link);
+        if (on) claimed.add(link!);
         out.push({
             id: s.sessionId,
             title: s.customTitle || s.aiTitle || s.lastPrompt || 'Untitled session',
@@ -589,7 +613,7 @@ export function chatList(files: SessionFile[], home: string, live: Set<string>):
             lastAt: recent(s),
             model: s.lastModel ? modelName(s.lastModel) : null,
             account: s.account ?? null,
-            remote: !!s.remote && live.has(s.remote),
+            remote: live === null ? null : on,
         });
     }
     return out;

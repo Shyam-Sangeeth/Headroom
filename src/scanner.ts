@@ -2,7 +2,7 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { EventEmitter } from 'events';
-import { dollars, FALLBACK_PRICE, priceOf } from './prices';
+import { dollars, FALLBACK_PRICE, priceKey, priceOf } from './prices';
 import { claudeHome } from './claudeDir';
 
 // One usage limit that stopped a session: the record Claude Code writes when a request is refused with a
@@ -94,6 +94,7 @@ export interface SessionFile {
         write5m: number;        // the cache writes split by cache lifetime, for the price
         write1h: number;
         outCost: number;        // the output's share of t[5], which goes to what the reply did
+        readCost: number;       // the cache reads' share of t[5], which no kind gets (see kindsOfReply)
     } | null;
     // The file's largest requests by tokens used (input, output and cache writes), per local day (key: its midnight in
     // ms), largest first.
@@ -129,7 +130,11 @@ export interface SessionFile {
     remote?: string | null;
 }
 
-const CACHE_VERSION = 14;
+// 14: Bedrock's and Vertex's model ids are known models now (2026-12-10), so their replies are costed again.
+// 15: a kind's dollars leave out its cache reads, as its tokens do (2026-12-10).
+// 16: each chat's Remote Control link (`remote`, for the RC tab), and a record whose marker text sits inside another
+// record (a tool call's input) is read as that other record (2026-12-11).
+const CACHE_VERSION = 16;
 
 // How often the scan cache is saved at most.
 const SAVE_EVERY_MS = 2 * 60_000;
@@ -253,12 +258,14 @@ function addTop(top: Record<string, BigRequest[]>, r: BigRequest): Record<string
     return { ...top, [day]: next };
 }
 
-// Splits a finished reply by kind: input, cache writes and cache reads to what fed it, output to what it did.
+// Splits a finished reply by kind: input, cache writes and cache reads to what fed it, output to what it did. The
+// dollars leave out the cache reads, as a kind's tokens do: they are the whole conversation read again, and would
+// make a small tool result look as costly as the conversation (found in review on 2026-12-10).
 function kindsOfReply(p: NonNullable<SessionFile['pending']>, kindOf: string): [string, Tokens][] {
     const t = p.t;
     const did = p.actions.length ? p.actions : [kindOf];
     const feed = feedOf(p);
-    const out: [string, Tokens][] = [[feed, [t[0], 0, t[2], t[3], 0, t[5] - p.outCost]]];
+    const out: [string, Tokens][] = [[feed, [t[0], 0, t[2], t[3], 0, t[5] - p.outCost - p.readCost]]];
     for (const a of did) out.push([a, [0, t[1] / did.length, 0, 0, 1 / did.length, p.outCost / did.length]]);
     return out;
 }
@@ -298,19 +305,20 @@ function countTokens(s: SessionFile, r: any): void {
     const price = priceOf(model, input + writes + reads) ?? FALLBACK_PRICE;
     const t: Tokens = [input, output, writes, reads, 1, dollars(price, input, output, write5m, write1h, reads)];
     const outCost = dollars(price, 0, output, 0, 0, 0);
+    const readCost = dollars(price, 0, 0, 0, 0, reads);
     // A streamed reply comes as several records with the same id: one per content block, each with the usage.
     const tools: string[] = (Array.isArray(m.content) ? m.content : [])
         .filter((c: any) => c && c.type === 'tool_use' && typeof c.name === 'string')
         .map((c: any) => (s.kind === 'subagent' ? 'agent' : kindOfTool(c.name, c.input)));
     if (s.pending && s.pending.id === m.id) {
-        Object.assign(s.pending, { t, model, write5m, write1h, outCost });
+        Object.assign(s.pending, { t, model, write5m, write1h, outCost, readCost });
         s.pending.actions.push(...tools);
     } else {
         commitPending(s);
         // The conversation's previous request, for how long a break came before this one: the main thread's, or in a
         // subagent's file the subagent's own.
         const prevAt = s.kind === 'session' && !r.isSidechain ? s.mainAt : s.lastAt;
-        s.pending = { id: m.id, bucket: Math.floor(at / BUCKET_MS) * BUCKET_MS, t, at, feed: s.kind === 'subagent' ? 'agent' : s.feed, actions: tools, prevAt, model, write5m, write1h, outCost };
+        s.pending = { id: m.id, bucket: Math.floor(at / BUCKET_MS) * BUCKET_MS, t, at, feed: s.kind === 'subagent' ? 'agent' : s.feed, actions: tools, prevAt, model, write5m, write1h, outCost, readCost };
     }
     tokenRecords++;
     if (at > s.lastAt) s.lastAt = at;
@@ -396,39 +404,34 @@ function handleLine(s: SessionFile, line: Buffer): void {
         }
         return;
     }
-    // The signed-in account, every few replies. A change starts a new owner just after the last reply so far.
-    if (line.indexOf(SESSION_OWNER) !== -1) {
+    // Records found by their marker text. The text can also sit unescaped inside another record (a tool call's input
+    // object), so a line is taken as one of these only when its own type says so; any other line is read below.
+    if (line.indexOf(SESSION_OWNER) !== -1 || line.indexOf(BRIDGE_SESSION) !== -1 || line.indexOf(COMPACT_BOUNDARY) !== -1) {
+        let r: any;
         try {
-            const r = JSON.parse(line.toString('utf8'));
-            if (r?.type === 'session-owner' && typeof r.accountUuid === 'string') {
+            r = JSON.parse(line.toString('utf8'));
+        } catch {
+            return; // A broken line: skip it.
+        }
+        // The signed-in account, every few replies. A change starts a new owner just after the last reply so far.
+        if (r?.type === 'session-owner') {
+            if (typeof r.accountUuid === 'string') {
                 const owners = s.owners ?? (s.owners = []);
                 if (owners[owners.length - 1]?.[1] !== r.accountUuid) owners.push([s.lastAt + 1, r.accountUuid]);
             }
-        } catch {
-            // A broken line: skip it.
+            return;
         }
-        return;
-    }
-    // Remote Control: Claude Code writes the chat's link (bridgeSessionId) as it goes, and an empty one when it ends.
-    if (line.indexOf(BRIDGE_SESSION) !== -1) {
-        try {
-            const r = JSON.parse(line.toString('utf8'));
-            if (r?.type === 'bridge-session' && typeof r.bridgeSessionId === 'string') s.remote = r.bridgeSessionId || null;
-        } catch {
-            // A broken line: skip it.
+        // Remote Control: Claude Code writes the chat's link (bridgeSessionId) as it goes, and an empty one when it ends.
+        if (r?.type === 'bridge-session') {
+            if (typeof r.bridgeSessionId === 'string') s.remote = r.bridgeSessionId || null;
+            return;
         }
-        return;
-    }
-    // A compaction: the context is its new size from now on, not the last reply's (which showed the size before it).
-    if (line.indexOf(COMPACT_BOUNDARY) !== -1) {
-        try {
-            const r = JSON.parse(line.toString('utf8'));
-            const post = r?.compactMetadata?.postTokens;
-            if (r?.subtype === 'compact_boundary' && !r.isSidechain && typeof post === 'number' && post > 0) s.context = post;
-        } catch {
-            // A broken line: skip it.
+        // A compaction: the context is its new size from now on, not the last reply's (which showed the size before it).
+        if (r?.subtype === 'compact_boundary') {
+            const post = r.compactMetadata?.postTokens;
+            if (!r.isSidechain && typeof post === 'number' && post > 0) s.context = post;
+            return;
         }
-        return;
     }
     // A message of the user's (not a tool's result, not a hidden reminder) feeds the next request.
     if (!isUsage && line.indexOf(TYPE_USER) !== -1 && line.indexOf(TOOL_RESULT) === -1 && line.indexOf(IS_META) === -1) s.feed = 'prompt';
@@ -578,8 +581,9 @@ export class Scanner extends EventEmitter {
             // Not there yet: the sweep watches for it.
         }
         this.root = root;
-        const cached = load() as { v?: number; sessions?: SessionFile[] } | undefined;
-        if (cached?.v === CACHE_VERSION && Array.isArray(cached.sessions)) {
+        // Each reply's cost is worked out when its file is read: a cache made with other prices is read again.
+        const cached = load() as { v?: number; prices?: string; sessions?: SessionFile[] } | undefined;
+        if (cached?.v === CACHE_VERSION && cached.prices === priceKey() && Array.isArray(cached.sessions)) {
             for (const s of cached.sessions) this.sessions.set(s.file, s);
         }
     }
@@ -786,6 +790,6 @@ export class Scanner extends EventEmitter {
     private flushSave(): void {
         if (this.saveTimer) clearTimeout(this.saveTimer);
         this.saveTimer = undefined;
-        this.save({ v: CACHE_VERSION, sessions: this.all() });
+        this.save({ v: CACHE_VERSION, prices: priceKey(), sessions: this.all() });
     }
 }

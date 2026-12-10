@@ -3,8 +3,8 @@
 import { BigRequest, SessionFile, Tokens, tokensOf, topOf } from './scanner';
 import { UsageSnapshot } from './claudeUsage';
 import { UsageReport } from './usageReport';
-import { activeStops, cacheStates, chatList, CacheState, DAY, HOUR, limitWindowKey, ModelSpend, projectOf, spendByKind, spendByModel, spendBySession, sumTokens, used, windowView, WindowView } from './usageMath';
-import { PLAN_PRICES, PRICES_AS_OF } from './prices';
+import { activeStops, cacheStates, CacheState, DAY, HOUR, limitWindowKey, ModelSpend, projectOf, spendByKind, spendByModel, spendBySession, sumTokens, used, windowView, WindowView } from './usageMath';
+import { customPrices, PLAN_PRICES, PRICES_AS_OF } from './prices';
 
 // A cache expiring this soon shows in the status bar.
 export const CACHE_WARN_MS = 10 * 60_000;
@@ -176,6 +176,7 @@ export function modelsView(files: SessionFile[], buckets: Map<number, Tokens>, s
         periods,
         plan: price ? { name: planName, count: plans.length, price, fromSetting: planPriceSetting > 0, defaultPrice } : null,
         pricesAsOf: PRICES_AS_OF,
+        customPrices: customPrices(),
     };
 }
 
@@ -192,7 +193,7 @@ export function usageView(
     planPrice = 0,
     limitFiles: SessionFile[] = files,
     otherPlans: (string | null)[] = [],
-    remoteLinks: Set<string> = new Set(),
+    windowOf?: (model: string | null, file: SessionFile) => number | null,
 ) {
     const buckets = tokenBuckets(files);
     const limitBuckets = limitFiles === files ? buckets : tokenBuckets(limitFiles);
@@ -207,9 +208,9 @@ export function usageView(
         days,
         lastReplyAt: lastReplyAt(limitFiles),
         // The conversations used in the last day, with when their cache expires.
-        caches: cacheStates(files, now, DAY, home),
+        caches: cacheStates(files, now, DAY, home, windowOf),
         // The conversations used in the last 7 days, with how full their context window is.
-        contexts: cacheStates(files, now, 7 * DAY, home).sort((a, b) => b.lastAt - a.lastAt),
+        contexts: cacheStates(files, now, 7 * DAY, home, windowOf).sort((a, b) => b.lastAt - a.lastAt),
         // /usage's tips and sign-in warning, from the dashboard's last background run.
         report,
         // Where the tokens went: the 7 days together, and each day.
@@ -222,8 +223,6 @@ export function usageView(
         models: modelsView(files, buckets, snap, planPrice, now, otherPlans),
         // The largest single requests of the 7 days.
         biggest: biggestRequests(files, buckets, starts[0], now + 1, home),
-        // Every chat, most recent first, with whether Remote Control is on.
-        chats: chatList(files, home, remoteLinks),
     };
 }
 
@@ -282,4 +281,24 @@ export function cacheWarning(caches: CacheState[], now: number): { text: string;
             `"${soon.title}" (${soon.project}): its cache expires at about ${new Date(soon.expiresAt).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })}.\n` +
             `A message after that writes its whole context again, about ${Math.round(soon.context / 1000)}K tokens. Click to open Headroom.`,
     };
+}
+
+// The Usage tab's sections, in their default order, by the keys the headroom.usageSections setting uses.
+export const USAGE_SECTIONS = ['limits', 'credits', 'tokens', 'spend', 'models', 'biggest'] as const;
+// The ones a new install shows: all of them, in that order (the user's choice on 2026-12-10).
+export const DEFAULT_USAGE_SECTIONS: readonly string[] = [...USAGE_SECTIONS];
+
+// The sections to show, in order, from the setting: each known key once, anything else dropped. A setting that isn't a
+// list gives the default; an empty list hides them all.
+export function usageSections(setting: unknown): string[] {
+    if (!Array.isArray(setting)) return [...DEFAULT_USAGE_SECTIONS];
+    const known = new Set<string>(USAGE_SECTIONS);
+    const out: string[] = [];
+    for (const k of setting) if (typeof k === 'string' && known.has(k) && !out.includes(k)) out.push(k);
+    return out;
+}
+
+// The collapsed sections, as stored or as the panel sends them: known keys only, each once. Anything else is none.
+export function collapsedSections(value: unknown): string[] {
+    return Array.isArray(value) ? usageSections(value) : [];
 }
