@@ -12,7 +12,7 @@ $pages = @{ preview = ([Uri](Join-Path $root 'tools\preview.html')).AbsoluteUri;
 $shots = @(
     @('overview', 'tab=usage&section=1&nav=on'),
     @('tokens', 'tab=usage&section=3'),
-    @('where-tokens-went', 'tab=usage&section=4'),
+    @('where-tokens-went', 'tab=usage&section=4&open=mcp'),
     @('models', 'tab=usage&section=5'),
     @('biggest', 'tab=usage&section=6'),
     @('cost-api', 'tab=usage&billing=api&section=3'),

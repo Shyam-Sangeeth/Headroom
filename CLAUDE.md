@@ -68,7 +68,9 @@ Layout:
   fed the request (`feed`): `prompt` after a user message, or the kind of the previous reply's tool. A request whose
   cache writes exceed both its cache reads and 20K tokens is a `reload`. Subagent files count entirely as `agent`.
   Kinds are kept in 15-minute blocks, so every timezone's midnight falls on a block edge and the day totals match
-  the daily chart exactly (checked on 2026-12-07). It doesn't import vscode, so `tools/real-check.js` can
+  the daily chart exactly (checked on 2026-12-07). `spendByKind` groups `mcp:<server>`, `skill:<name>` and `tool:<name>` into
+  `mcp`, `skills` and `tools`, each with `items` (tokens and cost, the sixth figure of `Tokens`); since 2026-12-10
+  (#26) those rows open in the panel to list every item (`spendOpen` in the panel's state). It doesn't import vscode, so `tools/real-check.js` can
   run it on the real files.
 - **Biggest requests:** the scanner keeps each file's 8 largest requests (by input + output + cache writes) per local
   day (`top`, `topOf`), with what fed them and the break since the conversation's previous request. Per day, not per

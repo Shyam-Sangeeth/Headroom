@@ -428,7 +428,9 @@ export interface KindSpend {
     key: string;                // prompt, reply, shell, read, edit, web, skills, mcp, agent, tools
     used: number;               // input, output and cache writes
     cacheReads: number;
-    items: { name: string; used: number }[]; // for skills, MCP servers and other tools: each one, largest first
+    cost: number;               // what it would cost at API list prices (costOf, each request's own model)
+    // For skills, MCP servers and other tools: each one, largest first, with its tokens and cost as above.
+    items: { name: string; used: number; cost: number }[];
 }
 
 // Groups a kind (see kindOfTool) for the chart, and names the item inside the group where there is one.
@@ -441,7 +443,7 @@ function groupOf(kind: string): [string, string | null] {
 
 // Tokens per kind of work between `from` and `to`, largest first.
 export function spendByKind(files: SessionFile[], from: number, to: number): KindSpend[] {
-    const groups = new Map<string, { used: number; cacheReads: number; items: Map<string, number> }>();
+    const groups = new Map<string, { used: number; cacheReads: number; cost: number; items: Map<string, [number, number]> }>();
     for (const f of files) {
         for (const [h, ks] of Object.entries(kindsOf(f))) {
             const hour = Number(h);
@@ -449,10 +451,14 @@ export function spendByKind(files: SessionFile[], from: number, to: number): Kin
             for (const [kind, t] of Object.entries(ks)) {
                 const [key, item] = groupOf(kind);
                 let g = groups.get(key);
-                if (!g) groups.set(key, (g = { used: 0, cacheReads: 0, items: new Map() }));
+                if (!g) groups.set(key, (g = { used: 0, cacheReads: 0, cost: 0, items: new Map() }));
                 g.used += used(t);
                 g.cacheReads += t[3];
-                if (item !== null) g.items.set(item, (g.items.get(item) ?? 0) + used(t));
+                g.cost += t[5];
+                if (item !== null) {
+                    const it = g.items.get(item) ?? [0, 0];
+                    g.items.set(item, [it[0] + used(t), it[1] + t[5]]);
+                }
             }
         }
     }
@@ -461,7 +467,8 @@ export function spendByKind(files: SessionFile[], from: number, to: number): Kin
             key,
             used: g.used,
             cacheReads: g.cacheReads,
-            items: [...g.items.entries()].map(([name, u]) => ({ name, used: u })).sort((a, b) => b.used - a.used),
+            cost: g.cost,
+            items: [...g.items.entries()].map(([name, [u, c]]) => ({ name, used: u, cost: c })).sort((a, b) => b.used - a.used),
         }))
         .filter((g) => g.used > 0)
         .sort((a, b) => b.used - a.used);

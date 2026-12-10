@@ -685,6 +685,46 @@ table.data td:first-child {
     margin-bottom: 3px;
 }
 
+/* Where tokens went: a kind that opens to show each MCP server, skill or tool in it. */
+.spend-toggle {
+    padding: 0;
+    border: none;
+    color: inherit;
+    background: none;
+    text-align: left;
+}
+
+.spend-toggle:hover {
+    background: none;
+    text-decoration: underline;
+}
+
+.spend-chevron {
+    display: inline-block;
+    width: 12px;
+    color: var(--vscode-descriptionForeground);
+}
+
+.spend-items {
+    margin: 2px 0 8px 12px;
+    padding-left: 8px;
+    border-left: 1px solid var(--vscode-widget-border, rgba(128, 128, 128, 0.35));
+}
+
+.spend-item {
+    margin-bottom: 6px;
+    font-size: 12px;
+}
+
+.spend-item .meter-head > .session-title {
+    min-width: 0;
+}
+
+.spend-bar.item {
+    height: 4px;
+    opacity: 0.75;
+}
+
 .spend-figure {
     font-variant-numeric: tabular-nums;
     color: var(--vscode-descriptionForeground);

@@ -947,6 +947,20 @@ let spendSession = typeof saved.spendSession === 'string' ? saved.spendSession :
 // resolved to its index in render(), or the 7 days when it's no longer among them.
 /** @type {number | null} */
 let spendDayStart = typeof saved.spendDay === 'number' ? saved.spendDay : null;
+// The kinds whose rows are open to show each MCP server, skill or tool in them (keys of KINDS).
+/** @type {string[]} */
+let spendOpen = Array.isArray(saved.spendOpen) ? saved.spendOpen : [];
+
+// An item's name as people know it: claude.ai's connectors are MCP servers named claude_ai_<Name>.
+/** @param {string} key @param {string} name */
+function itemName(key, name) {
+    if (key === 'mcp' && name.startsWith('claude_ai_')) return `claude.ai ${name.slice(10).replace(/_/g, ' ')}`;
+    return name;
+}
+
+// What a kind's items are called, for the toggle's spoken label.
+/** @type {Record<string, string>} */
+const ITEM_KINDS = { mcp: 'MCP servers', skills: 'skills', tools: 'tools' };
 
 /** @type {Record<string, [string, string]>} each kind of work: its name and what it covers */
 const KINDS = {
@@ -1086,14 +1100,36 @@ function spendSection(spend, days) {
                 : h(
                       'div',
                       { class: 'spend-list' },
-                      ...kinds.map((/** @type {any} */ k) => {
+                      ...kinds.flatMap((/** @type {any} */ k) => {
                           const [name, about] = KINDS[k.key] ?? [k.key, ''];
                           const bar = h('div', { class: `spend-bar kind-${k.key}` });
                           bar.style.width = `${Math.max(1, (k.used / max) * 100)}%`;
+                          // MCP tools, skills and other tools open to show each server, skill or tool in them.
+                          const items = k.items || [];
+                          const open = items.length > 0 && spendOpen.includes(k.key);
+                          const label =
+                              items.length > 0
+                                  ? h(
+                                        'button',
+                                        {
+                                            class: 'spend-toggle',
+                                            'aria-expanded': String(open),
+                                            'aria-label': `${name}: ${open ? 'hide' : 'show'} each of its ${items.length} ${ITEM_KINDS[k.key] ?? 'items'}`,
+                                            onclick: () => {
+                                                spendOpen = open ? spendOpen.filter((x) => x !== k.key) : [...spendOpen, k.key];
+                                                hideTip();
+                                                render();
+                                            },
+                                        },
+                                        h('span', { class: 'spend-chevron', 'aria-hidden': 'true' }, open ? '▾' : '▸'),
+                                        name,
+                                        h('span', { class: 'quiet' }, ` (${items.length})`),
+                                    )
+                                  : h('span', {}, name);
                           const row = h(
                               'div',
-                              { class: 'spend-row', tabindex: 0 },
-                              h('div', { class: 'meter-head' }, h('span', {}, name), h('span', { class: 'spend-figure' }, `${compact(k.used)} · ${pct((k.used / total) * 100)}`)),
+                              { class: 'spend-row', tabindex: items.length > 0 ? undefined : 0 },
+                              h('div', { class: 'meter-head' }, label, h('span', { class: 'spend-figure' }, `${compact(k.used)} · ${pct((k.used / total) * 100)}`)),
                               bar,
                           );
                           const tip = (/** @type {MouseEvent} */ e) =>
@@ -1101,18 +1137,48 @@ function spendSection(spend, days) {
                                   h('div', { class: 'tip-title' }, `${full(k.used)} tokens`),
                                   h('div', {}, name),
                                   h('div', { class: 'tip-sub' }, about),
-                                  ...k.items.slice(0, 5).map((/** @type {any} */ it) => h('div', { class: 'tip-sub' }, `${it.name}: ${full(it.used)}`)),
+                                  typeof k.cost === 'number' && h('div', { class: 'tip-sub' }, `${usd(k.cost)} at API prices`),
                                   h('div', { class: 'tip-sub' }, `Cache reads: ${full(k.cacheReads)} (not counted in the total)`),
+                                  items.length > 0 && h('div', { class: 'tip-sub' }, open ? 'Click to hide each one.' : `Click to see each of the ${items.length}.`),
                               ]);
                           row.addEventListener('mousemove', tip);
                           row.addEventListener('mouseleave', hideTip);
-                          return row;
+                          if (!open) return [row];
+                          const top = items[0].used || 1;
+                          const list = h(
+                              'div',
+                              { class: 'spend-items', role: 'list', 'aria-label': `${name}: each of its ${ITEM_KINDS[k.key] ?? 'items'}` },
+                              ...items.map((/** @type {any} */ it) => {
+                                  const shown = itemName(k.key, it.name);
+                                  const itemBar = h('div', { class: `spend-bar item kind-${k.key}` });
+                                  itemBar.style.width = `${Math.max(1, (it.used / top) * 100)}%`;
+                                  const cost = typeof it.cost === 'number' ? ` · ${usd(it.cost)}` : '';
+                                  const el = h(
+                                      'div',
+                                      { class: 'spend-item', role: 'listitem', tabindex: 0, 'aria-label': `${shown}: ${compact(it.used)} tokens, ${pct((it.used / total) * 100)}${cost}` },
+                                      h('div', { class: 'meter-head' }, h('span', { class: 'session-title' }, shown), h('span', { class: 'spend-figure' }, `${compact(it.used)}${cost}`)),
+                                      itemBar,
+                                  );
+                                  el.addEventListener('mousemove', (e) =>
+                                      showTip(/** @type {MouseEvent} */ (e), [
+                                          h('div', { class: 'tip-title' }, `${full(it.used)} tokens · ${pct((it.used / total) * 100)} of the period`),
+                                          h('div', {}, shown),
+                                          shown !== it.name && h('div', { class: 'tip-sub' }, it.name),
+                                          typeof it.cost === 'number' && h('div', { class: 'tip-sub' }, `${usd(it.cost)} at API prices, from each request's own model`),
+                                          h('div', { class: 'tip-sub' }, `${pct((it.used / k.used) * 100)} of ${name}`),
+                                      ]),
+                                  );
+                                  el.addEventListener('mouseleave', hideTip);
+                                  return el;
+                              }),
+                          );
+                          return [row, list];
                       }),
                   ),
             h(
                 'p',
                 { class: 'desc chart-note' },
-                'Each request\'s output counts toward what Claude did (a reply, or the tool it called). Its input counts toward what it received: your message, or the result of the tool called before. Click a day in the chart above to see that day, or a session below to see that session.',
+                'Each request\'s output counts toward what Claude did (a reply, or the tool it called). Its input counts toward what it received: your message, or the result of the tool called before. Click a day in the chart above to see that day, or a session below to see that session. Open MCP tools, Skills or Other tools to see each server, skill or tool, with what it would cost at API prices.',
             ),
             bySession,
         ),
@@ -1707,7 +1773,7 @@ let tab = saved.tab || 'usage';
 // Saves the tab and the choices made in the panel (see `saved`).
 function remember() {
     const day = typeof spendPeriod === 'number' && state && state.usage ? state.usage.days[spendPeriod] : null;
-    vscode.setState({ tab, historyOpen, spendSession, showTable, modelPeriod, spendDay: day ? day.start : null });
+    vscode.setState({ tab, historyOpen, spendSession, spendOpen, showTable, modelPeriod, spendDay: day ? day.start : null });
 }
 
 /** @param {Tab} t */

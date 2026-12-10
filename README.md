@@ -171,14 +171,21 @@ the period from the list, or click a day in the chart above (click it again for 
 | Claude's replies | What Claude writes to you, including its thinking |
 | Your messages | What you type, with the reminders Claude Code adds to it |
 | Web pages and searches | WebFetch and WebSearch |
-| MCP tools | Tools from MCP servers. Hover for each server |
-| Skills | Loading and following skills. Hover for each skill |
-| Other tools | Other built-in tools. Hover for each tool |
+| MCP tools | Tools from MCP servers. Open it for each server |
+| Skills | Loading and following skills. Open it for each skill |
+| Other tools | Other built-in tools. Open it for each tool |
 
 Each kind keeps its own colour whatever the period or session: reloads blue, shell commands orange, reading files
 teal, editing files amber, subagents pink, Claude's replies green and your messages violet. Web, MCP tools, skills
 and other tools share grey. The colours come from a palette checked for colour-blind readers, and every bar carries
 its name too. The bars in **By session** are grey, because they show sessions rather than kinds of work.
+
+**Each MCP server, skill and tool.** Click **MCP tools**, **Skills** or **Other tools** (▸) to open it: it lists
+every server, skill or tool in it, largest first, with its tokens and what they would cost at API prices (each
+request's own model at list price, as in **Models and API cost**). That shows which ones are worth turning off.
+claude.ai's connectors show by name, such as "claude.ai Google Drive". The list follows the period and the session
+you picked, and stays open when you switch views. It can't count what an MCP server's tool definitions add to every
+request whether you use it or not: the session files don't show that apart.
 
 **By session.** Below the bars, every session used in the period, largest first, with its share of the period's
 tokens. Only sessions used in the last 7 days are listed, and subagents count toward the session that started them.

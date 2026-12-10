@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- **Where tokens went:** MCP tools, Skills and Other tools open to list each server, skill or tool, with its tokens
+  and what they would cost at API prices. Until now only a tooltip showed them: the five largest, by tokens. (#26)
+
 ## 0.4.4
 
 ### Fixed
