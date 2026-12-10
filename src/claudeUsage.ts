@@ -111,15 +111,26 @@ export function readAccount(file?: string): Account {
 // holds it (seen on 2026-12-10, Claude Code 2.1.341: the two entries were the two chats with Remote Control on, and their
 // pids two running claude processes; createdAt is in ms and matches procStart, the process's start). This field isn't
 // documented, so the RC tab is a beta. A chat's own file says which link it has (SessionFile.remote), but a process that
-// was killed never writes the empty record that ends it, so the process has to be running too. And a link made before
-// the computer last started is left over from a crash: its pid may belong to another program by now.
-export function remoteControlLinks(file?: string, alive: (pid: number) => boolean = processAlive, bootAt = Date.now() - os.uptime() * 1000): Set<string> | null {
+// was killed never writes the empty record that ends it, so the process has to be running too, and be the same
+// process: after a crash its pid may belong to another program. `sameProcess` says whether the pid's process started at
+// `procStart` (true, false, or undefined while unknown; see processStarts, Windows only). Without an answer, a link
+// made before the computer last started is taken as left over; the uptime that tells is only a fallback, since
+// Windows' Fast Startup keeps it running across a shutdown.
+// No file gives an empty set. A file that can't be read or parsed (Claude Code may be writing it) throws: the caller
+// keeps its last answer, as an empty set would show every chat as off and offer to turn on, which is a toggle.
+export function remoteControlLinks(
+    file?: string,
+    alive: (pid: number) => boolean = processAlive,
+    bootAt = Date.now() - os.uptime() * 1000,
+    sameProcess: (pid: number, procStart: string) => boolean | undefined = () => undefined,
+): Set<string> | null {
     const out = new Set<string>();
     let cfg: any;
     try {
         cfg = readConfig(file);
-    } catch {
-        return out;
+    } catch (e) {
+        if ((e as NodeJS.ErrnoException).code === 'ENOENT') return out;
+        throw e;
     }
     const links = cfg?.replBridgePlaceholders;
     if (links === undefined || links === null) return out;
@@ -129,8 +140,10 @@ export function remoteControlLinks(file?: string, alive: (pid: number) => boolea
     if (entries.length > 0 && entries.every(([, v]) => typeof v?.pid !== 'number')) return null;
     for (const [id, v] of entries) {
         if (typeof v?.pid !== 'number') continue;
+        const same = typeof v.procStart === 'string' ? sameProcess(v.pid, v.procStart) : undefined;
+        if (same === false) continue;
         // A minute's leeway: the boot time comes from the uptime, which isn't exact.
-        if (typeof v.createdAt === 'number' && v.createdAt < bootAt - 60_000) continue;
+        if (same === undefined && typeof v.createdAt === 'number' && v.createdAt < bootAt - 60_000) continue;
         if (alive(v.pid)) out.add(id);
     }
     return out;

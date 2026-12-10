@@ -2262,9 +2262,10 @@ function tabBar() {
         ['accounts', 'Accounts'],
         ['settings', '⚙'],
     ];
-    // The RC tab, a beta, only when it's turned on in Settings; β marks it.
-    if (state.remoteControl) tabs.splice(5, 0, ['rc', h('span', {}, 'RC', h('sup', { class: 'beta-mark', 'aria-hidden': 'true' }, 'β'))]);
+    // The Limits tab doesn't exist with API billing.
     if (apiBilling()) tabs.splice(3, 1);
+    // The RC tab, a beta, after Usage and only when it's turned on in Settings; a β in a blue circle marks it.
+    if (state.remoteControl) tabs.splice(1, 0, ['rc', h('span', {}, 'RC', h('span', { class: 'beta-mark', 'aria-hidden': 'true' }, 'β'))]);
     return h(
         'nav',
         // Seven tabs need tighter spacing to stay on one line in a narrow sidebar.
@@ -2342,7 +2343,8 @@ function render() {
     else body = [settingsSection(), usageSectionsSettings()];
     // Every element is rebuilt, so the focused control would be lost (and a keyboard user's place with it): one with
     // a data-focus key gets the focus back on its new copy.
-    const focused = document.activeElement instanceof HTMLElement ? document.activeElement.dataset.focus : undefined;
+    // Only while the panel has the focus: restoring it otherwise could take it from wherever the user is typing.
+    const focused = document.hasFocus() && document.activeElement instanceof HTMLElement ? document.activeElement.dataset.focus : undefined;
     app.replaceChildren(
         ...[signInBanner()].filter((x) => x),
         tabBar(),

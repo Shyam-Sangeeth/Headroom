@@ -1003,11 +1003,21 @@ body.vscode-light {
     color: var(--vscode-descriptionForeground);
 }
 
-/* The β after the tab's name. */
+/* The β after the tab's name, in a blue circle. */
 .beta-mark {
-    margin-left: 1px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 13px;
+    height: 13px;
+    margin-left: 3px;
+    border-radius: 50%;
     font-size: 9px;
-    line-height: 0;
+    font-weight: 600;
+    line-height: 1;
+    vertical-align: 1px;
+    color: #fff;
+    background: var(--viz-accent);
 }
 
 .chat-row {

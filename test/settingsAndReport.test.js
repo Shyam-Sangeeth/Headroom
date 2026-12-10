@@ -206,3 +206,28 @@ test('remoteControlLinks: a link made before the computer started is a leftover,
     fs.writeFileSync(file, JSON.stringify({ replBridgePlaceholders: {} }));
     assert.deepEqual([...remoteControlLinks(file, alive, boot)], [], 'none open');
 });
+
+test("remoteControlLinks: the process that started at procStart decides, and a file being written throws", () => {
+    const file = path.join(dir, 'rc3.claude.json');
+    const boot = 1_000_000_000;
+    const alive = () => true;
+    fs.writeFileSync(file, JSON.stringify({ replBridgePlaceholders: { cse_same: { pid: 11, procStart: '111', createdAt: boot - 3_600_000 }, cse_other: { pid: 12, procStart: '222', createdAt: boot + 5000 }, cse_unknown: { pid: 13, procStart: '333', createdAt: boot - 3_600_000 } } }));
+    const same = (pid, start) => (pid === 11 ? start === '111' : pid === 12 ? false : undefined);
+    // Fast Startup keeps the uptime across a shutdown, so a known same process wins over the boot time; an unknown one
+    // falls back to it.
+    assert.deepEqual([...remoteControlLinks(file, alive, boot, same)].sort(), ['cse_same'], 'cse_other: its pid is another process now');
+    fs.writeFileSync(file, '{"replBridgePlaceholders": {"cse_a": {"pid": 1');
+    assert.throws(() => remoteControlLinks(file, alive, boot), 'half written: the caller keeps its last answer');
+});
+
+test('processStarts: when each pid started, as Claude Code writes procStart', async () => {
+    const { processStarts, parseProcessStarts } = require('../out/processStart');
+    assert.deepEqual([...parseProcessStarts('12 134414128011481404\r\nnoise\n7 1\n')], [[12, '134414128011481404'], [7, '1']]);
+    if (process.platform !== 'win32') {
+        assert.equal((await processStarts([process.pid])).size, 0, 'Windows only');
+        return;
+    }
+    const starts = await processStarts([process.pid, 2147483000]);
+    assert.match(starts.get(process.pid) ?? '', /^\d{17,}$/, 'this test is running');
+    assert.equal(starts.has(2147483000), false, 'no such pid');
+});

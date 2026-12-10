@@ -15,6 +15,7 @@ import { Billing, LimitWindow, readAccount, readUsage, remoteControlLinks, watch
 import { claudeExecutable, UsageRefresher } from './usageRefresh';
 import { readUsageReport, reportPath } from './usageReport';
 import { activeStops, cacheStates, chatList, DAY, ownedBy } from './usageMath';
+import { processStarts } from './processStart';
 import { autoContinued, continuedDueAt, continuedText, RunningChat, runningChats, switchBlockedText, findLimit, limitHistory, pausedLimits, pausedStatus, REMIND_LATE_MS, reminderDueAt, reminderDueNow, reminderText, samePath, ViewLimit } from './limitList';
 import { alertNotice, cacheWarning, collapsedSections, lastReplyAt, limitAlerts, limitsView, usageSections, usageView } from './usageView';
 import { OnceMarkers } from './onceMarkers';
@@ -367,7 +368,10 @@ class Dashboard {
         this.status.command = { command: 'headroom.show', title: 'Show Headroom', arguments: ['limits'] };
         this.cacheStatus.command = { command: 'headroom.show', title: 'Show Headroom', arguments: ['cache'] };
         ctx.subscriptions.push(this.status, this.cacheStatus);
-        const tick = setInterval(() => this.updateStatus(), 30_000);
+        const tick = setInterval(() => {
+            this.updateStatus();
+            this.recheckLinks();
+        }, 30_000);
         ctx.subscriptions.push({ dispose: () => clearInterval(tick) }, { dispose: () => this.dispose() });
     }
 
@@ -567,9 +571,61 @@ class Dashboard {
     // Every account's Remote Control links still held by a running Claude process; when any account's can't be read
     // (Claude Code keeps them another way now), the tab says it can't tell rather than showing every chat as off.
     private remoteControl(list: AccountView[]) {
-        const found = list.map((a) => remoteControlLinks(configFileOf(a.configDir)));
-        const live = found.some((l) => l === null) ? null : new Set(found.flatMap((l) => [...l!]));
+        const live = this.liveLinks(list);
         return { readable: live !== null, chats: chatList(this.allFiles(list), os.homedir(), live, Date.now()) };
+    }
+
+    // Each account's file's last answer, kept for when the file can't be read (Claude Code writing it): showing every
+    // chat as off would offer "+ Remote" on chats that have it, and /remote-control would turn those off.
+    private linksByFile = new Map<string, Set<string> | null>();
+    // Whether a link's pid is still the process that made it: `pid:procStart` → the answer and when it was checked.
+    private sameProcessChecks = new Map<string, { same: boolean; at: number }>();
+    private sameProcessPending = new Set<string>();
+    private liveLinksKey = '';
+
+    private liveLinks(list: AccountView[]): Set<string> | null {
+        const found = list.map((a) => {
+            const file = configFileOf(a.configDir);
+            try {
+                const links = remoteControlLinks(file, undefined, undefined, (pid, procStart) => this.sameProcess(pid, procStart));
+                this.linksByFile.set(file, links);
+                return links;
+            } catch {
+                return this.linksByFile.get(file) ?? new Set<string>();
+            }
+        });
+        const live = found.some((l) => l === null) ? null : new Set(found.flatMap((l) => [...l!]));
+        this.liveLinksKey = live === null ? 'unknown' : [...live].sort().join(',');
+        return live;
+    }
+
+    // Known, or undefined while a check runs (Windows only; elsewhere always undefined). An answer is checked again
+    // after 5 minutes: a process that ended and gave its pid to another in the meantime would fool a lasting answer.
+    private sameProcess(pid: number, procStart: string): boolean | undefined {
+        if (process.platform !== 'win32') return undefined;
+        const key = `${pid}:${procStart}`;
+        const known = this.sameProcessChecks.get(key);
+        if (known && Date.now() - known.at < 5 * 60_000) return known.same;
+        if (!this.sameProcessPending.has(key)) {
+            this.sameProcessPending.add(key);
+            void processStarts([pid]).then((starts) => {
+                this.sameProcessPending.delete(key);
+                const same = starts.get(pid) === procStart;
+                const changed = known?.same !== same;
+                this.sameProcessChecks.set(key, { same, at: Date.now() });
+                if (changed) this.refresh();
+            });
+        }
+        return known?.same;
+    }
+
+    // A Claude process that was killed writes nothing, so no file change shows its link has gone: every 30 seconds,
+    // while the RC tab is on and showing, the links are worked out again and the panel updated when they changed.
+    private recheckLinks(): void {
+        if (!this.runtime || !this.view?.visible || !config().get<boolean>('remoteControlTab', false)) return;
+        const before = this.liveLinksKey;
+        this.liveLinks(accounts());
+        if (this.liveLinksKey !== before) this.refresh();
     }
 
     // Coalesces bursts of changes (a session writing many lines) into one update.

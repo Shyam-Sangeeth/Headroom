@@ -27,7 +27,8 @@ don't carry over: `globalState` is per extension ID. It has six tabs, and a seve
   `decorateSection` in `dashboard.js` adds ▾ and ⋯ to the heading, and `sectionSummary` gives each summary line from
   data the panel already has. Move up and Move down swap with the next section the tab draws (`moveSection`'s
   `among`), and the panel sends the whole collapsed list (`collapsedSections` in `usageView.ts` checks it). A
-  `data-focus` key on a control gets it the focus back after `render()` rebuilds the panel. The Settings tab lists the sections (`usageSectionsSettings`). The preview shows every
+  `data-focus` key on a control gets it the focus back after `render()` rebuilds the panel, only while the panel has
+  the focus (`document.hasFocus()`), so a state push never takes it from where the user is typing. The Settings tab lists the sections (`usageSectionsSettings`). The preview shows every
   section unless `&sections=` says otherwise, and takes `&collapsed=` and `&menu=` for the screenshots.
 - **Cache:** each conversation's cache expiry (since 2026-12-07; it was the last Usage section), and below it each
   conversation of the last 7 days with how full its context window is (`contexts`: `cacheStates` over 7 days, with
@@ -40,7 +41,7 @@ don't carry over: `globalState` is per extension ID. It has six tabs, and a seve
 - **Accounts** (since 2026-12-08): the user's Claude accounts side by side, which one the panel uses, Switch, Add
   account (sign-in terminal), Rename, Remove, Check now. See "Several accounts" below.
 - **RC** (beta, since 2026-12-11, from Sain's #23 for issue #22): off until `headroom.remoteControlTab` is on, then
-  shown before ⚙ as "RC" with a β. The last 30 days' chats (`chatList` and `CHAT_DAYS` in `usageMath.ts`) with
+  shown after Usage as "RC" with a β in a blue circle (`.beta-mark`). The last 30 days' chats (`chatList` and `CHAT_DAYS` in `usageMath.ts`) with
   whether Remote Control is on, and "+ Remote" on the others. The user asked for its own tab rather than a Usage
   section. Off, `state().remoteControl` is null and Headroom doesn't read the links. See "Remote Control" below.
 - **Settings** (the ⚙ at the end of the tab bar, so six tabs fit 316 px; seven fit with `.tabs.tight`): billing (plan
@@ -146,7 +147,7 @@ so the Marketplace page shows them only once the repository is pushed. Release n
 has been used by hand, and on 2026-12-10 the panel on the user's work Mac (Claude Code on Amazon Bedrock, through a
 company gateway: no Claude login, so API billing); the README says so. Linux and the hook on macOS are untried. `.github/workflows/test.yml` runs `npm test` on Windows, macOS
 and Linux (Node 22) for every push and pull request that changes more than docs (Markdown files other than the README,
-and `docs/`, don't run it; since 2026-12-10) (145 tests on 2026-12-11). On 2026-12-09 all 105
+and `docs/`, don't run it; since 2026-12-10) (147 tests on 2026-12-11). On 2026-12-09 all 105
 then passed on all three, the first run on macOS and Linux, including the folder linking and the settings-link test that Windows skips without
 Developer Mode. A test that can't run on one system must skip there with a reason, not fail. On Linux the workflow also
 builds the `.vsix`, starts the extension from the unpacked package (`HEADROOM_EXTENSION_DIR` in `activate.test.js`),
@@ -366,16 +367,22 @@ Facts it relies on, checked on 2026-12-07 against Claude Code 2.1.337:
   writes the empty one, so a link counts as on only while `~/.claude.json`'s `replBridgePlaceholders` lists it with a
   `pid` that's running (`remoteControlLinks` in `claudeUsage.ts`; on that day its two entries were exactly the two
   chats with it on, both pids live `claude` processes). Each entry also has `procStart` (the process's start as a
-  Windows FILETIME on Windows), `createdAt` and `usedAt` (ms; seen on 2026-12-11), so a link created before the last
-  boot is skipped: after a crash and a reboot its pid can belong to another program, and `process.kill(pid, 0)` says
-  EPERM, which counts as running. PID reuse without a reboot isn't caught. If several chats name one live link, only
-  the most recent shows it. Entries with no `pid` at all, or a field that isn't an object, mean the form changed:
+  Windows FILETIME on Windows, exactly `Get-Process`'s `StartTime.ToFileTimeUtc()`, checked on 2026-12-11), `createdAt`
+  and `usedAt` (ms). After a crash the pid can belong to another program, and `process.kill(pid, 0)` says EPERM, which
+  counts as running. So on Windows `processStarts` (`src/processStart.ts`, one PowerShell run, about 0.2 s) checks the
+  pid's process started at `procStart`: `Dashboard.sameProcess` caches the answer by `pid:procStart` for 5 minutes and
+  refreshes when it comes in. Until then, and on macOS and Linux, a link created before the last boot is skipped
+  (the uptime isn't enough on Windows alone: Fast Startup keeps it across a shutdown). If several chats name one live
+  link, only the most recent shows it. A `~/.claude.json` that can't be parsed (Claude Code writing it) makes
+  `remoteControlLinks` throw, and `liveLinks` keeps that file's last answer: an empty set would put "+ Remote" on
+  chats that have it on. A killed process changes no file, so while the tab is on and showing, the 30-second status
+  tick works the links out again (`recheckLinks`) and refreshes when they changed. Entries with no `pid` at all, or a field that isn't an object, mean the form changed:
   `remoteControlLinks` gives null and the tab says it can't tell, with no buttons. Headroom can't turn Remote Control
   on: the panel sends its Claude process a `remote_control` control request. The panel's `/remote-control` (alias
   `/rc`) toggles it, so "+ Remote" opens the chat with `/remote-control` typed in (`REMOTE_CONTROL` in
   `extension.ts`) and the user presses Enter. Offer it only on chats that are off: on an open chat it would turn it
   off. Clicking it in a real VS Code hasn't been tried yet.
-- **Marker text inside other records** (found in review on 2026-12-10). The scanner finds `session-owner`,
+- **Marker text inside other records** (found in review on 2026-12-10, #34). The scanner finds `session-owner`,
   `bridge-session` and `compact_boundary` records by their text before parsing, but that text can sit unescaped in a
   tool call's input object. Until `CACHE_VERSION` 16 such a reply was skipped (its tokens, cost and model lost);
   now a line is only taken as one of those records when its parsed type says so.

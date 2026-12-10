@@ -19,7 +19,7 @@
 
 - **Tokens:** a reply whose tool call had an input object containing the marker text of an account or compaction
   record (for example an MCP tool's `"type": "session-owner"` argument) was taken for that record, and its tokens,
-  cost and model weren't counted. Session files are read again once.
+  cost and model weren't counted. Session files are read again once. (#34)
 
 ## 0.4.5
 

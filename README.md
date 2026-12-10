@@ -528,12 +528,13 @@ The terminal's `claude` keeps using whatever folder that terminal has.
 
 Your chats of the last 30 days, most recent first: each one's title, project, model and when it last replied. Click a
 chat to open it in Claude Code. The tab is a beta and is off until you turn on **Remote Control tab** in
-[Settings](#settings); the tab bar then shows **RC** with a β.
+[Settings](#settings); the tab bar then shows **RC**, with a β in a blue circle, after **Usage**.
 
 **● Remote** marks a chat with Remote Control on, so you can go on with it from claude.ai or the Claude app. A chat
 counts as on while Claude Code's file for it names a Remote Control link and the Claude process that holds the link
-is still running: closing the chat, or VS Code, ends it. A link left over from before the computer last started
-doesn't count, and if several chats name the same link, only the most recent one shows it.
+is still running: closing the chat, or VS Code, ends it. A link whose Claude process has gone doesn't count, even
+when another program now has its process number, and if several chats name the same link, only the most recent one
+shows it.
 
 **+ Remote** on any other chat turns it on with Claude Code's own command. Only the Claude Code panel can do that, so
 the button opens the chat with `/remote-control` typed in, and you press Enter. If the chat is open already, Claude
