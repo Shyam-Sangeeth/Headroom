@@ -4,7 +4,7 @@ import { BigRequest, SessionFile, Tokens, tokensOf, topOf } from './scanner';
 import { UsageSnapshot } from './claudeUsage';
 import { UsageReport } from './usageReport';
 import { activeStops, cacheStates, CacheState, DAY, HOUR, limitWindowKey, ModelSpend, projectOf, spendByKind, spendByModel, spendBySession, sumTokens, used, windowView, WindowView } from './usageMath';
-import { PLAN_PRICES, PRICES_AS_OF } from './prices';
+import { customPrices, PLAN_PRICES, PRICES_AS_OF } from './prices';
 
 // A cache expiring this soon shows in the status bar.
 export const CACHE_WARN_MS = 10 * 60_000;
@@ -176,6 +176,7 @@ export function modelsView(files: SessionFile[], buckets: Map<number, Tokens>, s
         periods,
         plan: price ? { name: planName, count: plans.length, price, fromSetting: planPriceSetting > 0, defaultPrice } : null,
         pricesAsOf: PRICES_AS_OF,
+        customPrices: customPrices(),
     };
 }
 
@@ -192,6 +193,7 @@ export function usageView(
     planPrice = 0,
     limitFiles: SessionFile[] = files,
     otherPlans: (string | null)[] = [],
+    windowOf?: (model: string | null, file: SessionFile) => number | null,
 ) {
     const buckets = tokenBuckets(files);
     const limitBuckets = limitFiles === files ? buckets : tokenBuckets(limitFiles);
@@ -206,9 +208,9 @@ export function usageView(
         days,
         lastReplyAt: lastReplyAt(limitFiles),
         // The conversations used in the last day, with when their cache expires.
-        caches: cacheStates(files, now, DAY, home),
+        caches: cacheStates(files, now, DAY, home, windowOf),
         // The conversations used in the last 7 days, with how full their context window is.
-        contexts: cacheStates(files, now, 7 * DAY, home).sort((a, b) => b.lastAt - a.lastAt),
+        contexts: cacheStates(files, now, 7 * DAY, home, windowOf).sort((a, b) => b.lastAt - a.lastAt),
         // /usage's tips and sign-in warning, from the dashboard's last background run.
         report,
         // Where the tokens went: the 7 days together, and each day.

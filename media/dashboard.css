@@ -1009,3 +1009,29 @@ body.vscode-light {
 .meter.mini {
     height: 5px;
 }
+
+/* The prices editor in Settings: label and field side by side, the fields lined up. */
+.price-grid {
+    display: grid;
+    grid-template-columns: 1fr 88px;
+    gap: 4px 8px;
+    margin: 4px 0;
+}
+
+.price-field {
+    display: contents;
+}
+
+.price-field span {
+    align-self: center;
+    color: var(--vscode-descriptionForeground);
+}
+
+.setting.text .price-field input {
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+}
+
+.setting.text .price-field input.changed {
+    border-color: var(--vscode-inputValidation-warningBorder, var(--vscode-focusBorder));
+}

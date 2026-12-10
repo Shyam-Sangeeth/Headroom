@@ -6,7 +6,10 @@ import * as os from 'os';
 import * as path from 'path';
 import * as vscode from 'vscode';
 import { Scanner, SessionFile } from './scanner';
-import { readAutoContinue, settingsPath, watchSettings, writeAutoContinue } from './claudeSettings';
+import { readAutoContinue, readSettings, settingsPath, watchSettings, writeAutoContinue } from './claudeSettings';
+import { windowsByAccount } from './contextWindow';
+import { builtInPriceSetting, modelName, PRICES_AS_OF, priceTable, setPrices, withoutPrice, withPrice } from './prices';
+import { claudeEnvs, providerOf } from './provider';
 import { hookedFolders, hookLogPath, hookScriptPath, hookStatus, installHook, refreshHook, removeHook, restoreHooks } from './autoContinueHook';
 import { Billing, LimitWindow, readAccount, readUsage, watchUsage } from './claudeUsage';
 import { claudeExecutable, UsageRefresher } from './usageRefresh';
@@ -33,10 +36,47 @@ function planPrice(): number {
     return Number.isFinite(v) && v > 0 ? v : 0;
 }
 
-// A Claude plan or API billing: the headroom.billing setting, or what the active account's ~/.claude.json says.
+// A Claude plan or API billing: the headroom.billing setting, else API billing through a cloud provider, else what
+// the active account's ~/.claude.json says.
 function billing(): Billing {
     const s = config().get<string>('billing', 'auto');
-    return s === 'plan' || s === 'api' ? s : readAccount().billing;
+    return s === 'plan' || s === 'api' ? s : activeProvider() ? 'api' : readAccount().billing;
+}
+
+// An account's settings.json (`dir`: its folder; the active one by default), {} when missing or not plain JSON.
+function claudeSettings(dir?: string): Record<string, any> {
+    try {
+        return readSettings(dir);
+    } catch {
+        return {};
+    }
+}
+
+// Where headroom.prices is set, the narrowest scope first: that's the value in force, so the editor changes it there.
+function pricesScope(): { value: unknown; target: vscode.ConfigurationTarget } {
+    const i = config().inspect('prices');
+    if (i?.workspaceFolderValue !== undefined) return { value: i.workspaceFolderValue, target: vscode.ConfigurationTarget.WorkspaceFolder };
+    if (i?.workspaceValue !== undefined) return { value: i.workspaceValue, target: vscode.ConfigurationTarget.Workspace };
+    return { value: i?.globalValue, target: vscode.ConfigurationTarget.Global };
+}
+
+function panelEnvSetting(): unknown {
+    return vscode.workspace.getConfiguration('claudeCode').get<unknown>('environmentVariables');
+}
+
+// Amazon Bedrock, Google Vertex AI or Microsoft Foundry when the account runs Claude Code through one (provider.ts).
+function providerIn(dir?: string): string | null {
+    return providerOf(claudeEnvs(claudeSettings(dir), panelEnvSetting(), process.env));
+}
+
+function activeProvider(): string | null {
+    return providerIn();
+}
+
+// Each conversation's context window as Claude Code measures it (/context), by its own account's settings
+// (contextWindow.ts: windowsByAccount).
+function contextWindows(list: AccountView[] = accounts()): (model: string | null, file: SessionFile) => number | null {
+    return windowsByAccount(list, (folder) => claudeSettings(folder), panelEnvSetting(), process.env);
 }
 
 function historyDays(): number {
@@ -80,7 +120,7 @@ let accountsMemo: { at: number; list: AccountView[] } | undefined;
 function accounts(): AccountView[] {
     const now = Date.now();
     if (accountsMemo && now - accountsMemo.at < 1000) return accountsMemo.list;
-    const list = listAccounts(config().get('accounts', []), currentAccountDir(), config().get<string>('mainAccountName', 'Main') || 'Main');
+    const list = listAccounts(config().get('accounts', []), currentAccountDir(), config().get<string>('mainAccountName', 'Main') || 'Main', providerIn);
     accountsMemo = { at: now, list };
     return list;
 }
@@ -92,6 +132,7 @@ function storageFor(ctx: vscode.ExtensionContext, id: string): string {
 
 // The account's usage in a few words, for pickers and messages: "5-hour 12%, weekly 30%".
 function usageWords(a: AccountView): string {
+    if (a.provider) return a.provider;
     if (!a.signedIn) return 'not signed in yet';
     if (!a.usage) return a.billing === 'api' ? 'API billing' : 'no usage figures yet';
     const now = Date.now();
@@ -172,6 +213,11 @@ class Scanners {
         return s;
     }
 
+    // Reads every chat folder again: after headroom.prices changed, since each reply's cost is worked out on reading.
+    rescanAll(): void {
+        for (const s of this.map.values()) s.rescan();
+    }
+
     // Stops the scanner reading an account's own chat folder, before that folder becomes a link.
     release(home: string): void {
         const key = Scanners.keyOf(home);
@@ -210,7 +256,8 @@ class AccountRuntime {
         this.scanner = scanners.get(this.id, configDir ?? defaultClaudeHome());
         const scanner = this.scanner;
         // Every minute: if the plan-limit figures are too old, have Claude Code fetch them again.
-        this.refresher = new UsageRefresher(this.storageDir, () => dashboard.post(), () => billing() === 'api', configDir);
+        // Through a cloud provider there's no /usage to run (no login, no figures, no tips): it stays off.
+        this.refresher = new UsageRefresher(this.storageDir, () => dashboard.post(), () => billing() === 'api', configDir, () => activeProvider() !== null);
         const refresher = this.refresher;
         // The active account's own replies, as the timer beside "Updated at" counts them (nextRuns in state()).
         const checkUsage = () => refresher.maybeRun(readUsage()?.fetchedAt ?? null, lastReplyAt(dashboard.limitFiles(undefined, scanner)));
@@ -337,10 +384,11 @@ class Dashboard {
     // The scanners of the signed-in accounts the panel doesn't use now, besides the active one's: one per real chat
     // folder, so an account sharing Main's chats adds none. Stops the scanners no listed account needs.
     private others(list = accounts()): { account: AccountView; scanner: Scanner }[] {
-        this.scanners.keep(list.filter((a) => a.active || a.signedIn).map((a) => a.folder));
+        // An account through a cloud provider has no Claude login but chats of its own all the same.
+        this.scanners.keep(list.filter((a) => a.active || a.signedIn || a.provider).map((a) => a.folder));
         const out: { account: AccountView; scanner: Scanner }[] = [];
         for (const a of list) {
-            if (a.active || !a.signedIn) continue;
+            if (a.active || !(a.signedIn || a.provider)) continue;
             const scanner = this.scanners.get(a.id, a.folder);
             if (scanner === this.scanner || out.some((o) => o.scanner === scanner)) continue;
             if (!this.listened.has(scanner)) {
@@ -455,11 +503,14 @@ class Dashboard {
         this.watchAccounts(list);
         // The activity sections take every account's files; the other accounts' plans go into the plan comparison.
         // Every other signed-in account's plan, also those sharing Main's chats (their replies are in the cost too).
-        const others = list.filter((a) => !a.active && a.signedIn);
+        // An account through a cloud provider bills through it: an old Claude sign-in there isn't a plan you pay for.
+        const others = list.filter((a) => !a.active && a.signedIn && !a.provider);
         return {
             billing: billing(),
             billingSetting: c.get<string>('billing', 'auto'),
-            usage: usageView(this.allFiles(list), snap, readUsageReport(this.runtime.storageDir), os.homedir(), Date.now(), planPrice(), files, others.map((a) => a.plan)),
+            provider: activeProvider(),
+            // Through a cloud provider /usage doesn't run: a report from before (its tips, a sign-in warning) would stay.
+            usage: usageView(this.allFiles(list), snap, activeProvider() ? null : readUsageReport(this.runtime.storageDir), os.homedir(), Date.now(), planPrice(), files, others.map((a) => a.plan), contextWindows(list)),
             paused: this.paused(),
             history: this.history(list, Date.now() - historyDays() * DAY),
             historyDays: historyDays(),
@@ -475,6 +526,8 @@ class Dashboard {
             // Chats Claude is working in, on any account: the Accounts tab's Switch waits for them.
             running: runningNow(),
             settings: {
+                // The prices editor: the prices in use, the built-in ones (to mark and reset changes), and their date.
+                prices: { models: priceTable(), builtIn: builtInPriceSetting(), names: Object.fromEntries(Object.keys(priceTable()).map((k) => [k, modelName(k)])), asOf: PRICES_AS_OF },
                 autoContinue: readAutoContinue(),
                 settingsPath: settingsPath(),
                 hook: { ...hookStatus(), logExists: fs.existsSync(hookLogPath()) },
@@ -570,6 +623,26 @@ class Dashboard {
             case 'setOption':
                 if (['remindAtReset', 'notifyContinued', 'reminderDelaySeconds', 'continueMessage', 'refreshUsageMinutes', 'limitAlerts', 'alertPercent', 'planPrice', 'billing'].includes(m.key)) {
                     await config().update(m.key, m.value, vscode.ConfigurationTarget.Global);
+                }
+                break;
+            case 'setPrice':
+                // One figure of one model in the Settings tab's prices editor; only changed models are stored, in the
+                // settings that hold headroom.prices now (a workspace's, if it sets them, else the user's).
+                if (typeof m.model === 'string' && typeof m.field === 'string' && typeof m.value === 'number' && Number.isFinite(m.value) && m.value >= 0) {
+                    const { value, target } = pricesScope();
+                    await config().update('prices', withPrice(value, m.model, m.field, m.value), target);
+                }
+                break;
+            case 'resetPrice':
+                if (typeof m.model === 'string') {
+                    const { value, target } = pricesScope();
+                    await config().update('prices', withoutPrice(value, m.model), target);
+                } else {
+                    // Every scope that sets prices, so nothing is left to override the list prices.
+                    const i = config().inspect('prices');
+                    if (i?.workspaceFolderValue !== undefined) await config().update('prices', undefined, vscode.ConfigurationTarget.WorkspaceFolder);
+                    if (i?.workspaceValue !== undefined) await config().update('prices', undefined, vscode.ConfigurationTarget.Workspace);
+                    if (i?.globalValue !== undefined) await config().update('prices', undefined, vscode.ConfigurationTarget.Global);
                 }
                 break;
             case 'rescan':
@@ -730,7 +803,7 @@ class Dashboard {
         const now = Date.now();
         const files = this.limitFiles();
         // Every account's conversations, like the Cache tab.
-        show(this.cacheStatus, cacheWarning(cacheStates(this.allFiles(), now, DAY, os.homedir()), now));
+        show(this.cacheStatus, cacheWarning(cacheStates(this.allFiles(), now, DAY, os.homedir(), contextWindows()), now));
         // Usage limits, their alerts and the paused-session countdown are a plan's: API billing has none.
         const plan = billing() === 'plan';
         if (plan && config().get<boolean>('limitAlerts', true) && !this.scanning()) {
@@ -850,6 +923,10 @@ async function switchAccount(a: AccountView): Promise<boolean> {
         return false;
     }
     const who = a.email ? `${a.name} (${a.email})` : a.name;
+    if (a.provider) {
+        void vscode.window.showInformationMessage(`Switched to ${who}, which runs Claude Code through ${a.provider}. New and reopened Claude Code sessions use it; sessions already open keep their account.`);
+        return true;
+    }
     if (!a.signedIn) {
         void vscode.window.showInformationMessage(`Switched to ${who}, which isn't signed in yet. Sign in from the Accounts tab before starting a session.`);
         return true;
@@ -1050,6 +1127,8 @@ export function activate(ctx: vscode.ExtensionContext): void {
     copyOldStorage(ctx.globalStorageUri.fsPath);
     watchOldCopyHooks(ctx);
     if (ctx.globalState.get('scanCache') !== undefined) void ctx.globalState.update('scanCache', undefined); // before 0.4
+    // Before any scanner starts: the scan cache is kept per set of prices.
+    setPrices(config().get('prices'));
     const dashboard = new Dashboard(ctx);
 
     // The runtime for the active account, started again when the panel's account changes (from the Accounts tab, the
@@ -1078,6 +1157,7 @@ export function activate(ctx: vscode.ExtensionContext): void {
         vscode.commands.registerCommand('headroom.switchAccount', () => pickAndSwitch()),
         vscode.commands.registerCommand('headroom.addAccount', () => addAccount()),
         vscode.workspace.onDidChangeConfiguration((e) => {
+            if (e.affectsConfiguration('headroom.prices') && setPrices(config().get('prices'))) dashboard.scanners.rescanAll();
             if (e.affectsConfiguration('headroom') || e.affectsConfiguration('claudeCode.environmentVariables')) accountsMemo = undefined;
             if (e.affectsConfiguration('claudeCode.environmentVariables')) start();
             if (e.affectsConfiguration('headroom') || e.affectsConfiguration('claudeCode.environmentVariables')) dashboard.refresh();

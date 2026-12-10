@@ -541,7 +541,14 @@ export interface CacheState {
 // The conversations used in the last `withinMs`, with when their cache expires. Anthropic keeps a conversation's
 // cached context for its lifetime (an hour for Claude Code's sessions here) after the last request that used it; the
 // next message after that writes the whole context again, which "Where tokens went" counts as a reload.
-export function cacheStates(files: SessionFile[], now: number, withinMs: number, home: string): CacheState[] {
+// `windowOf`: a conversation's context window as Claude Code measures it (contextWindow.ts), the model's own by default.
+export function cacheStates(
+    files: SessionFile[],
+    now: number,
+    withinMs: number,
+    home: string,
+    windowOf: (model: string | null, file: SessionFile) => number | null = (model) => contextWindowOf(model),
+): CacheState[] {
     const out: CacheState[] = [];
     for (const s of files) {
         if (s.kind !== 'session' || !s.mainAt || now - s.mainAt > withinMs) continue;
@@ -555,7 +562,7 @@ export function cacheStates(files: SessionFile[], now: number, withinMs: number,
             ttlMs: s.cacheTtlMs || 3600_000,
             expiresAt: s.mainAt + (s.cacheTtlMs || 3600_000),
             model: s.lastModel ? modelName(s.lastModel) : null,
-            window: contextWindowOf(s.lastModel),
+            window: windowOf(s.lastModel, s),
             account: s.account ?? null,
         });
     }
