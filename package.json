@@ -2,7 +2,7 @@
   "name": "headroom-for-claude-code",
   "displayName": "Headroom for Claude Code",
   "description": "How much of your Claude Code usage limits is left and how long it lasts at your pace, where your tokens go, each chat's cache and context window, and several Claude accounts side by side.",
-  "version": "0.4.5",
+  "version": "0.5.0",
   "publisher": "shyam-sangeeth",
   "license": "MIT",
   "icon": "media/icon.png",
