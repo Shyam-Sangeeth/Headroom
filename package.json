@@ -142,7 +142,7 @@
             "enumDescriptions": ["Plan limits", "Usage credits", "Tokens used, last 7 days", "Where tokens went", "Models and API cost", "Biggest requests"]
           },
           "uniqueItems": true,
-          "default": ["limits", "credits", "tokens", "models"],
+          "default": ["limits", "credits", "tokens", "spend", "models", "biggest"],
           "markdownDescription": "The sections the Usage tab shows, in order. A section left out is hidden. Plan limits and Usage credits show only with a Claude plan. The Settings tab's **Usage sections** changes this for you."
         },
         "headroom.prices": {

@@ -8,7 +8,7 @@ const path = require('path');
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'headroom-test-'));
 process.env.CLAUDE_CONFIG_DIR = dir;
 const { runningChats, switchBlockedText, RUNNING_QUIET_MS, autoContinued, continuedDueAt, continuedText, pausedLimits, limitHistory, findLimit, pausedStatus, formatLeft, limitLabel, reminderText, reminderDueAt, reminderDueNow, REMIND_LATE_MS, PAUSED_WINDOW_MS } = require('../out/limitList');
-const { limitAlerts, alertNotice, cacheWarning, latestReplyCost, lastSevenDays, usageView, biggestRequests, tokenBuckets, CACHE_WARN_MS, usageSections, USAGE_SECTIONS, DEFAULT_USAGE_SECTIONS } = require('../out/usageView');
+const { limitAlerts, alertNotice, cacheWarning, latestReplyCost, lastSevenDays, usageView, biggestRequests, tokenBuckets, CACHE_WARN_MS, usageSections, collapsedSections, USAGE_SECTIONS, DEFAULT_USAGE_SECTIONS } = require('../out/usageView');
 const { BUCKET_MS } = require('../out/scanner');
 const { OnceMarkers } = require('../out/onceMarkers');
 const { HOUR, DAY, limitWindowKey } = require('../out/usageMath');
@@ -277,6 +277,12 @@ test('usageSections: the setting gives the shown sections in order, each known o
     assert.deepEqual(usageSections([]), [], 'an empty list hides them all');
     assert.deepEqual(usageSections(['biggest', 'limits', 'biggest', 'nope', 3]), ['biggest', 'limits'], 'order kept, repeats and unknown keys dropped');
     assert.ok(DEFAULT_USAGE_SECTIONS.every((k) => USAGE_SECTIONS.includes(k)));
+});
+
+test('collapsedSections: known keys once; anything but a list is none collapsed', () => {
+    assert.deepEqual(collapsedSections(undefined), [], 'nothing stored yet');
+    assert.deepEqual(collapsedSections('tokens'), [], 'not a list');
+    assert.deepEqual(collapsedSections(['models', 'tokens', 'models', 'nope']), ['models', 'tokens']);
 });
 
 test('the panel and package.json list the same Usage sections as usageView.ts', () => {

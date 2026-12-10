@@ -285,8 +285,8 @@ export function cacheWarning(caches: CacheState[], now: number): { text: string;
 
 // The Usage tab's sections, in their default order, by the keys the headroom.usageSections setting uses.
 export const USAGE_SECTIONS = ['limits', 'credits', 'tokens', 'spend', 'models', 'biggest'] as const;
-// The ones a new install shows. Models and API cost stays on: with API billing it's what the bill is.
-export const DEFAULT_USAGE_SECTIONS: readonly string[] = ['limits', 'credits', 'tokens', 'models'];
+// The ones a new install shows: all of them, in that order (the user's choice on 2026-12-10).
+export const DEFAULT_USAGE_SECTIONS: readonly string[] = [...USAGE_SECTIONS];
 
 // The sections to show, in order, from the setting: each known key once, anything else dropped. A setting that isn't a
 // list gives the default; an empty list hides them all.
@@ -296,4 +296,9 @@ export function usageSections(setting: unknown): string[] {
     const out: string[] = [];
     for (const k of setting) if (typeof k === 'string' && known.has(k) && !out.includes(k)) out.push(k);
     return out;
+}
+
+// The collapsed sections, as stored or as the panel sends them: known keys only, each once. Anything else is none.
+export function collapsedSections(value: unknown): string[] {
+    return Array.isArray(value) ? usageSections(value) : [];
 }

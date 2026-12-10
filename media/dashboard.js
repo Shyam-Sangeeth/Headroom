@@ -1203,19 +1203,17 @@ function spendSection(spend, days) {
                           // MCP tools, skills and other tools open to show each server, skill or tool in them.
                           const items = k.items || [];
                           const open = items.length > 0 && spendOpen.includes(k.key);
+                          // A click anywhere on the row opens it (the tooltip says so); the button is for the keyboard,
+                          // and its click reaches the row too.
                           const label =
                               items.length > 0
                                   ? h(
                                         'button',
                                         {
                                             class: 'spend-toggle',
+                                            'data-focus': `spend-${k.key}`,
                                             'aria-expanded': String(open),
                                             'aria-label': `${name}: ${open ? 'hide' : 'show'} each of its ${items.length} ${ITEM_KINDS[k.key] ?? 'items'}`,
-                                            onclick: () => {
-                                                spendOpen = open ? spendOpen.filter((x) => x !== k.key) : [...spendOpen, k.key];
-                                                hideTip();
-                                                render();
-                                            },
                                         },
                                         h('span', { class: 'spend-chevron', 'aria-hidden': 'true' }, open ? '▾' : '▸'),
                                         name,
@@ -1234,11 +1232,18 @@ function spendSection(spend, days) {
                                   h('div', {}, name),
                                   h('div', { class: 'tip-sub' }, about),
                                   typeof k.cost === 'number' && h('div', { class: 'tip-sub' }, `${usd(k.cost)} ${spendPrices()}`),
-                                  h('div', { class: 'tip-sub' }, `Cache reads: ${full(k.cacheReads)} (not counted in the total)`),
+                                  h('div', { class: 'tip-sub' }, `Cache reads: ${full(k.cacheReads)} (not counted in the tokens or the cost)`),
                                   items.length > 0 && h('div', { class: 'tip-sub' }, open ? 'Click to hide each one.' : `Click to see each of the ${items.length}.`),
                               ]);
                           row.addEventListener('mousemove', tip);
                           row.addEventListener('mouseleave', hideTip);
+                          if (items.length > 0) {
+                              row.classList.add('opens');
+                              row.addEventListener('click', () => {
+                                  spendOpen = open ? spendOpen.filter((x) => x !== k.key) : [...spendOpen, k.key];
+                                  render();
+                              });
+                          }
                           if (!open) return [row];
                           const top = items[0].used || 1;
                           const list = h(
@@ -1257,7 +1262,7 @@ function spendSection(spend, days) {
                                   );
                                   el.addEventListener('mousemove', (e) =>
                                       showTip(/** @type {MouseEvent} */ (e), [
-                                          h('div', { class: 'tip-title' }, `${full(it.used)} tokens · ${pct((it.used / total) * 100)} of the period`),
+                                          h('div', { class: 'tip-title' }, `${full(it.used)} tokens · ${pct((it.used / total) * 100)} of ${chosen ? 'the session' : 'the period'}`),
                                           h('div', {}, shown),
                                           shown !== it.name && h('div', { class: 'tip-sub' }, it.name),
                                           typeof it.cost === 'number' && h('div', { class: 'tip-sub' }, `${usd(it.cost)} ${spendPrices()}, from each request's own model`),
@@ -1274,7 +1279,8 @@ function spendSection(spend, days) {
             h(
                 'p',
                 { class: 'desc chart-note' },
-                'Each request\'s output counts toward what Claude did (a reply, or the tool it called). Its input counts toward what it received: your message, or the result of the tool called before. Click a day in the chart above to see that day, or a session below to see that session. Open MCP tools, Skills or Other tools to see each server, skill or tool, with what it would cost at API prices.',
+                'Each request\'s output counts toward what Claude did (a reply, or the tool it called). Its input counts toward what it received: your message, or the result of the tool called before. Cache reads (the conversation read again) count in neither. Click a day in the chart above to see that day, or a session below to see that session. ' +
+                    `Open MCP tools, Skills or Other tools to see each server, skill or tool, with ${apiBilling() ? 'what it cost' : 'what it would cost at API prices'}. A subagent's own tool calls count under Subagents.`,
             ),
             bySession,
         ),
@@ -1845,7 +1851,7 @@ function signInBanner() {
 // Every Usage section in its default order, with its name and whether it needs a Claude plan. The keys are the
 // headroom.usageSections setting's (USAGE_SECTIONS in usageView.ts).
 const USAGE_SECTIONS = ['limits', 'credits', 'tokens', 'spend', 'models', 'biggest'];
-const DEFAULT_SECTIONS = ['limits', 'credits', 'tokens', 'models'];
+const DEFAULT_SECTIONS = ['limits', 'credits', 'tokens', 'spend', 'models', 'biggest'];
 /** @type {Record<string, string>} */
 const SECTION_NAMES = {
     limits: 'Plan limits',
@@ -1884,23 +1890,42 @@ function setSections(list) {
     render();
 }
 
+// Sends the whole list, so two quick clicks can't undo each other in the extension.
 /** @param {string} key */
 function toggleCollapsed(key) {
-    const collapsed = !isCollapsed(key);
-    state.collapsedSections = (state.collapsedSections || []).filter((/** @type {string} */ k) => k !== key).concat(collapsed ? [key] : []);
-    vscode.postMessage({ type: 'setCollapsed', key, collapsed });
+    const was = Array.isArray(state.collapsedSections) ? state.collapsedSections : [];
+    state.collapsedSections = isCollapsed(key) ? was.filter((/** @type {string} */ k) => k !== key) : [...was, key];
+    vscode.postMessage({ type: 'setCollapsed', value: state.collapsedSections });
     render();
 }
 
-/** @param {string} key @param {number} by -1 up, 1 down */
-function moveSection(key, by) {
+// Swaps a section with the next one up or down among `among`: the sections the Usage tab draws, so a move from its
+// ⋯ menu passes over ones that aren't drawn (Plan limits with API billing, Usage credits without credits) instead of
+// seeming to do nothing.
+/** @param {string} key @param {number} by -1 up, 1 down @param {string[]} among */
+function moveSection(key, by, among) {
     const list = [...shownSections()];
+    const at = among.indexOf(key);
+    const other = among[at + by];
+    if (at < 0 || other === undefined) return;
     const i = list.indexOf(key);
-    const j = i + by;
-    if (i < 0 || j < 0 || j >= list.length) return;
+    const j = list.indexOf(other);
+    if (i < 0 || j < 0) return;
     [list[i], list[j]] = [list[j], list[i]];
     setSections(list);
 }
+
+// The ⋯ menu closes on a click elsewhere or Esc.
+document.addEventListener('click', (e) => {
+    if (sectionMenu === null || /** @type {HTMLElement} */ (e.target).closest('.section-menu, .section-more')) return;
+    sectionMenu = null;
+    render();
+});
+document.addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape' || sectionMenu === null) return;
+    sectionMenu = null;
+    render();
+});
 
 // One line for a collapsed section, from what the panel already has.
 /** @param {string} key @returns {string} */
@@ -1950,22 +1975,25 @@ function sectionSummary(key) {
     return '';
 }
 
-// Gives a section its collapse button and ⋯ menu, and when collapsed keeps only its heading and summary.
-/** @param {HTMLElement} el @param {string} key */
-function decorateSection(el, key) {
+// Gives a section its collapse button and ⋯ menu, and when collapsed keeps only its heading and summary. `drawn` is
+// every section the tab draws, in order, for Move up and Move down.
+/** @param {HTMLElement} el @param {string} key @param {string[]} drawn */
+function decorateSection(el, key, drawn) {
     el.dataset.section = key;
     const head = /** @type {HTMLElement | null} */ (el.querySelector('h2'));
     if (!head) return el;
     const collapsed = isCollapsed(key);
     const name = sectionName(key);
     head.classList.add('collapsible', 'section-head');
-    // The toggle goes inside the title, so the heading's layout (title left, "Updated" right) stays as it was.
-    const title = head.firstElementChild && head.firstElementChild.tagName === 'SPAN' ? head.firstElementChild : head;
+    // The toggle goes inside the title, so the heading's layout (title left, "Updated" right) stays as it was. The
+    // title is the heading's first span that isn't "Updated at"; a heading of plain text takes it at its start.
+    const title = [...head.children].find((c) => c.tagName === 'SPAN' && !c.classList.contains('updated')) || head;
     title.prepend(
         h(
             'button',
             {
                 class: 'section-toggle',
+                'data-focus': `toggle-${key}`,
                 'aria-expanded': String(!collapsed),
                 'aria-label': `${collapsed ? 'Expand' : 'Collapse'} ${name}`,
                 title: collapsed ? 'Expand' : 'Collapse to a summary',
@@ -1981,6 +2009,7 @@ function decorateSection(el, key) {
             'button',
             {
                 class: 'section-more',
+                'data-focus': `more-${key}`,
                 'aria-label': `${name}: move or hide`,
                 'aria-expanded': String(sectionMenu === key),
                 title: 'Move or hide this section',
@@ -1998,16 +2027,15 @@ function decorateSection(el, key) {
         if (/** @type {HTMLElement} */ (e.target).closest('a, button, select, input')) return;
         toggleCollapsed(key);
     });
-    const list = shownSections();
-    const i = list.indexOf(key);
+    const i = drawn.indexOf(key);
     const menu =
         sectionMenu === key &&
         h(
             'div',
             { class: 'section-menu actions', role: 'group', 'aria-label': `${name} section` },
-            h('button', { disabled: i <= 0, onclick: () => moveSection(key, -1) }, '↑ Move up'),
-            h('button', { disabled: i < 0 || i >= list.length - 1, onclick: () => moveSection(key, 1) }, '↓ Move down'),
-            h('button', { onclick: () => ((sectionMenu = null), setSections(list.filter((k) => k !== key))) }, 'Hide'),
+            h('button', { 'data-focus': `up-${key}`, disabled: i <= 0, onclick: () => moveSection(key, -1, drawn) }, '↑ Move up'),
+            h('button', { 'data-focus': `down-${key}`, disabled: i < 0 || i >= drawn.length - 1, onclick: () => moveSection(key, 1, drawn) }, '↓ Move down'),
+            h('button', { onclick: () => ((sectionMenu = null), setSections(shownSections().filter((k) => k !== key))) }, 'Hide'),
             h('button', { class: 'link', onclick: () => ((sectionMenu = null), selectTab('settings')) }, 'All sections…'),
         );
     if (collapsed) {
@@ -2051,17 +2079,22 @@ function buildSection(key) {
 
 function usageTab() {
     const keys = shownSections().filter((k) => !(apiBilling() && PLAN_ONLY.includes(k)));
-    const out = [];
+    /** @type {[string, HTMLElement][]} */
+    const built = [];
     for (const key of keys) {
         const el = buildSection(key);
-        if (el) out.push(decorateSection(el, key));
+        if (el) built.push([key, el]);
     }
+    const drawn = built.map(([key]) => key);
+    const out = built.map(([key, el]) => decorateSection(el, key, drawn));
     if (out.length === 0) {
+        // Hidden by choice, or chosen but with nothing to draw (Plan limits with API billing, Usage credits off).
+        const why = shownSections().length === 0 ? 'Every Usage section is hidden. ' : 'The Usage sections you chose have nothing to show here. ';
         out.push(
             h(
                 'section',
                 {},
-                h('p', { class: 'empty' }, 'Every Usage section is hidden. ', h('a', { href: '#', onclick: (/** @type {Event} */ e) => (e.preventDefault(), selectTab('settings')) }, 'Choose sections in Settings'), '.'),
+                h('p', { class: 'empty' }, why, h('a', { href: '#', onclick: (/** @type {Event} */ e) => (e.preventDefault(), selectTab('settings')) }, 'Choose sections in Settings'), '.'),
             ),
         );
     }
@@ -2085,14 +2118,15 @@ function usageSectionsSettings() {
                 { class: 'section-choice-name' },
                 h('input', {
                     type: 'checkbox',
+                    'data-focus': `settings-show-${key}`,
                     checked: on,
                     onchange: (/** @type {any} */ e) => setSections(e.target.checked ? [...shown, key] : shown.filter((k) => k !== key)),
                 }),
                 h('span', {}, sectionName(key)),
                 planOnly ? h('span', { class: 'quiet' }, ' · plans only') : null,
             ),
-            h('button', { class: 'icon', disabled: !on || i === 0, 'aria-label': `Move ${sectionName(key)} up`, onclick: () => moveSection(key, -1) }, '↑'),
-            h('button', { class: 'icon', disabled: !on || i === shown.length - 1, 'aria-label': `Move ${sectionName(key)} down`, onclick: () => moveSection(key, 1) }, '↓'),
+            h('button', { class: 'icon', 'data-focus': `settings-up-${key}`, disabled: !on || i === 0, 'aria-label': `Move ${sectionName(key)} up`, onclick: () => moveSection(key, -1, shown) }, '↑'),
+            h('button', { class: 'icon', 'data-focus': `settings-down-${key}`, disabled: !on || i === shown.length - 1, 'aria-label': `Move ${sectionName(key)} down`, onclick: () => moveSection(key, 1, shown) }, '↓'),
         );
     };
     return h(
@@ -2216,6 +2250,9 @@ function render() {
                 ),
         ];
     else body = [settingsSection(), usageSectionsSettings()];
+    // Every element is rebuilt, so the focused control would be lost (and a keyboard user's place with it): one with
+    // a data-focus key gets the focus back on its new copy.
+    const focused = document.activeElement instanceof HTMLElement ? document.activeElement.dataset.focus : undefined;
     app.replaceChildren(
         ...[signInBanner()].filter((x) => x),
         tabBar(),
@@ -2237,6 +2274,10 @@ function render() {
             h('a', { href: '#', onclick: (/** @type {Event} */ e) => (e.preventDefault(), vscode.postMessage({ type: 'rescan' })) }, 'Rescan'),
         ),
     );
+    if (focused) {
+        const again = /** @type {HTMLElement | null} */ (app.querySelector(`[data-focus="${CSS.escape(focused)}"]`));
+        if (again) again.focus();
+    }
     // Every choice in the panel ends in a render, so this keeps them all.
     remember();
 }

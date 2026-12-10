@@ -16,7 +16,7 @@ $shots = @(
     @('models', 'tab=usage&section=5'),
     @('biggest', 'tab=usage&section=6'),
     @('usage-collapsed', 'tab=usage&section=1,2,3,4,5,6&nav=on&collapsed=limits,credits,tokens,spend,models,biggest&menu=models'),
-    @('usage-sections', 'tab=settings&section=2&sections=limits,credits,tokens,models'),
+    @('usage-sections', 'tab=settings&section=2&sections=limits,credits,tokens,spend,models,biggest'),
     @('cost-api', 'tab=usage&billing=api&section=3'),
     @('cache', 'tab=cache&section=1,2'),
     @('tips', 'tab=tips&section=1'),

@@ -767,9 +767,15 @@ table.data td:first-child {
     text-align: left;
 }
 
-.spend-toggle:hover {
+.spend-toggle:hover,
+.spend-row.opens:hover .spend-toggle {
     background: none;
     text-decoration: underline;
+}
+
+/* The whole row opens it, not only the name. */
+.spend-row.opens {
+    cursor: pointer;
 }
 
 .spend-chevron {

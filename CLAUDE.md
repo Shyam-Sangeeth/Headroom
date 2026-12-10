@@ -19,13 +19,15 @@ hook out of every folder. So while an old-ID folder is on disk the new copy note
 don't carry over: `globalState` is per extension ID. It has six tabs:
 - **Usage:** plan-limit meters with charts and estimates (the weekly one from your usual week), usage credits, tokens
   per day, where tokens went (by kind and by session), models and API cost, and the biggest requests. Since
-  2026-12-10 (#24) each section can be hidden, moved and collapsed
-  to a one-line summary: `headroom.usageSections` lists the shown keys in order (`usageSections` and
-  `USAGE_SECTIONS`/`DEFAULT_USAGE_SECTIONS` in `usageView.ts`; `dashboard.js` and package.json repeat both lists, and
-  `views.test.js` checks they agree). The default leaves out Where tokens went and Biggest requests. Collapsed
-  sections live in `globalState` (`collapsedSections`), not the panel's state, so they survive a restart.
+  2026-12-10 (#24) each section can be hidden, moved and collapsed to a one-line summary: `headroom.usageSections`
+  lists the shown keys in order (`usageSections` and `USAGE_SECTIONS`/`DEFAULT_USAGE_SECTIONS` in `usageView.ts`;
+  `dashboard.js` and package.json repeat both lists, and `views.test.js` checks they agree). The default is all six
+  (the user's choice on 2026-12-10; #24 had left out Where tokens went and Biggest requests). Collapsed sections live
+  in `globalState` (`collapsedSections`), not the panel's state, so they survive a restart.
   `decorateSection` in `dashboard.js` adds ▾ and ⋯ to the heading, and `sectionSummary` gives each summary line from
-  data the panel already has. The Settings tab lists the sections (`usageSectionsSettings`). The preview shows every
+  data the panel already has. Move up and Move down swap with the next section the tab draws (`moveSection`'s
+  `among`), and the panel sends the whole collapsed list (`collapsedSections` in `usageView.ts` checks it). A
+  `data-focus` key on a control gets it the focus back after `render()` rebuilds the panel. The Settings tab lists the sections (`usageSectionsSettings`). The preview shows every
   section unless `&sections=` says otherwise, and takes `&collapsed=` and `&menu=` for the screenshots.
 - **Cache:** each conversation's cache expiry (since 2026-12-07; it was the last Usage section), and below it each
   conversation of the last 7 days with how full its context window is (`contexts`: `cacheStates` over 7 days, with
@@ -78,7 +80,9 @@ Layout:
   Kinds are kept in 15-minute blocks, so every timezone's midnight falls on a block edge and the day totals match
   the daily chart exactly (checked on 2026-12-07). `spendByKind` groups `mcp:<server>`, `skill:<name>` and `tool:<name>` into
   `mcp`, `skills` and `tools`, each with `items` (tokens and cost, the sixth figure of `Tokens`); since 2026-12-10
-  (#26) those rows open in the panel to list every item (`spendOpen` in the panel's state). It doesn't import vscode, so `tools/real-check.js` can
+  (#26) those rows open in the panel to list every item (`spendOpen` in the panel's state). A kind's cost leaves out
+  its cache reads, as its tokens do (`readCost` in `kindsOfReply`, `CACHE_VERSION` 15): with them, an MCP server's
+  cost was mostly the conversation read again after its result. It doesn't import vscode, so `tools/real-check.js` can
   run it on the real files.
 - **Biggest requests:** the scanner keeps each file's 8 largest requests (by input + output + cache writes) per local
   day (`top`, `topOf`), with what fed them and the break since the conversation's previous request. Per day, not per
@@ -138,7 +142,7 @@ so the Marketplace page shows them only once the repository is pushed. Release n
 has been used by hand, and on 2026-12-10 the panel on the user's work Mac (Claude Code on Amazon Bedrock, through a
 company gateway: no Claude login, so API billing); the README says so. Linux and the hook on macOS are untried. `.github/workflows/test.yml` runs `npm test` on Windows, macOS
 and Linux (Node 22) for every push and pull request that changes more than docs (Markdown files other than the README,
-and `docs/`, don't run it; since 2026-12-10) (138 tests on 2026-12-10). On 2026-12-09 all 105
+and `docs/`, don't run it; since 2026-12-10) (140 tests on 2026-12-10). On 2026-12-09 all 105
 then passed on all three, the first run on macOS and Linux, including the folder linking and the settings-link test that Windows skips without
 Developer Mode. A test that can't run on one system must skip there with a reason, not fail. On Linux the workflow also
 builds the `.vsix`, starts the extension from the unpacked package (`HEADROOM_EXTENSION_DIR` in `activate.test.js`),
@@ -305,6 +309,16 @@ Facts it relies on, checked on 2026-12-07 against Claude Code 2.1.337:
   (on 2026-12-07 the bars still showed the old figure after a stop). So `activeStops` in `usageMath.ts` takes the
   latest `five_hour` and `seven_day*` stop whose reset is ahead and whose session hasn't gone on, and `windowView`
   shows that window as 100% used with `reachedAt`, and runs `/usage` at once (`UsageRefresher.runNow`).
+- **A free limit reset** (seen once, on 2026-12-10; Anthropic offers it one time). The weekly limit stopped a
+  session at 19:25:14 IST (`seven_day`, resets 12 Dec 23:30). The user took the reset in Claude Code a minute later.
+  The saved figures (`cachedUsageUtilization`, recorded every minute by a read-only watcher) went from `seven_day`
+  100% to 0.7% at the next `/usage` (19:30:24) with **the same `resets_at`**; `limits[]`'s `weekly_all` went from
+  `is_active: true`, `severity: critical` to `false`, `normal`. The 5-hour window moved too (7.9% resetting 18:40 UTC,
+  then 6.4% resetting 18:50 UTC). No other field says a reset happened. So an early reset shows only as figures,
+  fetched after a stop, below 100% for that window before its `resets_at`. Not handled yet: Headroom keeps a
+  stopped session's countdown, reminder and hook wait until the original reset, and the 100% bar while a stopped
+  session hasn't gone on (`activeStops`). The fix: treat a stop as lifted when the figures fetched after its `hitAt`
+  show its window under 100%; the hook can read the same figures from `.claude.json`.
 - **Cache lifetime.** A reply's `usage.cache_creation` splits cache writes into `ephemeral_1h_input_tokens` and
   `ephemeral_5m_input_tokens`. Claude Code's sessions write the 1-hour cache (seen in the panel). A conversation's
   cache expires that long after its last request (`cacheStates` in `usageMath.ts`), and its context is the last
@@ -332,8 +346,8 @@ Facts it relies on, checked on 2026-12-07 against Claude Code 2.1.337:
   The Settings tab's editor (`pricesEditor` in `dashboard.js`, one model at a time, starting at the most used) posts
   `setPrice`/`resetPrice`; `withPrice`/`withoutPrice` keep only models that differ from `BUILT_IN` (and entries
   they can't read, as written), so a later built-in price change still reaches the others. They write to the scope
-  that holds the setting (`pricesScope`: folder, workspace, else user); Reset all clears every scope. The chosen
-  model is kept in `vscode.setState` (`priceModel`). Typed numbers go through `typedNumber` (a decimal comma is a
+  that holds the setting (`settingScope`: folder, workspace, else user; the Usage sections too); Reset all clears
+  every scope (`clearSetting`). The chosen model is kept in `vscode.setState` (`priceModel`). Typed numbers go through `typedNumber` (a decimal comma is a
   decimal point; "-3" or "2.5.1" put the old value back), the plan price too.
 - **Cloud providers** (since 2026-12-10, `src/provider.ts`): `CLAUDE_CODE_USE_BEDROCK`, `_VERTEX` or `_FOUNDRY` (names
   from Claude Code 2.1.340), read like the context window's variable (`claudeEnvs` in `provider.ts`: the account's

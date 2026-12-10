@@ -94,6 +94,7 @@ export interface SessionFile {
         write5m: number;        // the cache writes split by cache lifetime, for the price
         write1h: number;
         outCost: number;        // the output's share of t[5], which goes to what the reply did
+        readCost: number;       // the cache reads' share of t[5], which no kind gets (see kindsOfReply)
     } | null;
     // The file's largest requests by tokens used (input, output and cache writes), per local day (key: its midnight in
     // ms), largest first.
@@ -126,7 +127,8 @@ export interface SessionFile {
 }
 
 // 14: Bedrock's and Vertex's model ids are known models now (2026-12-10), so their replies are costed again.
-const CACHE_VERSION = 14;
+// 15: a kind's dollars leave out its cache reads, as its tokens do (2026-12-10).
+const CACHE_VERSION = 15;
 
 // How often the scan cache is saved at most.
 const SAVE_EVERY_MS = 2 * 60_000;
@@ -249,12 +251,14 @@ function addTop(top: Record<string, BigRequest[]>, r: BigRequest): Record<string
     return { ...top, [day]: next };
 }
 
-// Splits a finished reply by kind: input, cache writes and cache reads to what fed it, output to what it did.
+// Splits a finished reply by kind: input, cache writes and cache reads to what fed it, output to what it did. The
+// dollars leave out the cache reads, as a kind's tokens do: they are the whole conversation read again, and would
+// make a small tool result look as costly as the conversation (found in review on 2026-12-10).
 function kindsOfReply(p: NonNullable<SessionFile['pending']>, kindOf: string): [string, Tokens][] {
     const t = p.t;
     const did = p.actions.length ? p.actions : [kindOf];
     const feed = feedOf(p);
-    const out: [string, Tokens][] = [[feed, [t[0], 0, t[2], t[3], 0, t[5] - p.outCost]]];
+    const out: [string, Tokens][] = [[feed, [t[0], 0, t[2], t[3], 0, t[5] - p.outCost - p.readCost]]];
     for (const a of did) out.push([a, [0, t[1] / did.length, 0, 0, 1 / did.length, p.outCost / did.length]]);
     return out;
 }
@@ -294,19 +298,20 @@ function countTokens(s: SessionFile, r: any): void {
     const price = priceOf(model, input + writes + reads) ?? FALLBACK_PRICE;
     const t: Tokens = [input, output, writes, reads, 1, dollars(price, input, output, write5m, write1h, reads)];
     const outCost = dollars(price, 0, output, 0, 0, 0);
+    const readCost = dollars(price, 0, 0, 0, 0, reads);
     // A streamed reply comes as several records with the same id: one per content block, each with the usage.
     const tools: string[] = (Array.isArray(m.content) ? m.content : [])
         .filter((c: any) => c && c.type === 'tool_use' && typeof c.name === 'string')
         .map((c: any) => (s.kind === 'subagent' ? 'agent' : kindOfTool(c.name, c.input)));
     if (s.pending && s.pending.id === m.id) {
-        Object.assign(s.pending, { t, model, write5m, write1h, outCost });
+        Object.assign(s.pending, { t, model, write5m, write1h, outCost, readCost });
         s.pending.actions.push(...tools);
     } else {
         commitPending(s);
         // The conversation's previous request, for how long a break came before this one: the main thread's, or in a
         // subagent's file the subagent's own.
         const prevAt = s.kind === 'session' && !r.isSidechain ? s.mainAt : s.lastAt;
-        s.pending = { id: m.id, bucket: Math.floor(at / BUCKET_MS) * BUCKET_MS, t, at, feed: s.kind === 'subagent' ? 'agent' : s.feed, actions: tools, prevAt, model, write5m, write1h, outCost };
+        s.pending = { id: m.id, bucket: Math.floor(at / BUCKET_MS) * BUCKET_MS, t, at, feed: s.kind === 'subagent' ? 'agent' : s.feed, actions: tools, prevAt, model, write5m, write1h, outCost, readCost };
     }
     tokenRecords++;
     if (at > s.lastAt) s.lastAt = at;

@@ -428,7 +428,7 @@ export interface KindSpend {
     key: string;                // prompt, reply, shell, read, edit, web, skills, mcp, agent, tools
     used: number;               // input, output and cache writes
     cacheReads: number;
-    cost: number;               // what it would cost at API list prices (costOf, each request's own model)
+    cost: number;               // what 'used' costs at each request's own model's prices (costOf; cache reads left out)
     // For skills, MCP servers and other tools: each one, largest first, with its tokens and cost as above.
     items: { name: string; used: number; cost: number }[];
 }
@@ -454,10 +454,10 @@ export function spendByKind(files: SessionFile[], from: number, to: number): Kin
                 if (!g) groups.set(key, (g = { used: 0, cacheReads: 0, cost: 0, items: new Map() }));
                 g.used += used(t);
                 g.cacheReads += t[3];
-                g.cost += t[5];
+                g.cost += costOf(t);
                 if (item !== null) {
                     const it = g.items.get(item) ?? [0, 0];
-                    g.items.set(item, [it[0] + used(t), it[1] + t[5]]);
+                    g.items.set(item, [it[0] + used(t), it[1] + costOf(t)]);
                 }
             }
         }

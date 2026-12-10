@@ -96,15 +96,15 @@ If Headroom gets it wrong, for example when you're signed in to a plan but Claud
 
 ## Usage
 
-The Usage tab's sections can be shown or hidden, put in another order, and collapsed. A new install shows Plan
-limits, Usage credits, Tokens used, and Models and API cost; Where tokens went and Biggest requests are off
-until you turn them on in [Settings](#usage-sections).
+The Usage tab's sections can be shown or hidden, put in another order, and collapsed. A new install shows all of
+them; choose which in [Settings](#usage-sections).
 
 - **▾** before a section's title, or a click on the heading, collapses the section to one line, such as
   "5-hour 63% · Weekly 81%" or "1.9M today · 11M in 7 days". Click again to open it. Collapsed sections stay
   collapsed when you switch views or restart VS Code.
 - **⋯** at the end of the heading has **Move up**, **Move down** and **Hide**, and **All sections…**, which opens
-  Settings.
+  Settings. A move passes over sections the tab doesn't draw, such as Plan limits with API billing. A click elsewhere
+  or Esc closes it.
 
 <img src="docs/screenshots/usage-collapsed.png" width="340" alt="The Usage tab with its sections collapsed to one line each, and a section's menu open">
 
@@ -203,9 +203,11 @@ its name too. The bars in **By session** are grey, because they show sessions ra
 
 **Each MCP server, skill and tool.** Click **MCP tools**, **Skills** or **Other tools** (▸) to open it: it lists
 every server, skill or tool in it, largest first, with its tokens and what they would cost at API prices (each
-request's own model at list price, as in **Models and API cost**). That shows which ones are worth turning off.
-claude.ai's connectors show by name, such as "claude.ai Google Drive". The list follows the period and the session
-you picked, and stays open when you switch views. It can't count what an MCP server's tool definitions add to every
+request's own model at your [prices](#settings), as in **Models and API cost**). Like the tokens, the cost leaves out
+cache reads: those are the whole conversation read again, and would make a small tool result look as costly as the
+conversation. That shows which ones are worth turning off. claude.ai's connectors show by name, such as "claude.ai
+Google Drive". A subagent's own tool calls count under **Subagents**, not here. The list follows the period and the
+session you picked, and stays open when you switch views. It can't count what an MCP server's tool definitions add to every
 request whether you use it or not: the session files don't show that apart.
 
 **By session.** Below the bars, every session used in the period, largest first, with its share of the period's

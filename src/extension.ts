@@ -16,7 +16,7 @@ import { claudeExecutable, UsageRefresher } from './usageRefresh';
 import { readUsageReport, reportPath } from './usageReport';
 import { activeStops, cacheStates, DAY, ownedBy } from './usageMath';
 import { autoContinued, continuedDueAt, continuedText, RunningChat, runningChats, switchBlockedText, findLimit, limitHistory, pausedLimits, pausedStatus, REMIND_LATE_MS, reminderDueAt, reminderDueNow, reminderText, samePath, ViewLimit } from './limitList';
-import { alertNotice, cacheWarning, lastReplyAt, limitAlerts, limitsView, usageSections, usageView } from './usageView';
+import { alertNotice, cacheWarning, collapsedSections, lastReplyAt, limitAlerts, limitsView, usageSections, usageView } from './usageView';
 import { OnceMarkers } from './onceMarkers';
 import { copyOldStorage, forgetHookRestore, hookRestoreDue, noteHookedFolders, OLD_EXTENSION_ID, oldCopyOnDisk } from './oldCopy';
 import { configFileOf, defaultClaudeHome, setActiveConfigDir } from './claudeDir';
@@ -54,12 +54,21 @@ function claudeSettings(dir?: string): Record<string, any> {
     }
 }
 
-// Where headroom.prices is set, the narrowest scope first: that's the value in force, so the editor changes it there.
-function pricesScope(): { value: unknown; target: vscode.ConfigurationTarget } {
-    const i = config().inspect('prices');
+// Where a headroom setting is set, the narrowest scope first: that's the value in force, so the panel changes it there
+// (a change in the user's settings would do nothing while a workspace sets it).
+function settingScope(key: string): { value: unknown; target: vscode.ConfigurationTarget } {
+    const i = config().inspect(key);
     if (i?.workspaceFolderValue !== undefined) return { value: i.workspaceFolderValue, target: vscode.ConfigurationTarget.WorkspaceFolder };
     if (i?.workspaceValue !== undefined) return { value: i.workspaceValue, target: vscode.ConfigurationTarget.Workspace };
     return { value: i?.globalValue, target: vscode.ConfigurationTarget.Global };
+}
+
+// Removes a headroom setting from every scope that sets it, so its default is in force again.
+async function clearSetting(key: string): Promise<void> {
+    const i = config().inspect(key);
+    if (i?.workspaceFolderValue !== undefined) await config().update(key, undefined, vscode.ConfigurationTarget.WorkspaceFolder);
+    if (i?.workspaceValue !== undefined) await config().update(key, undefined, vscode.ConfigurationTarget.Workspace);
+    if (i?.globalValue !== undefined) await config().update(key, undefined, vscode.ConfigurationTarget.Global);
 }
 
 function panelEnvSetting(): unknown {
@@ -544,7 +553,7 @@ class Dashboard {
             },
             // The Usage tab's sections to show, in order (headroom.usageSections), and the ones collapsed to a summary.
             usageSections: usageSections(c.get('usageSections')),
-            collapsedSections: this.ctx.globalState.get<string[]>(COLLAPSED_KEY, []),
+            collapsedSections: collapsedSections(this.ctx.globalState.get(COLLAPSED_KEY)),
         };
     }
 
@@ -632,34 +641,30 @@ class Dashboard {
                 break;
             case 'setUsageSections':
                 // A list from the panel (shown sections in order), or undefined for the default.
-                await config().update('usageSections', m.value === undefined ? undefined : usageSections(m.value), vscode.ConfigurationTarget.Global);
+                if (m.value === undefined) await clearSetting('usageSections');
+                else await config().update('usageSections', usageSections(m.value), settingScope('usageSections').target);
                 break;
-            case 'setCollapsed': {
-                // In globalState, not the panel's own state, so a collapsed section stays so after VS Code restarts.
-                if (typeof m.key !== 'string') break;
-                const was = this.ctx.globalState.get<string[]>(COLLAPSED_KEY, []).filter((k) => k !== m.key);
-                await this.ctx.globalState.update(COLLAPSED_KEY, m.collapsed === true ? [...was, m.key] : was);
+            case 'setCollapsed':
+                // The whole list, as the panel shows it, so two quick clicks can't undo each other. In globalState,
+                // not the panel's own state, so a collapsed section stays so after VS Code restarts.
+                if (Array.isArray(m.value)) await this.ctx.globalState.update(COLLAPSED_KEY, collapsedSections(m.value));
                 this.post();
                 break;
-            }
             case 'setPrice':
                 // One figure of one model in the Settings tab's prices editor; only changed models are stored, in the
                 // settings that hold headroom.prices now (a workspace's, if it sets them, else the user's).
                 if (typeof m.model === 'string' && typeof m.field === 'string' && typeof m.value === 'number' && Number.isFinite(m.value) && m.value >= 0) {
-                    const { value, target } = pricesScope();
+                    const { value, target } = settingScope('prices');
                     await config().update('prices', withPrice(value, m.model, m.field, m.value), target);
                 }
                 break;
             case 'resetPrice':
                 if (typeof m.model === 'string') {
-                    const { value, target } = pricesScope();
+                    const { value, target } = settingScope('prices');
                     await config().update('prices', withoutPrice(value, m.model), target);
                 } else {
                     // Every scope that sets prices, so nothing is left to override the list prices.
-                    const i = config().inspect('prices');
-                    if (i?.workspaceFolderValue !== undefined) await config().update('prices', undefined, vscode.ConfigurationTarget.WorkspaceFolder);
-                    if (i?.workspaceValue !== undefined) await config().update('prices', undefined, vscode.ConfigurationTarget.Workspace);
-                    if (i?.globalValue !== undefined) await config().update('prices', undefined, vscode.ConfigurationTarget.Global);
+                    await clearSetting('prices');
                 }
                 break;
             case 'rescan':
