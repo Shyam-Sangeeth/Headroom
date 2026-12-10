@@ -166,7 +166,9 @@
     ],
     // The next background /usage runs: the figures in 4 minutes, the tips' report with them.
     refresh: { running: false, lastRunAt: now - min, error: null, next: { figures: now + 4 * min + 10000, report: now + 4 * min + 10000 } },
-    settings: { autoContinue: true, settingsPath: '', hook: { installed: true, logExists: true }, remindAtReset: true, notifyContinued: true, refreshUsageMinutes: 5, limitAlerts: true, alertPercent: 95, planPrice: 0, reminderDelaySeconds: 120, continueMessage: 'Continue' },
+    settings: { autoContinue: true, settingsPath: '', hook: { installed: true, logExists: true }, remindAtReset: true, notifyContinued: true, refreshUsageMinutes: 5, limitAlerts: true, alertPercent: 95, planPrice: 0, reminderDelaySeconds: 120, continueMessage: 'Continue',
+      workflowTips: true, hiddenTips: ['opus-subagents'],
+      tipNames: [['reload', 'Coming back to a large chat after a break'], ['big-context', 'A chat with a very large context'], ['long-session', 'One chat used over many hours'], ['shell', 'Long shell command output'], ['opus-subagents', 'Subagents on Opus'], ['mcp-overhead', "MCP servers you don't use"]].map(([kind, name]) => ({ kind, name })) },
     paused: [
       lim({ id: 'a', sessionId: 'a', title: 'Add dark mode to the settings window', project: 'WeatherApp', hitAt: now - 2 * hr, resetsAt: now + 1 * hr + 23 * min + 41000, limitLabel: '5-hour limit', outcome: 'waiting', continuedAt: null }),
     ],

@@ -40,12 +40,12 @@ it, keeps it current and removes it. The user plans to publish Headroom, so noth
 paths, no Node.js, and macOS and Linux must work too.
 
 The README describes it for the user. Keep it current. Each README section that shows part of the view has its own
-screenshot in `docs/screenshots/` (18 on 2026-12-09, one per section rather than one tall picture per tab):
+screenshot in `docs/screenshots/` (19 on 2026-12-10, one per section rather than one tall picture per tab):
 redraw them with `tools/screenshot.ps1` when the view changes, which renders `tools/preview.html?tab=..&section=..`
 and cuts each to its content. A new README section with a picture means a new line in the script's list. VS Code's
 own notifications and status bar items can't come from the panel's preview, so `tools/notifications.html?shot=..`
 draws them in Dark Modern colours with Headroom's texts: keep it in step with `alertNotice`, `continuedText`,
-`reminderText` and `pausedStatus` when those change. The sample data uses the current time, so a redraw changes
+`reminderText`, `pausedStatus` and the workflow tips' texts when those change. The sample data uses the current time, so a redraw changes
 every picture's clocks: commit only the pictures whose view changed.
 
 Layout:
@@ -95,6 +95,14 @@ Layout:
   `src/usageView.ts` builds the Usage tab's data, the limit alerts (`alertNotice` joins the ones due at once into one
   notification) and the cache warning; `src/onceMarkers.ts` holds the marker files that show each reminder and alert
   once, in one window. None imports vscode.
+- `src/workflowTips.ts` (since 2026-12-10): habits that cost tokens, as notifications ("We noticed …. Consider ….").
+  `workflowTips` finds them in every account's files (and /usage's report for the MCP servers' weight): a reload of
+  150K+ after a break of over an hour in the last 30 minutes, a chat in use with 400K+ of context, a chat used in 8+
+  separate hours of the last day, shell over 35% of the week (and 1M+), 10+ Opus subagent requests in a week, and
+  MCP servers /usage flags while MCP tools are under 1% of the week. Each tip has a key (per chat, day or week) and
+  shows once, through the `tip:` markers in OnceMarkers. `tipToShow` paces them: one every 4 hours (`lastTipAt` in
+  globalState), none in VS Code's first 5 minutes. **Don't Show Again** adds the kind to `headroom.hiddenTips`;
+  `headroom.workflowTips` turns them all off. No vscode import.
 - `src/extension.ts` holds only the VS Code side: the webview view, status bar items, dialogs, reminder timers and
   the wiring. What they show comes from the modules above.
 - `media/` holds the webview's script, styles and the activity bar icon. The webview has no

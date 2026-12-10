@@ -134,6 +134,22 @@
           "minimum": 0,
           "description": "What your Claude plan costs a month, in US dollars, for the comparison in Models and API cost; with several accounts, what all their plans cost together. 0 uses the plans' US monthly prices: Pro $20, Max 5x $100, Max 20x $200. Set it if you pay a different price, for example in another currency's equivalent or with yearly billing."
         },
+        "headroom.workflowTips": {
+          "type": "boolean",
+          "default": true,
+          "description": "Show a notification when Headroom sees a habit that costs tokens (coming back to a large chat after a break, very long shell output, and so on), with what to try instead. At most one every 4 hours, and each only once."
+        },
+        "headroom.hiddenTips": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": ["reload", "big-context", "long-session", "shell", "opus-subagents", "mcp-overhead"],
+            "enumDescriptions": ["Coming back to a large chat after a break", "A chat with a very large context", "One chat used over many hours", "Long shell command output", "Subagents on Opus", "MCP servers you don't use"]
+          },
+          "uniqueItems": true,
+          "default": [],
+          "markdownDescription": "Workflow tips you turned off with **Don't Show Again**. Remove one to see it again, or use **Show again** in the Settings tab."
+        },
         "headroom.historyDays": {
           "type": "number",
           "default": 7,

@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <!-- Draws Headroom's VS Code notifications and status bar items, with the texts the extension shows, in VS Code's Dark
-     Modern colours, for the README (tools/screenshot.ps1). ?shot=alert | alert-switch | continued | reminder | statusbar. Not packaged.
-     Keep the texts in step with alertNotice (src/usageView.ts) and continuedText, reminderText, pausedStatus (src/limitList.ts). -->
+     Modern colours, for the README (tools/screenshot.ps1). ?shot=alert | alert-switch | continued | reminder | tip | statusbar. Not packaged.
+     Keep the texts in step with alertNotice (src/usageView.ts) and continuedText, reminderText, pausedStatus (src/limitList.ts), and the workflow tips (src/workflowTips.ts). -->
 <html lang="en">
 <head>
 <meta charset="UTF-8">
@@ -55,6 +55,10 @@
   } else if (shot === 'continued') {
     // continuedText: the hook continued a session after its reset.
     html = toast('info', 'Your Claude 5-hour limit has reset, and "Add dark mode to the settings window" (WeatherApp) continued by itself.', ['Open Session']);
+  } else if (shot === 'tip') {
+    // workflowTips: a chat picked up after a break, and a weekly one.
+    html = toast('info', 'Headroom tip: We noticed you came back to "Add dark mode to the settings window" after a 5-hour break, so Claude wrote its whole context again: 652K tokens. Consider asking for a short summary, or running /compact, before you step away from a large chat; or start the next session fresh from that summary.', ['Open Chat', "Don't Show Again"]) +
+      toast('info', 'Headroom tip: We noticed shell commands and their output were 47% of your tokens this week (2.6M). Consider asking Claude to keep output short: pipe long output through tail or grep, use quiet flags for builds and tests, or write logs to a file and search it.', ['Show Me', "Don't Show Again"]);
   } else if (shot === 'reminder') {
     html = toast('info', 'Your Claude 5-hour limit has reset, but "Add dark mode to the settings window" (WeatherApp) hasn\'t continued yet.', ['Continue', 'Dismiss']) +
       '<div style="height:10px"></div>' +

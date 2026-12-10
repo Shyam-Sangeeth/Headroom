@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- **Workflow tips:** a notification when Headroom notices a habit that costs tokens, with what to try instead:
+  coming back to a large chat after a break, a very large context, one chat used for many hours, long shell output,
+  subagents on Opus, and MCP servers you hardly use. At most one every 4 hours, each once. **Don't Show Again**
+  turns a kind off, and Settings brings it back (`headroom.workflowTips`, `headroom.hiddenTips`). (#27)
+
 ## 0.4.4
 
 ### Fixed

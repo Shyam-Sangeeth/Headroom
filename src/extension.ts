@@ -15,12 +15,21 @@ import { activeStops, cacheStates, DAY, ownedBy } from './usageMath';
 import { autoContinued, continuedDueAt, continuedText, RunningChat, runningChats, switchBlockedText, findLimit, limitHistory, pausedLimits, pausedStatus, REMIND_LATE_MS, reminderDueAt, reminderDueNow, reminderText, samePath, ViewLimit } from './limitList';
 import { alertNotice, cacheWarning, lastReplyAt, limitAlerts, limitsView, usageView } from './usageView';
 import { OnceMarkers } from './onceMarkers';
+import { hiddenTips, TIP_KINDS, TIP_NAMES, tipToShow, workflowTips, WorkflowTip } from './workflowTips';
 import { copyOldStorage, forgetHookRestore, hookRestoreDue, noteHookedFolders, OLD_EXTENSION_ID, oldCopyOnDisk } from './oldCopy';
 import { configFileOf, defaultClaudeHome, setActiveConfigDir } from './claudeDir';
 import { accountEntries, AccountEntry, accountId, activeConfigDir, AccountView, fallbackOwner, folderKey, labelFiles, listAccounts, newAccountFolder, shareHistory, unshareHistory, withConfigDir } from './accounts';
 
 // Alert and reminder markers older than this are deleted at startup: their limit windows are long over.
 const MARKER_MAX_AGE_MS = 30 * DAY;
+// globalState: when the last workflow tip showed, in any window.
+const LAST_TIP_KEY = 'lastTipAt';
+
+// Turns one kind of workflow tip off for good (headroom.hiddenTips; Settings can bring it back).
+async function hideTipKind(kind: string): Promise<void> {
+    const now = hiddenTips(config().get('hiddenTips'));
+    if (!now.includes(kind as never)) await config().update('hiddenTips', [...now, kind], vscode.ConfigurationTarget.Global);
+}
 const CLAUDE_OPEN = 'claude-vscode.editor.open';
 
 function config() {
@@ -295,6 +304,8 @@ class Dashboard {
     // Every account's scanner; the inactive ones' stopped sessions still get reminders and the countdown.
     readonly scanners: Scanners;
     private readonly listened = new WeakSet<Scanner>();
+    // For the workflow tips' quiet start (TIP_QUIET_MS).
+    private readonly startedAt = Date.now();
 
     constructor(private readonly ctx: vscode.ExtensionContext) {
         this.scanners = new Scanners(ctx);
@@ -486,6 +497,9 @@ class Dashboard {
                 planPrice: planPrice(),
                 reminderDelaySeconds: c.get<number>('reminderDelaySeconds', 120),
                 continueMessage: c.get<string>('continueMessage', 'Continue'),
+                workflowTips: c.get<boolean>('workflowTips', true),
+                hiddenTips: hiddenTips(c.get('hiddenTips')),
+                tipNames: TIP_KINDS.map((kind) => ({ kind, name: TIP_NAMES[kind] })),
             },
         };
     }
@@ -568,8 +582,12 @@ class Dashboard {
                 await vscode.window.showTextDocument(vscode.Uri.file(hookLogPath()));
                 break;
             case 'setOption':
-                if (['remindAtReset', 'notifyContinued', 'reminderDelaySeconds', 'continueMessage', 'refreshUsageMinutes', 'limitAlerts', 'alertPercent', 'planPrice', 'billing'].includes(m.key)) {
+                if (['remindAtReset', 'notifyContinued', 'reminderDelaySeconds', 'continueMessage', 'refreshUsageMinutes', 'limitAlerts', 'alertPercent', 'planPrice', 'billing', 'workflowTips'].includes(m.key)) {
                     await config().update(m.key, m.value, vscode.ConfigurationTarget.Global);
+                } else if (m.key === 'hiddenTips') {
+                    // Known kinds only; an empty list goes back to the default.
+                    const list = hiddenTips(m.value);
+                    await config().update('hiddenTips', list.length ? list : undefined, vscode.ConfigurationTarget.Global);
                 }
                 break;
             case 'rescan':
@@ -750,7 +768,43 @@ class Dashboard {
             }
         }
         if (plan && config().get<boolean>('notifyContinued', true) && !this.scanning()) this.notifyContinued(now);
+        if (config().get<boolean>('workflowTips', true) && !this.scanning()) this.showWorkflowTip(now);
         show(this.status, plan ? pausedStatus(this.paused(), now) : null);
+    }
+
+    // A habit that costs tokens, as a notification with what to try instead: one at a time, each once, in one window,
+    // and never a kind the user hid (headroom.hiddenTips).
+    private showWorkflowTip(now: number): void {
+        const last = this.ctx.globalState.get<number>(LAST_TIP_KEY, 0);
+        const hidden = hiddenTips(config().get('hiddenTips'));
+        const tips = workflowTips(this.allFiles(), readUsageReport(this.runtime.storageDir), now, os.homedir());
+        const tip = tipToShow(tips, hidden, (key) => this.shown.has(`tip:${key}`), last, this.startedAt, now);
+        if (!tip || !this.shown.claim(`tip:${tip.key}`)) return;
+        void this.ctx.globalState.update(LAST_TIP_KEY, now);
+        // A tip about one chat offers to open it (to run /compact or /clear there); the others, the tab with their figures.
+        const open = tip.sessionId ? 'Open Chat' : 'Show Me';
+        void vscode.window.showInformationMessage(`Headroom tip: ${tip.text}`, open, "Don't Show Again").then(async (pick) => {
+            if (pick === 'Open Chat') await this.openTipChat(tip);
+            else if (pick === 'Show Me') await vscode.commands.executeCommand('headroom.show', tip.tab);
+            else if (pick === "Don't Show Again") await hideTipKind(tip.kind);
+        });
+    }
+
+    private async openTipChat(tip: WorkflowTip): Promise<void> {
+        const s = this.allFiles().find((f) => f.kind === 'session' && f.sessionId === tip.sessionId);
+        if (!s) return;
+        await this.openSession(
+            {
+                sessionId: s.sessionId,
+                cwd: s.cwd,
+                title: s.customTitle || s.aiTitle || s.lastPrompt || 'Untitled session',
+                project: s.cwd ? path.basename(s.cwd) : 'its folder',
+                inThisWindow: inThisWindow(s.cwd),
+                account: s.account ?? null,
+                accountId: s.accountId ?? null,
+            },
+            false,
+        );
     }
 
     // Tells when sessions a limit stopped went on by themselves after the reset, in one notification. Only one VS Code
