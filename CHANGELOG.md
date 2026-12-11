@@ -6,10 +6,13 @@
 
 - **Early resets:** when a limit was reset before its time (Anthropic's one free reset, or an early reset for
   everyone), Headroom went on treating the session as stopped until the original reset, days later for a weekly
-  limit: the bar at 100%, the countdown, the reminder, and the hook waiting. Now figures fetched after the stop that
-  show the limit well under 100% count as a reset: the bar shows the real figure, the card says "Reset early", the
-  reminder comes, and the hook continues the session. While a session on the active account is stopped, its figures
-  are fetched every 5 minutes, so an early reset shows within about that long. (#35)
+  limit: the bar at 100%, the countdown, the reminder, and the hook waiting (or giving up on a reset over 8 hours
+  away). Now figures fetched after the stop that show the limit under 90% count as a reset, from the first time
+  Headroom sees them. The bar shows the real figure; the card and the limit history say "Reset early at …"; the
+  status bar says the session can continue; the reminder comes, and so does the notice when the session continues;
+  the estimates, chart and alerts count from the reset. The hook checks the figures every minute and continues the
+  session at once. While a limit has stopped a session on the active account, its figures are fetched every 5 minutes
+  even when Claude Code isn't in use, so an early reset shows within about that long. (#35)
 
 ## 0.5.0
 

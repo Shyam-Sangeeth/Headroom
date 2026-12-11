@@ -123,10 +123,11 @@ Pictured at the top of this page.
   At 75% a bar turns amber and says "Getting close to the limit". At 90% it turns red and says "Almost at the
   limit". When a limit stops a session, the bar shows 100% at once and says "Limit reached at 2:33", without waiting
   for Claude Code's next check of the figures. The limit message in the session file says so first. The chart's line
-  then steps up to 100% at that time. This lasts until the reset, or until the session goes on before it, for
-  example on usage credits. The percentages are whole numbers, as in `/usage`. Anthropic rounds them up, so 9.1%
-  shows as 10%, and hovering the figure shows the exact one. When more than one product has use this week, a line
-  below the bars shows how the week's use splits between them, for example "Claude Code 92%, Chats 8%".
+  then steps up to 100% at that time. This lasts until the reset, until the limit is [reset early](#early-resets), or
+  until the session goes on before it, for example on usage credits. The percentages are whole numbers, as in
+  `/usage`. Anthropic rounds them up, so 9.1% shows as 10%, and hovering the figure shows the exact one. When more
+  than one product has use this week, a line below the bars shows how the week's use splits between them, for
+  example "Claude Code 92%, Chats 8%".
 - **Tokens left.** Anthropic gives limits only as a percentage, never as a number of tokens. So "about 1.2M left at this
   rate" is an estimate. It takes the tokens you used in this window per percent of the limit, and applies
   that to the percent left. It appears once at least 3% of the limit is used. Fewer tokens fit if you switch to a
@@ -312,8 +313,8 @@ background `/usage` run (see Settings), which runs at least once an hour for the
 
 <img src="docs/screenshots/limits.png" width="340" alt="Limits tab: a session waiting for its reset, and the limit history">
 
-- **Waiting for reset**: every session whose last message is a usage-limit stop, with a countdown to the reset.
-  Each card has three buttons:
+- **Waiting for reset**: every session whose last message is a usage-limit stop, with a countdown to the reset
+  (or "Reset early at …" once the limit has been [reset early](#early-resets)). Each card has three buttons:
   - **Continue** opens the session in Claude Code with your continue message typed in. Press Enter to send it.
   - **Open** opens the session without typing anything.
   - **Dismiss** stops showing the session here.
@@ -321,22 +322,29 @@ background `/usage` run (see Settings), which runs at least once an hour for the
   A session stays in this list for 8 days after its limit, unless it continues or you dismiss it. The tab's name
   shows how many sessions are waiting, for example "Limits (1)".
 - **Limit history**: the 5-hour and weekly limits you hit in the last 7 days. Each entry shows when the limit was hit
-  and when it reset. It also shows how the session went on:
+  and when it reset ("Reset early at …" for an early reset). It also shows how the session went on:
   - **Continued automatically**: Claude Code continued it by itself.
   - **You continued**: you typed the next message.
   - **Waiting**: the session is still paused.
   - **Not continued**: the session was left as it was.
 
-  If you tried again before the reset and hit the same limit again, those stops are one entry, shown as "×3".
+  If you tried again before the reset and hit the same limit again, those stops are one entry, shown as "×3". A stop
+  after an early reset is an entry of its own, even though Claude Code gives it the same reset time.
 - **Status bar**: while a session is waiting, the status bar shows the time to the next reset, for example
-  `Claude 1h 23m`. After the reset it shows `Claude: ready to continue`. Clicking it opens this tab.
+  `Claude 1h 23m`. After the reset (or an early one) it shows `Claude: ready to continue`. Clicking it opens this
+  tab.
 
 ### Early resets
 
+<img src="docs/screenshots/limits-early.png" width="340" alt="Limits tab: a weekly limit reset early, days before it was due">
+
 A limit can be reset before its time: Anthropic offers a free reset once, and sometimes resets everyone's limits
-early. Nothing in Claude Code's figures says a reset happened; the limit just shows well under 100% again. So when
-figures fetched after a stop show that limit under 90% before its reset time, Headroom treats it as reset from the
-first time it sees that, even if your use climbs back up before the original reset:
+early. Nothing in the session file or in Claude Code's figures says a reset happened: the limit keeps its reset time,
+and only its percentage drops. So when figures fetched after a stop show that limit under 90% before its reset time,
+Headroom treats it as reset from the first time it sees that, even if your use climbs back up before the original
+reset. Under 90%, so a figure like 99.6% isn't taken for a reset; a real one drops to about 0%. This is for the
+5-hour and weekly limits, not a per-model weekly limit, and each stop is judged on the figures of the account that hit
+it. Then:
 
 - the bar in **Plan limits** shows the real figure instead of 100%;
 - the card says, for example, "Reset early at 19:30 (it was due on 12 Dec at 23:30)", and the countdown goes;
@@ -344,15 +352,19 @@ first time it sees that, even if your use climbs back up before the original res
   session can continue now);
 - the limit history marks the stop "Reset early", also after the session has gone on;
 - the reset reminder comes now ("Your Claude weekly limit has been reset early, but … hasn't continued yet");
-- the auto-continue hook continues the session (see below), and a notice says so;
-- the estimates and the chart count your use from the reset, not from the start of the week, and the limit alerts
-  start afresh.
+- the auto-continue hook continues the session (see [below](#the-auto-continue-hook)), and a notice says so;
+- the estimates and the chart count your use from the stop that was reset early, not from the start of the week
+  (nothing can be used between the stop and the reset), and the limit alerts start afresh.
+
+A session that went on before Headroom saw new figures, for example on usage credits, isn't counted as reset early
+by figures fetched after it went on.
 
 <img src="docs/screenshots/notification-early.png" width="480" alt="Two notifications: a weekly limit reset early with a session still to continue, and one that continued by itself">
 
 While a limit has stopped a session on the account the Claude Code panel uses (and you haven't dismissed it),
-Headroom fetches its figures every 5 minutes (the **Refresh usage figures** interval) even when you aren't using
-Claude Code, so an early reset shows within about that long. Another account's figures are fetched only when you click **Check now** on its card.
+Headroom fetches its figures every 5 minutes (the [Refresh usage figures](#usage-figures) interval) even when you
+aren't using Claude Code, so an early reset shows within about that long. Another account's figures are fetched only
+when you click **Check now** on its card.
 
 ### Limit settings
 
@@ -421,8 +433,10 @@ The script:
 3. Sleeps until 90 seconds after the reset, and stops early if the Claude Code process that started it closes.
    Every minute it also looks for an [early reset](#early-resets) in the saved figures, and continues at once if
    there is one. A weekly limit resets days later, and a hook can't wait that long: for a reset over 8 hours away it
-   only watches for an early reset, for up to 8 hours. A session reopened after an early reset is continued only if
-   its limit stopped it less than 30 minutes before, or if the reset comes while it's open.
+   only watches for an early reset, for up to 8 hours. It wakes a session early only once per limit window: if it
+   hits the limit again, the next run waits for the real reset (when that's within 8 hours). A session reopened after
+   an early reset is continued only if its limit stopped it less than 30 minutes before, or if the reset comes while
+   it's open.
 4. Gives up if the session went on meanwhile, for example because you typed (a slash command such as `/usage`
    doesn't count), or if another run of the hook already woke it for this limit.
 5. Otherwise wakes Claude with "Your Claude usage limit has reset. Continue the task you were working on…".
@@ -612,6 +626,8 @@ runs, Plan limits says "Updating…".
 
 It also runs:
 - as soon as a limit stops a session (at most once a minute), so the figures catch up with the limit;
+- every 5 minutes (this setting's interval) while a limit has stopped a session and you haven't dismissed it, even
+  when you aren't using Claude Code, so an [early reset](#early-resets) shows soon;
 - at least once an hour, for the **Tips** tab and the sign-in warning;
 - while the sign-in banner shows, soon after `~/.claude.json` changes (at most every 5 minutes), so the banner goes
   once you've signed in again.
@@ -661,6 +677,8 @@ Claude Code writes every session to `~/.claude/projects/<project>/<session>.json
 - **Limits.** When a limit stops a session, the file gets a record with `"error": "rate_limit"`. That record holds the
   reset time (`quotaLimits.resetsAt`, in Unix seconds) and the kind of limit (`rateLimitType`, for example
   `five_hour` or `seven_day`).
+- **Early resets.** Nothing in the file marks one: the stop keeps its reset time. Only the saved figures show it,
+  as the limit's percentage dropping well below 100% before that time (see [Early resets](#early-resets)).
 - **How a session went on.** The next prompt in the file shows this. Its `origin.kind` is `human` when you typed it,
   and something else when Claude Code started it.
 - **Tokens.** Each reply's assistant record carries its token usage. A streamed reply is written as several records

@@ -60,9 +60,9 @@ it, keeps it current and removes it. The user plans to publish Headroom, so noth
 paths, no Node.js, and macOS and Linux must work too.
 
 The README describes it for the user. Keep it current. Each README section that shows part of the view has its own
-screenshot in `docs/screenshots/` (25 on 2026-12-11, one per section rather than one tall picture per tab):
+screenshot in `docs/screenshots/` (26 on 2026-12-11, one per section rather than one tall picture per tab):
 redraw them with `tools/screenshot.ps1` when the view changes, which renders `tools/preview.html?tab=..&section=..`
-and cuts each to its content. A new README section with a picture means a new line in the script's list. VS Code's
+and cuts each to its content (`-Only limits-early,limits` redraws just those). A new README section with a picture means a new line in the script's list. VS Code's
 own notifications and status bar items can't come from the panel's preview, so `tools/notifications.html?shot=..`
 draws them in Dark Modern colours with Headroom's texts: keep it in step with `alertNotice`, `continuedText`,
 `reminderText` and `pausedStatus` when those change. The sample data uses the current time, so a redraw changes
@@ -162,7 +162,8 @@ session on macOS or Linux is still untried. The Marketplace icon is `media/icon.
 `docs/logo.svg` (since 2026-12-07: a usage line rising toward a limit line, with room left under it; it was a
 stopwatch). The activity bar uses `media/icon.svg`, a one-colour version.
 `tools/preview.html` takes `?theme=light` for VS Code's Light Modern colours: check both themes when colours change.
-It also takes `&rc=on` (or `unknown`) for the RC tab and `&change=billing,plan-price` for Settings' opened controls.
+It also takes `&rc=on` (or `unknown`) for the RC tab, `&change=billing,plan-price` for Settings' opened controls,
+and `&early=on` for a waiting session whose weekly limit was reset early (the `limits-early` picture).
 
 ## Releasing
 

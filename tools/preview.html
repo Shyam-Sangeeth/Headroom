@@ -190,6 +190,13 @@
     Object.assign(w, { percent: 100, precise: 100, reachedAt: hitAt, runsOutAt: null, leftAtPace: null, repliesLeft: null, projection: null,
       curve: [...w.curve.filter(([t]) => t < hitAt), [hitAt, 100], [Date.now(), 100]] });
   }
+  // ?early=on: the waiting session's weekly limit was reset early (a free reset), 12 minutes ago, days before its time.
+  if (new URLSearchParams(location.search).get('early') === 'on') {
+    const t = Date.now();
+    const early = { title: 'Move the notes database to SQLite', project: 'NoteSync', limitLabel: 'Weekly limit', hitAt: t - 40 * 60000, liftedAt: t - 12 * 60000, resetsAt: t - 12 * 60000, plannedResetAt: t + 2 * 86400000 + 5 * 3600000 };
+    Object.assign(sampleState.paused[0], early);
+    Object.assign(sampleState.history[0], early);
+  }
   // ?collapsed=limits,tokens: those Usage sections collapsed to their summary; &sections=tokens,models: only those, in
   // that order (the headroom.usageSections setting; without it, every section shows).
   const params = new URLSearchParams(location.search);

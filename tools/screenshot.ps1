@@ -1,5 +1,6 @@
 # Renders tools/preview.html (sample data) with headless Chrome or Edge into docs/screenshots/, one picture per README
-# section, each cut to the height of what it shows.
+# section, each cut to the height of what it shows. -Only limits-early,limits redraws just those.
+param([string[]]$Only)
 Add-Type -AssemblyName System.Drawing
 $root = Split-Path $PSScriptRoot -Parent
 $chrome = @("$env:ProgramFiles\Google\Chrome\Application\chrome.exe", "${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe") | Where-Object { Test-Path $_ } | Select-Object -First 1
@@ -21,6 +22,7 @@ $shots = @(
     @('cache', 'tab=cache&section=1,2'),
     @('tips', 'tab=tips&section=1'),
     @('limits', 'tab=limits&section=1,3'),
+    @('limits-early', 'tab=limits&section=1,3&early=on'),
     @('limit-settings', 'tab=limits&section=2'),
     @('settings', 'tab=settings&section=1'),
     @('usage-figures', 'tab=settings&section=2'),
@@ -59,7 +61,7 @@ function Limit-ToContent([string]$file) {
     $cut.Dispose()
 }
 
-foreach ($shot in $shots) {
+foreach ($shot in $shots | Where-Object { -not $Only -or $Only -contains $_[0] }) {
     $name = $shot[0]; $query = $shot[1]
     $page = if ($shot.Count -gt 2) { $pages[$shot[2]] } else { $pages.preview }
     $out = Join-Path $dir "$name.png"
