@@ -331,6 +331,29 @@ background `/usage` run (see Settings), which runs at least once an hour for the
 - **Status bar**: while a session is waiting, the status bar shows the time to the next reset, for example
   `Claude 1h 23m`. After the reset it shows `Claude: ready to continue`. Clicking it opens this tab.
 
+### Early resets
+
+A limit can be reset before its time: Anthropic offers a free reset once, and sometimes resets everyone's limits
+early. Nothing in Claude Code's figures says a reset happened; the limit just shows well under 100% again. So when
+figures fetched after a stop show that limit under 90% before its reset time, Headroom treats it as reset from the
+first time it sees that, even if your use climbs back up before the original reset:
+
+- the bar in **Plan limits** shows the real figure instead of 100%;
+- the card says, for example, "Reset early at 19:30 (it was due on 12 Dec at 23:30)", and the countdown goes;
+- the status bar shows `Claude: ready to continue` (or, while another session still counts down, its tooltip says a
+  session can continue now);
+- the limit history marks the stop "Reset early", also after the session has gone on;
+- the reset reminder comes now ("Your Claude weekly limit has been reset early, but … hasn't continued yet");
+- the auto-continue hook continues the session (see below), and a notice says so;
+- the estimates and the chart count your use from the reset, not from the start of the week, and the limit alerts
+  start afresh.
+
+<img src="docs/screenshots/notification-early.png" width="480" alt="Two notifications: a weekly limit reset early with a session still to continue, and one that continued by itself">
+
+While a limit has stopped a session on the account the Claude Code panel uses (and you haven't dismissed it),
+Headroom fetches its figures every 5 minutes (the **Refresh usage figures** interval) even when you aren't using
+Claude Code, so an early reset shows within about that long. Another account's figures are fetched only when you click **Check now** on its card.
+
 ### Limit settings
 
 On the Limits tab, between the waiting sessions and the limit history.
@@ -395,8 +418,11 @@ The script:
 1. Gives up unless `autoContinueAtUsageLimit` is on and the session's last limit stop is still unanswered. For a
    reopened session, it also gives up if the reset was more than 30 minutes ago, since you're likely back by then.
 2. Reads the reset time from the limit record in the session's own file.
-3. Sleeps until 90 seconds after the reset. It gives up on waits over 8 hours, such as a weekly limit, and stops
-   early if the Claude Code process that started it closes.
+3. Sleeps until 90 seconds after the reset, and stops early if the Claude Code process that started it closes.
+   Every minute it also looks for an [early reset](#early-resets) in the saved figures, and continues at once if
+   there is one. A weekly limit resets days later, and a hook can't wait that long: for a reset over 8 hours away it
+   only watches for an early reset, for up to 8 hours. A session reopened after an early reset is continued only if
+   its limit stopped it less than 30 minutes before, or if the reset comes while it's open.
 4. Gives up if the session went on meanwhile, for example because you typed (a slash command such as `/usage`
    doesn't count), or if another run of the hook already woke it for this limit.
 5. Otherwise wakes Claude with "Your Claude usage limit has reset. Continue the task you were working on…".

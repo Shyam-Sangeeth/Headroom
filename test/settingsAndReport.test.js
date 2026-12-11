@@ -167,6 +167,7 @@ test("the background /usage run's schedule, which the countdowns show", () => {
     // No reply since the figures were saved: they're due after 30 minutes; after a reply, after the set 5.
     assert.equal(usageRunDue(base).figuresAt, base.fetchedAt + IDLE_MAX_AGE_MS);
     assert.equal(usageRunDue({ ...base, lastReplyAt: base.fetchedAt + MIN }).figuresAt, base.fetchedAt + 5 * MIN);
+    assert.equal(usageRunDue({ ...base, stopped: true }).figuresAt, base.fetchedAt + 5 * MIN, 'a stopped chat: watch for an early reset at the set minutes');
     assert.equal(usageRunDue({ ...base, fetchedAt: null }).figuresAt, 0, 'no figures yet: due now');
     assert.equal(usageRunDue(base).reportAt, base.reportAt + REPORT_MAX_AGE_MS);
     assert.equal(usageRunDue({ ...base, recheck: true }).reportAt, 0, 'a sign-in warning to check: due now');

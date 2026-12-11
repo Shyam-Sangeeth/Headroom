@@ -5,7 +5,7 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import * as vscode from 'vscode';
-import { Scanner, SessionFile } from './scanner';
+import { LimitEvent, Scanner, SessionFile } from './scanner';
 import { readAutoContinue, readSettings, settingsPath, watchSettings, writeAutoContinue } from './claudeSettings';
 import { windowsByAccount } from './contextWindow';
 import { builtInPriceSetting, modelName, PRICES_AS_OF, priceTable, setPrices, withoutPrice, withPrice } from './prices';
@@ -14,9 +14,9 @@ import { hookedFolders, hookLogPath, hookScriptPath, hookStatus, installHook, re
 import { Billing, LimitWindow, readAccount, readUsage, remoteControlLinks, watchUsage } from './claudeUsage';
 import { claudeExecutable, UsageRefresher } from './usageRefresh';
 import { readUsageReport, reportPath } from './usageReport';
-import { activeStops, cacheStates, chatList, DAY, ownedBy } from './usageMath';
+import { activeStops, cacheStates, chatList, DAY, Lifted, liftedAt, ownedBy, rememberLifts } from './usageMath';
 import { processStarts } from './processStart';
-import { autoContinued, continuedDueAt, continuedText, RunningChat, runningChats, switchBlockedText, findLimit, limitHistory, pausedLimits, pausedStatus, REMIND_LATE_MS, reminderDueAt, reminderDueNow, reminderText, samePath, ViewLimit } from './limitList';
+import { PAUSED_WINDOW_MS, autoContinued, continuedDueAt, continuedText, RunningChat, runningChats, switchBlockedText, findLimit, limitHistory, pausedLimits, pausedStatus, REMIND_LATE_MS, reminderDueAt, reminderDueNow, reminderText, samePath, ViewLimit } from './limitList';
 import { alertNotice, cacheWarning, collapsedSections, lastReplyAt, limitAlerts, limitsView, planPricesOf, remoteControlAvailable, usageSections, usageView } from './usageView';
 import { OnceMarkers } from './onceMarkers';
 import { copyOldStorage, forgetHookRestore, hookRestoreDue, noteHookedFolders, OLD_EXTENSION_ID, oldCopyOnDisk } from './oldCopy';
@@ -32,6 +32,10 @@ const CLAUDE_OPEN = 'claude-vscode.editor.open';
 const REMOTE_CONTROL = '/remote-control';
 // globalState: the keys of the Usage sections collapsed to a summary line.
 const COLLAPSED_KEY = 'collapsedSections';
+// When each stop (by its id) was first seen reset early: kept, so the time doesn't move on with each fetch and the stop
+// stays lifted if use climbs back over 90% (rememberLifts). Entries go after 8 days, when no stop is in the Limits tab
+// any more (PAUSED_WINDOW_MS).
+const LIFTED_KEY = 'liftedStops';
 
 function config() {
     return vscode.workspace.getConfiguration('headroom');
@@ -276,14 +280,18 @@ class AccountRuntime {
         this.refresher = new UsageRefresher(this.storageDir, () => dashboard.post(), () => billing() === 'api', configDir, () => activeProvider() !== null);
         const refresher = this.refresher;
         // The active account's own replies, as the timer beside "Updated at" counts them (nextRuns in state()).
-        const checkUsage = () => refresher.maybeRun(readUsage()?.fetchedAt ?? null, lastReplyAt(dashboard.limitFiles(undefined, scanner)));
+        // While a stop is in force, the figures are fetched at the set minutes even without use, to see an early reset.
+        const checkUsage = () => {
+            const files = dashboard.limitFiles(undefined, scanner);
+            refresher.maybeRun(readUsage()?.fetchedAt ?? null, lastReplyAt(files), dashboard.stopInForce(files));
+        };
 
         // A new limit stop: fetch the figures now rather than at the next scheduled check.
         let lastStopAt = 0;
         const onChanged = () => {
             dashboard.refresh();
             // Only the active account's own stops: another account's in a shared chat isn't this one's limit.
-            const s = activeStops(dashboard.limitFiles(undefined, scanner), Date.now());
+            const s = activeStops(dashboard.limitFiles(undefined, scanner), Date.now(), dashboard.lifted());
             const hit = Math.max(s.fiveHour?.hitAt ?? 0, s.weekly?.hitAt ?? 0);
             if (hit > lastStopAt) {
                 const first = lastStopAt === 0;
@@ -345,6 +353,8 @@ class Dashboard {
     private readonly status = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Right, 100);
     private readonly cacheStatus = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Right, 99);
     private readonly timers = new Map<string, NodeJS.Timeout>();
+    // When each timer's reminder is due: a stop reset early is due sooner, and its timer must move.
+    private readonly timerDue = new Map<string, number>();
     private refreshTimer: NodeJS.Timeout | undefined;
     // The tab to open once the webview's script is running, and whether it is running now (a hidden view's page is
     // unloaded, and loads again when shown).
@@ -370,6 +380,9 @@ class Dashboard {
         ctx.subscriptions.push(this.status, this.cacheStatus);
         const tick = setInterval(() => {
             this.updateStatus();
+            // A limit can be reset early with no chat file changing (another account's Check now, a fetch the
+            // refresh missed): its reminder moves to the new time.
+            this.scheduleReminders();
             this.recheckLinks();
         }, 30_000);
         ctx.subscriptions.push({ dispose: () => clearInterval(tick) }, { dispose: () => this.dispose() });
@@ -443,15 +456,77 @@ class Dashboard {
     private paused(): ViewLimit[] {
         const dismissed = new Set(this.ctx.globalState.get<string[]>('dismissed', []));
         const reachable = new Set(this.scanner.all().map((f) => f.sessionId));
-        return pausedLimits(this.allFiles(), dismissed, Date.now(), inThisWindow).map((l) => ({ ...l, needsSwitch: l.accountId !== null && !reachable.has(l.sessionId) }));
+        return pausedLimits(this.allFiles(), dismissed, Date.now(), inThisWindow, this.lifted()).map((l) => ({ ...l, needsSwitch: l.accountId !== null && !reachable.has(l.sessionId) }));
     }
 
     private history(list: AccountView[], since: number): ViewLimit[] {
-        return limitHistory(this.allFiles(list), since, inThisWindow);
+        return limitHistory(this.allFiles(list), since, inThisWindow, this.lifted());
+    }
+
+    // Whether a stop was lifted early (liftedAt), judged on the figures of the account that hit it: the stop's owner,
+    // else the account whose copy of the file it is, else the active one. The figures are read once a second at most:
+    // paused(), the status bar and the reminders all ask within one refresh.
+    private liftedMemo: { at: number; fn: Lifted } | null = null;
+    // The saved sightings, read afresh each time (another window may have added some), as long as a stop can stay in
+    // the Limits tab.
+    private savedLifts(now: number): Map<string, number> {
+        const saved = this.ctx.globalState.get<Record<string, number>>(LIFTED_KEY) ?? {};
+        // Kept while the Limits tab or the history can show the stop: the history keeps a stop after a lift apart.
+        const keep = Math.max(PAUSED_WINDOW_MS, (historyDays() + 1) * DAY);
+        return new Map(Object.entries(saved).filter(([, at]) => typeof at === 'number' && now - at < keep));
+    }
+    lifted(): Lifted {
+        const now = Date.now();
+        if (this.liftedMemo && now - this.liftedMemo.at < 1000) return this.liftedMemo.fn;
+        const seen = this.savedLifts(now);
+        // Each account's figures as accounts() read them (AccountView.usage), so the files aren't read twice.
+        const list = accounts();
+        const active = list.find((a) => a.active);
+        const byUuid = new Map<string, AccountView>();
+        const byId = new Map<string, AccountView>();
+        for (const a of list) {
+            byId.set(a.id, a);
+            if (a.accountUuid) byUuid.set(a.accountUuid, a);
+        }
+        // A stop that names no owner, or one not among the accounts, goes by the file: its account (SessionFile.accountId),
+        // else whoever wrote the active folder's files before they named an owner (Main for Main's folder, shared or
+        // not: not simply the active account, which may have switched since). An unknown owner only when that
+        // account's own id isn't known: it may be the owner. One known to be someone else's isn't judged on.
+        const folderOwner = fallbackOwner(list, active);
+        const figuresOf = (l: LimitEvent, f: SessionFile) => {
+            const owner = l.owner ? byUuid.get(l.owner) : undefined;
+            if (owner) return owner.usage;
+            const home = f.accountId ? byId.get(f.accountId) : (folderOwner ? byUuid.get(folderOwner) : undefined) ?? active;
+            return home && !(l.owner && home.accountUuid) ? home.usage : null;
+        };
+        const fn = rememberLifts(seen, (l, f) => liftedAt(l, figuresOf(l, f)));
+        // A new sighting is saved at once, merged with what other windows saved meanwhile (the earliest time wins), and
+        // without the old ones.
+        const saving: Lifted = (l, f) => {
+            const size = seen.size;
+            const at = fn(l, f);
+            if (seen.size !== size) {
+                const merged = this.savedLifts(Date.now());
+                for (const [id, t] of seen) merged.set(id, Math.min(t, merged.get(id) ?? t));
+                void this.ctx.globalState.update(LIFTED_KEY, Object.fromEntries(merged));
+            }
+            return at;
+        };
+        this.liftedMemo = { at: now, fn: saving };
+        return saving;
+    }
+
+    // A limit has stopped one of the active account's chats and isn't lifted: the figures are watched more often.
+    stopInForce(files: SessionFile[]): boolean {
+        // Not for a stop you dismissed: you gave up waiting on it.
+        const dismissed = new Set(this.ctx.globalState.get<string[]>('dismissed', []));
+        if (dismissed.size) files = files.map((f) => (f.limits.some((l) => dismissed.has(l.id)) ? { ...f, limits: f.limits.filter((l) => !dismissed.has(l.id)) } : f));
+        const s = activeStops(files, Date.now(), this.lifted());
+        return s.fiveHour !== null || s.weekly !== null;
     }
 
     private findLimit(id: string): ViewLimit | undefined {
-        return findLimit(this.allFiles(), id, inThisWindow);
+        return findLimit(this.allFiles(), id, inThisWindow, this.lifted());
     }
 
     // Every added account with no chats of its own shares Main's (asked for on 2026-12-09: by default, no button):
@@ -539,7 +614,7 @@ class Dashboard {
             planPrices: planPricesOf([...(active ? [{ name: active.name, plan: activePlan }] : []), ...others]),
             provider,
             // Through a cloud provider /usage doesn't run: a report from before (its tips, a sign-in warning) would stay.
-            usage: usageView(all, snap, provider ? null : readUsageReport(this.runtime.storageDir), os.homedir(), Date.now(), planPrice(), files, others.map((a) => a.plan), contextWindows(list), activePlan),
+            usage: usageView(all, snap, provider ? null : readUsageReport(this.runtime.storageDir), os.homedir(), Date.now(), planPrice(), files, others.map((a) => a.plan), contextWindows(list), activePlan, this.lifted()),
             paused: this.paused(),
             history: this.history(list, Date.now() - historyDays() * DAY),
             historyDays: historyDays(),
@@ -549,7 +624,7 @@ class Dashboard {
                 lastRunAt: this.refresher.lastRunAt,
                 error: this.refresher.lastError,
                 // When the next background /usage runs start, for the countdowns beside "Updated at".
-                next: this.refresher.nextRuns(snap?.fetchedAt ?? null, lastReplyAt(files)),
+                next: this.refresher.nextRuns(snap?.fetchedAt ?? null, lastReplyAt(files), this.stopInForce(files)),
             },
             accounts: list.map((a) => ({ ...a, checking: (a.active ? this.refresher : this.otherRefreshers.get(a.id))?.running === true, shareError: this.shareErrors.get(a.id)?.message ?? null })),
             // Chats Claude is working in, on any account: the Accounts tab's Switch waits for them.
@@ -938,7 +1013,7 @@ class Dashboard {
             // Each alert shows once per limit window and kind, in one VS Code window only; the ones new now share one
             // notification. Another account's limits are its own, so its keys name it (Main's keep their old form).
             const prefix = this.runtime.id === 'main' ? '' : `${this.runtime.id}:`;
-            const fresh = limitAlerts(limitsView(readUsage(), files, now), now, alertPercent()).filter((a) => this.shown.claim(`alert:${prefix}${a.key}`));
+            const fresh = limitAlerts(limitsView(readUsage(), files, now, undefined, undefined, this.lifted()), now, alertPercent()).filter((a) => this.shown.claim(`alert:${prefix}${a.key}`));
             const text = alertNotice(fresh);
             if (text) {
                 // With another account to go to, the alert offers it; nothing switches unless you click.
@@ -957,7 +1032,7 @@ class Dashboard {
     // Tells when sessions a limit stopped went on by themselves after the reset, in one notification. Only one VS Code
     // window shows each: the first to claim it.
     private notifyContinued(now: number): void {
-        const fresh = autoContinued(this.allFiles(), now, inThisWindow).filter((p) => now >= continuedDueAt(p) && this.shown.claim(`continued:${p.id}`));
+        const fresh = autoContinued(this.allFiles(), now, inThisWindow, this.lifted()).filter((p) => now >= continuedDueAt(p) && this.shown.claim(`continued:${p.id}`));
         if (fresh.length === 0) return;
         const open = fresh.length === 1 ? 'Open Session' : 'Show Sessions';
         void vscode.window.showInformationMessage(continuedText(fresh), open).then(async (pick) => {
@@ -974,14 +1049,18 @@ class Dashboard {
         if (!this.runtime) return;
         const paused = new Map(this.paused().map((p) => [p.id, p]));
         for (const [id, t] of this.timers) {
-            if (!paused.has(id)) {
+            const p = paused.get(id);
+            // Gone, or due at another time now (reset early): the timer goes, and is set again below.
+            if (!p || this.dueAt(p) !== this.timerDue.get(id)) {
                 clearTimeout(t);
                 this.timers.delete(id);
+                this.timerDue.delete(id);
             }
         }
         if (!config().get<boolean>('remindAtReset', true) || billing() === 'api') {
             for (const t of this.timers.values()) clearTimeout(t);
             this.timers.clear();
+            this.timerDue.clear();
             return;
         }
         if (this.scanning()) return; // scheduled once the scan is done
@@ -990,10 +1069,12 @@ class Dashboard {
             if (due === null || this.timers.has(p.id) || this.shown.has(p.id)) continue;
             if (Date.now() - due > REMIND_LATE_MS) continue; // long past: the Limits tab shows it
             const wait = Math.min(Math.max(0, due - Date.now()), 2_000_000_000);
+            this.timerDue.set(p.id, due);
             this.timers.set(
                 p.id,
                 setTimeout(() => {
                     this.timers.delete(p.id);
+                    this.timerDue.delete(p.id);
                     if (Date.now() < due) {
                         this.scheduleReminders(); // a wait longer than a timer can hold
                         return;

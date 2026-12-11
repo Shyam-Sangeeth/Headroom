@@ -5,7 +5,7 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { spawnSync } = require('child_process');
+const { spawn, spawnSync } = require('child_process');
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'headroom-test-'));
 process.env.CLAUDE_CONFIG_DIR = dir;
@@ -188,10 +188,110 @@ test("hook: a slash command while waiting (such as /usage) doesn't count as goin
     assert.equal(r.status, 2);
 });
 
-test('hook: doesn\'t wait more than 8 hours', () => {
-    const r = runHook(stop(session([prompt, limitRecord(Date.now() + 3 * 24 * 3600_000)])));
+// A short "8 hours" and a fast check, so the waits below take a second or two.
+const QUICK = { HEADROOM_MAX_WAIT_MS: '1500', HEADROOM_CHECK_MS: '200' };
+const CLAUDE_JSON = path.join(dir, '.claude.json');
+// A stop `ago` ms ago, of `type`, resetting in `left` ms; and saved usage figures fetched `fetchedAgo` ms ago.
+const stopRecord = (type, ago, left) => ({ ...limitRecord(Date.now() + left), timestamp: new Date(Date.now() - ago).toISOString(), quotaLimits: { resetsAt: Math.floor((Date.now() + left) / 1000), rateLimitType: type } });
+const figures = (fetchedAgo, fiveHour, weekly) =>
+    JSON.stringify({ cachedUsageUtilization: { fetchedAtMs: Date.now() - fetchedAgo, utilization: { five_hour: { utilization: Math.ceil(fiveHour), utilization_precise: fiveHour }, seven_day: { utilization: Math.ceil(weekly), utilization_precise: weekly } } } });
+const DAY_MS = 24 * 3600_000;
+
+test("hook: doesn't wait more than 8 hours for a reset, only for an early one", () => {
+    fs.rmSync(CLAUDE_JSON, { force: true });
+    const r = runHook(stop(session([prompt, stopRecord('seven_day', 60_000, 3 * DAY_MS)])), true, QUICK);
     assert.equal(r.status, 0);
-    assert.match(fs.readFileSync(hook.hookLogPath(), 'utf8'), /wait over 8 hours/);
+    const log = fs.readFileSync(hook.hookLogPath(), 'utf8');
+    assert.match(log, /wait over 8 hours/);
+    assert.match(lastLog(), /no early reset within 8 hours/);
+});
+
+test('hook: a weekly limit reset early (a free reset) wakes Claude at once', () => {
+    // As on 2026-12-10: stopped at 100%, and five minutes later the figures said 0.7%, with the same reset time.
+    fs.writeFileSync(CLAUDE_JSON, figures(60_000, 6.4, 0.7));
+    const r = runHook(stop(session([prompt, stopRecord('seven_day', 5 * 60_000, 2 * DAY_MS)])), true, QUICK);
+    assert.equal(r.status, 2);
+    assert.match(fs.readFileSync(hook.hookLogPath(), 'utf8'), /was reset early/);
+});
+
+test('hook: an early reset that comes while it waits wakes Claude then', () => {
+    fs.writeFileSync(CLAUDE_JSON, figures(10 * 60_000, 8, 100)); // from before the stop
+    const later = figures(0, 6.4, 0.7);
+    spawn(process.execPath, ['-e', `setTimeout(() => require('fs').writeFileSync(${JSON.stringify(CLAUDE_JSON)}, ${JSON.stringify(later)}), 600)`]);
+    const r = runHook(stop(session([prompt, stopRecord('seven_day', 60_000, 2 * DAY_MS)])), true, { ...QUICK, HEADROOM_MAX_WAIT_MS: '20000' });
+    assert.equal(r.status, 2);
+    assert.match(lastLog(), /waking Claude/);
+});
+
+test('hook: a session reopened after an early reset is woken only if its stop was recent', () => {
+    // When the reset came isn't known, only that it was after the stop.
+    fs.writeFileSync(CLAUDE_JSON, figures(30_000, 6.4, 0.7));
+    let r = runHook(reopened(session([prompt, stopRecord('seven_day', 10 * 60_000, 2 * DAY_MS)])), true, QUICK);
+    assert.equal(r.status, 2, 'stopped 10 minutes ago: woken');
+    r = runHook(reopened(session([prompt, stopRecord('seven_day', DAY_MS, DAY_MS)])), true, QUICK);
+    assert.equal(r.status, 0, 'stopped a day ago: left to you');
+    assert.match(lastLog(), /left to you/);
+    fs.rmSync(CLAUDE_JSON, { force: true });
+});
+
+test('hook: wakes once per early reset; a run for a retry that hits the limit again goes', () => {
+    fs.writeFileSync(CLAUDE_JSON, figures(30_000, 6.4, 0.7));
+    const first = stopRecord('seven_day', 5 * 60_000, 2 * DAY_MS);
+    const file = session([prompt, first]);
+    assert.equal(runHook(stop(file), true, QUICK).status, 2, 'the first early wake');
+    // It hit the limit again (the figures misread), with the same reset time: the same low figures don't wake it twice.
+    fs.appendFileSync(file, JSON.stringify({ ...first, uuid: 'a2', timestamp: new Date(Date.now() - 60_000).toISOString() }) + '\n');
+    const r = runHook(stop(file), true, QUICK);
+    assert.equal(r.status, 0);
+    assert.match(lastLog(), /already woken once for an early reset/);
+    fs.rmSync(CLAUDE_JSON, { force: true });
+});
+
+test('hook: a run watching for an early reset stops when the session goes on (a retry starts its own run)', () => {
+    fs.rmSync(CLAUDE_JSON, { force: true });
+    const file = session([prompt, stopRecord('seven_day', 60_000, 3 * DAY_MS)]);
+    const typed = JSON.stringify({ type: 'user', uuid: 'u9', message: { role: 'user', content: 'continue' } });
+    spawn(process.execPath, ['-e', `setTimeout(() => require('fs').appendFileSync(${JSON.stringify(file)}, ${JSON.stringify(typed + '\n')}), 500)`]);
+    const started = Date.now();
+    const r = runHook(stop(file), true, { ...QUICK, HEADROOM_MAX_WAIT_MS: '30000' });
+    assert.equal(r.status, 0);
+    assert.match(lastLog(), /went on while waiting/);
+    assert.ok(Date.now() - started < 20_000, "it didn't sit out the watch");
+});
+
+test('hook: a reopened session whose early reset shows up only while it watches is still left to you after 30 minutes', () => {
+    // At the start the saved figures are old (100%, from before the reopening); the fresh ones arrive a moment later.
+    fs.writeFileSync(CLAUDE_JSON, figures(DAY_MS - 60_000, 5, 100));
+    const later = figures(0, 6.4, 0.7);
+    spawn(process.execPath, ['-e', `setTimeout(() => require('fs').writeFileSync(${JSON.stringify(CLAUDE_JSON)}, ${JSON.stringify(later)}), 500)`]);
+    const r = runHook(reopened(session([prompt, stopRecord('seven_day', DAY_MS, DAY_MS)])), true, { ...QUICK, HEADROOM_MAX_WAIT_MS: '20000' });
+    assert.equal(r.status, 0);
+    assert.match(lastLog(), /left to you/);
+    fs.rmSync(CLAUDE_JSON, { force: true });
+});
+
+test('hook: a reopened session whose early reset comes while it waits is woken, even an hour after its stop', () => {
+    // Stopped an hour ago, reopened now; the figures at the start are fresh (still 100%), so the reset comes after.
+    fs.writeFileSync(CLAUDE_JSON, figures(2 * 60_000, 100, 40));
+    const later = figures(0, 2, 40);
+    spawn(process.execPath, ['-e', `setTimeout(() => require('fs').writeFileSync(${JSON.stringify(CLAUDE_JSON)}, ${JSON.stringify(later)}), 500)`]);
+    const r = runHook(reopened(session([prompt, stopRecord('five_hour', 3600_000, 2 * 3600_000)])), true, { ...QUICK, HEADROOM_MAX_WAIT_MS: '20000' });
+    assert.equal(r.status, 2);
+    assert.match(lastLog(), /waking Claude/);
+    fs.rmSync(CLAUDE_JSON, { force: true });
+});
+
+test("hook: figures from before the stop, or still near 100%, aren't an early reset", () => {
+    fs.writeFileSync(CLAUDE_JSON, figures(10 * 60_000, 2, 0.7)); // fetched before the stop: they can lag it
+    let r = runHook(stop(session([prompt, stopRecord('seven_day', 60_000, 2 * DAY_MS)])), true, QUICK);
+    assert.equal(r.status, 0, 'old figures');
+    fs.writeFileSync(CLAUDE_JSON, figures(30_000, 2, 99.6));
+    r = runHook(stop(session([prompt, stopRecord('seven_day', 60_000, 2 * DAY_MS)])), true, QUICK);
+    assert.equal(r.status, 0, '99.6% is the limit, not a reset');
+    fs.writeFileSync(CLAUDE_JSON, figures(30_000, 3, 100));
+    r = runHook(stop(session([prompt, stopRecord('seven_day', 60_000, 2 * DAY_MS)])), true, QUICK);
+    assert.equal(r.status, 0, "the 5-hour window's low figure says nothing about the weekly limit");
+    fs.rmSync(CLAUDE_JSON, { force: true });
 });
 
 test('hook: ignores other errors', () => {

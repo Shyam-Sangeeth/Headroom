@@ -59,6 +59,11 @@
     html = toast('info', 'Your Claude 5-hour limit has reset, but "Add dark mode to the settings window" (WeatherApp) hasn\'t continued yet.', ['Continue', 'Dismiss']) +
       '<div style="height:10px"></div>' +
       toast('info', 'Your Claude usage limits have reset, but 3 sessions haven\'t continued yet: "Add dark mode to the settings window" (WeatherApp), "Fix the installer upgrade path" (PhotoSorter) and "Port the sync engine to the new API" (NoteSync).', ['Show Sessions', 'Dismiss All']);
+  } else if (shot === 'early') {
+    // reminderText and continuedText for a limit reset early (liftedAt): the reminder, and the notice when the hook went on.
+    html = toast('info', 'Your Claude weekly limit has been reset early, but "Add dark mode to the settings window" (WeatherApp) hasn\'t continued yet.', ['Continue', 'Dismiss']) +
+      '<div style="height:10px"></div>' +
+      toast('info', 'Your Claude weekly limit has been reset early, and "Port the sync engine to the new API" (NoteSync) continued by itself.', ['Open Session']);
   } else {
     // pausedStatus and cacheWarning, with the reset countdown's tooltip.
     html = `<div class="tip">5-hour limit resets at 12/8/2026, 11:01:00 PM.<br>1 session waiting. Click to open Headroom.</div>

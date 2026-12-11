@@ -1,7 +1,7 @@
 import * as path from 'path';
 import { BUCKET_MS, costOf, KIND_BUCKET_MS, kindsOf, LimitEvent, ModelTokens, modelsOf, NO_TOKENS, SessionFile, Tokens } from './scanner';
 import { contextWindowOf, dollars, modelKey, modelName, priceOf } from './prices';
-import { LimitWindow } from './claudeUsage';
+import { LimitWindow, UsageSnapshot } from './claudeUsage';
 
 // The arithmetic behind the Usage tab's estimates, apart from VS Code so tools/real-check.js and the tests can run it.
 
@@ -49,6 +49,9 @@ export interface WindowView extends LimitWindow {
     // The weekly limit only: when the forecast can start (2 weeks after the account's first chat here), while it can't
     // yet; null otherwise.
     forecastFrom: number | null;
+    // The window was reset early at this time (liftedAt) and keeps its old reset time: the use and the estimates count
+    // from here, not from the window's start, which would mix in the use from before the reset. Null otherwise.
+    liftedFrom: number | null;
 }
 
 export const WEEK = 7 * DAY;
@@ -182,9 +185,10 @@ export function windowView(
     replyCost: number | null,
     stop: LimitStop | null = null,
     forecast = false,
+    liftedFrom: number | null = null,
 ): WindowView | null {
     const now = Date.now();
-    if (!w || !stop || stop.resetsAt <= now) return figuresView(w, length, rateMs, fetchedAt, buckets, replyCost, forecast);
+    if (!w || !stop || stop.resetsAt <= now) return figuresView(w, length, rateMs, fetchedAt, buckets, replyCost, forecast, liftedFrom);
     const sameWindow = w.resetsAt !== null && Math.abs(w.resetsAt - stop.resetsAt) < 5 * 60_000;
     const view = figuresView(sameWindow ? w : { ...w, percent: 0, precise: 0, resetsAt: stop.resetsAt }, length, rateMs, fetchedAt, buckets, replyCost)!;
     return {
@@ -204,6 +208,7 @@ export function windowView(
         reachedAt: stop.hitAt,
         forecast: null,
         forecastFrom: null,
+        liftedFrom: null,
     };
 }
 
@@ -220,11 +225,15 @@ function figuresView(
     buckets: Map<number, Tokens>,
     replyCost: number | null,
     forecast = false,
+    liftedFrom: number | null = null,
 ): WindowView | null {
     if (!w) return null;
     const now = Date.now();
     const hasReset = w.resetsAt !== null && w.resetsAt <= now;
-    const start = w.resetsAt !== null ? w.resetsAt - length : now - length;
+    const windowStart = w.resetsAt !== null ? w.resetsAt - length : now - length;
+    // Reset early within this window: it counts from the reset.
+    const lifted = liftedFrom !== null && liftedFrom > windowStart && liftedFrom <= now && !hasReset ? liftedFrom : null;
+    const start = lifted ?? windowStart;
     const tokens = hasReset ? NO_TOKENS() : sumTokens(buckets, start, now);
     const view: WindowView = {
         ...w,
@@ -244,6 +253,7 @@ function figuresView(
         forecast: null,
         noLocalUse: false,
         forecastFrom: null,
+        liftedFrom: lifted,
     };
     // The precise figure (9.1 where /usage shows 10) gives the better pace.
     const p = w.precise ?? w.percent;
@@ -353,20 +363,84 @@ export function ownedBy(files: SessionFile[], account: string | null, fallback: 
 
 // The latest limit stop of each kind that is still in force: its reset is ahead, and its session hasn't gone on
 // since (a session that goes on before the reset is using credits, so the limit isn't stopping it).
-export function activeStops(files: SessionFile[], now: number): { fiveHour: LimitStop | null; weekly: LimitStop | null } {
-    let fiveHour: LimitEvent | null = null;
-    let weekly: LimitEvent | null = null;
+// A limit lifted before its reset (a free reset Anthropic offers once, or an early reset for everyone): figures fetched
+// after the stop show its window well under 100% before its reset time. Nothing else in the figures says so (seen on
+// 2026-12-10: the weekly limit went from 100% to 0.7% five minutes after a stop, with the same resets_at). "Well under"
+// so a figure like 99.6% isn't taken for a reset; a real one drops to about 0%. Figures from before the stop don't
+// count: they can lag it by minutes.
+export const LIFT_BELOW_PERCENT = 90;
+
+// Whether `l` is lifted by these figures: their fetch time, or null. `snap`: the figures of the account the stop belongs
+// to. Each fetch gives a later time, and figures can climb back over the line, so callers remember the first sighting
+// (rememberLifts). A stop that went on counts only figures fetched before it did: later ones say nothing about the
+// time it waited (it may have gone on with extra usage, and the reset come after).
+export function liftedAt(l: Pick<LimitEvent, 'hitAt' | 'resetsAt' | 'limitType'> & { continuedAt?: number | null }, snap: Pick<UsageSnapshot, 'fetchedAt' | 'fiveHour' | 'weekly'> | null | undefined): number | null {
+    if (!snap || l.resetsAt === null || snap.fetchedAt <= l.hitAt || snap.fetchedAt >= l.resetsAt) return null;
+    if (l.continuedAt != null && snap.fetchedAt > l.continuedAt) return null;
+    const w = l.limitType === 'five_hour' ? snap.fiveHour : l.limitType === 'seven_day' || l.limitType === 'seven_day_overage_included' ? snap.weekly : null;
+    const used = w ? w.precise ?? w.percent : null;
+    return used !== null && used < LIFT_BELOW_PERCENT ? snap.fetchedAt : null;
+}
+
+// Says when a stop was lifted early (liftedAt with the right account's figures), or null: for activeStops and the
+// Limits tab's lists.
+export type Lifted = (l: LimitEvent, f: SessionFile) => number | null;
+
+// A Lifted that keeps the first time each stop (by its id) was seen lifted in `known`: a later fetch doesn't move the
+// reset's time on, and use climbing back over 90% before the planned reset doesn't put the stop back in force. A stop
+// that went on is judged only on figures from before it did (liftedAt), so its saved time is one it was seen at while
+// it waited.
+export function rememberLifts(known: Map<string, number>, judge: Lifted): Lifted {
+    return (l, f) => {
+        const seen = known.get(l.id);
+        if (seen !== undefined) return seen;
+        const at = judge(l, f);
+        if (at !== null) known.set(l.id, at);
+        return at;
+    };
+}
+
+// Where each window's use counts from after an early reset, for windowView's liftedFrom: the stop that was reset early
+// (the latest lift among the stops of its kind whose reset is still ahead). Its stop, not its lift: the lift's time is
+// only when figures first showed it, which can be hours late (VS Code closed), and the limit held from the stop to the
+// reset, so nothing was used in between. Not just the latest stop's: a later stop that wasn't lifted (used up again,
+// then extra usage) doesn't undo the earlier reset, and the use from before it still doesn't count.
+export function windowLifts(files: SessionFile[], now: number, lifted: Lifted): { fiveHour: number | null; weekly: number | null } {
+    const out: { fiveHour: number | null; weekly: number | null } = { fiveHour: null, weekly: null };
+    const latest: { fiveHour: number; weekly: number } = { fiveHour: -Infinity, weekly: -Infinity };
     for (const f of files) {
         for (const l of f.limits) {
-            if (l.limitType === 'five_hour') {
-                if (!fiveHour || l.hitAt > fiveHour.hitAt) fiveHour = l;
-            } else if (l.limitType === 'seven_day' || l.limitType === 'seven_day_overage_included') {
-                if (!weekly || l.hitAt > weekly.hitAt) weekly = l;
+            if (l.resetsAt === null || l.resetsAt <= now) continue;
+            const kind = l.limitType === 'five_hour' ? 'fiveHour' : l.limitType === 'seven_day' || l.limitType === 'seven_day_overage_included' ? 'weekly' : null;
+            if (!kind) continue;
+            const at = lifted(l, f);
+            if (at !== null && at > latest[kind]) {
+                latest[kind] = at;
+                out[kind] = l.hitAt;
             }
         }
     }
-    const inForce = (l: LimitEvent | null): LimitStop | null =>
-        l && l.resetsAt !== null && l.resetsAt > now && l.outcome === 'waiting' ? { hitAt: l.hitAt, resetsAt: l.resetsAt } : null;
+    return out;
+}
+
+export function activeStops(files: SessionFile[], now: number, lifted: Lifted = () => null): { fiveHour: LimitStop | null; weekly: LimitStop | null } {
+    let fiveHour: [LimitEvent, SessionFile] | null = null;
+    let weekly: [LimitEvent, SessionFile] | null = null;
+    for (const f of files) {
+        for (const l of f.limits) {
+            if (l.limitType === 'five_hour') {
+                if (!fiveHour || l.hitAt > fiveHour[0].hitAt) fiveHour = [l, f];
+            } else if (l.limitType === 'seven_day' || l.limitType === 'seven_day_overage_included') {
+                if (!weekly || l.hitAt > weekly[0].hitAt) weekly = [l, f];
+            }
+        }
+    }
+    // A stop lifted early isn't in force: the window shows its real figure, not 100%.
+    const inForce = (s: [LimitEvent, SessionFile] | null): LimitStop | null => {
+        if (!s) return null;
+        const [l, f] = s;
+        return l.resetsAt !== null && l.resetsAt > now && l.outcome === 'waiting' && lifted(l, f) === null ? { hitAt: l.hitAt, resetsAt: l.resetsAt } : null;
+    };
     return { fiveHour: inForce(fiveHour), weekly: inForce(weekly) };
 }
 

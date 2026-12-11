@@ -11,8 +11,10 @@
 //      (the switch in Headroom's Limits tab);
 //   2. reads the last limit record in the session's own file, and gives up if the session went on after it (or, on
 //      a reopened session, if the reset was more than 30 minutes ago);
-//   3. sleeps until 90 seconds after the reset (it gives up on waits over 8 hours, such as a weekly limit), and gives
-//      up early if the Claude Code process that started it goes away;
+//   3. sleeps until 90 seconds after the reset, and gives up early if the Claude Code process that started it goes
+//      away. Every minute it also looks for an early reset (a free reset): usage figures in ~/.claude.json fetched
+//      after the stop that show the limit well under 100% (Headroom's liftedAt rule, src/usageMath.ts). For a reset
+//      over 8 hours away, such as a weekly limit's, it only watches for an early reset, for up to 8 hours;
 //   4. gives up if the session went on meanwhile (you typed, or something else continued it), or another copy of
 //      this hook already woke it for this limit;
 //   5. otherwise exits with code 2: its message reaches Claude, which continues the task.
@@ -28,11 +30,14 @@ const crypto = require('crypto');
 const { spawnSync } = require('child_process');
 
 const MARGIN_MS = Number(process.env.HEADROOM_MARGIN_MS || 90_000);
-const MAX_WAIT_MS = 8 * 3600_000;
+// HEADROOM_MAX_WAIT_MS and HEADROOM_CHECK_MS are for tests.
+const MAX_WAIT_MS = Number(process.env.HEADROOM_MAX_WAIT_MS || 8 * 3600_000);
+// An early reset shows as the limit's figure under this percentage (LIFT_BELOW_PERCENT in src/usageMath.ts).
+const LIFT_BELOW_PERCENT = 90;
 // A session opened again later than this after its reset is left to you (and Headroom's reminder).
 const RESUME_LATE_MS = 30 * 60_000;
 // How often the wait checks that Claude Code is still there.
-const CHECK_MS = 60_000;
+const CHECK_MS = Number(process.env.HEADROOM_CHECK_MS || 60_000);
 // Markers of the limits already woken, so two copies of the hook don't both wake the same one.
 const WOKEN = path.join(__dirname, 'woken');
 const LOG = path.join(__dirname, 'auto-continue.log');
@@ -94,10 +99,40 @@ function lastLimit(file) {
         const r = recs[i];
         if (r && r.type === 'assistant' && r.error === 'rate_limit') {
             const q = r.quotaLimits || (r.apiErrorParams && r.apiErrorParams.rate_limit_info) || {};
-            if (typeof q.resetsAt === 'number') return { uuid: r.uuid, resetsAt: q.resetsAt * 1000, type: q.rateLimitType };
+            if (typeof q.resetsAt === 'number') return { uuid: r.uuid, hitAt: Date.parse(r.timestamp) || 0, resetsAt: q.resetsAt * 1000, type: q.rateLimitType };
         }
     }
     return null;
+}
+
+// The account's ~/.claude.json, where Claude Code saves the usage figures. The same rule as configFileOf in
+// src/claudeDir.ts, written out here because this script can't import it (it runs on its own, with no dependencies).
+function claudeJson() {
+    const dir = process.env.CLAUDE_CONFIG_DIR;
+    return dir ? path.join(dir, '.claude.json') : path.join(os.homedir(), '.claude.json');
+}
+
+// When the limit was reset early, or null: the saved figures were fetched after the stop and before its reset, and
+// show its window under LIFT_BELOW_PERCENT. The same rule as liftedAt in src/usageMath.ts.
+// The saved usage figures (cachedUsageUtilization), or null: no file, or one being written.
+function savedFigures() {
+    try {
+        return JSON.parse(fs.readFileSync(claudeJson(), 'utf8')).cachedUsageUtilization || null;
+    } catch {
+        return null;
+    }
+}
+function liftedAt(limit, c = savedFigures()) {
+    try {
+        const at = c && c.fetchedAtMs;
+        if (typeof at !== 'number' || !limit.hitAt || at <= limit.hitAt || at >= limit.resetsAt) return null;
+        const u = c.utilization || {};
+        const w = limit.type === 'five_hour' ? u.five_hour : limit.type === 'seven_day' || limit.type === 'seven_day_overage_included' ? u.seven_day : null;
+        const used = w && (typeof w.utilization_precise === 'number' ? w.utilization_precise : w.utilization);
+        return typeof used === 'number' && used < LIFT_BELOW_PERCENT ? at : null;
+    } catch {
+        return null; // figures of another form: no early reset seen
+    }
 }
 
 function textOf(content) {
@@ -156,14 +191,24 @@ function alive(pid) {
     }
 }
 
-// Sleeps until `until`, waking every CHECK_MS to see that Claude Code is still there. False when it went away.
-async function waitWhileAlive(until, pid) {
+// Sleeps until `until`, waking every CHECK_MS to see that Claude Code is still there, whether the session went on
+// (a retry that hit the limit again starts its own run, so this one isn't needed), and whether the limit was reset
+// early. 'time' at `until`, 'early' on an early reset, 'gone' when Claude Code went away, 'went-on'.
+async function waitWhileAlive(until, pid, file, limit, watchEarly = true) {
     for (;;) {
-        if (!alive(pid)) return false;
+        if (!alive(pid)) return 'gone';
+        if (continuedSince(file, limit.uuid)) return 'went-on';
+        if (watchEarly && liftedAt(limit) !== null) return 'early';
         const left = until - Date.now();
-        if (left <= 0) return true;
+        if (left <= 0) return 'time';
         await new Promise((r) => setTimeout(r, Math.min(left, CHECK_MS)));
     }
+}
+
+// Claims the one early wake for a limit window (by its reset time) in this session: false when a run already woke it
+// early, so a misread of the figures can't wake it again and again. Kept beside the wake markers.
+function claimEarly(file, resetsAt) {
+    return claimWake(file, `early:${resetsAt}`);
 }
 
 // Claims the wake for this limit in this session: true for the first copy of the hook only. Old markers go.
@@ -202,6 +247,7 @@ function claimWake(file, uuid) {
 }
 
 async function main() {
+    const startedAt = Date.now();
     const input = readStdin();
     const file = input.transcript_path;
     const resumed = input.hook_event_name === 'SessionStart';
@@ -213,17 +259,52 @@ async function main() {
     const limit = lastLimit(file);
     if (!limit) return log('no limit record with a reset time in the session file: nothing to do');
     if (continuedSince(file, limit.uuid)) return log('the session went on after its last limit: nothing to do');
-    if (resumed && Date.now() - limit.resetsAt > RESUME_LATE_MS) return log('reopened over 30 minutes after the reset: left to you');
-    const wait = Math.max(0, limit.resetsAt + MARGIN_MS - Date.now());
-    log(`limit ${limit.type} resets ${new Date(limit.resetsAt).toISOString()}; waking in ${Math.round(wait / 60_000)} min`);
-    if (wait > MAX_WAIT_MS) return log('wait over 8 hours (a weekly limit?): not waiting');
+    // Reset early already (seen when a reopened session takes the wait over): that counts as the reset. When it came
+    // isn't known (each fetch of the figures has a new time), only that it was after the stop: so a session reopened
+    // over 30 minutes after its stop is left to you, as one reopened that long after a reset.
+    const figures = savedFigures();
+    const early = liftedAt(limit, figures);
+    // A lift found later came after these figures (and after the stop).
+    const figuresAt = figures && typeof figures.fetchedAtMs === 'number' ? figures.fetchedAtMs : 0;
+    if (resumed && early !== null && Date.now() - limit.hitAt > RESUME_LATE_MS) return log('reopened over 30 minutes after the stop, and the limit was reset early at some point since: left to you');
+    if (resumed && early === null && Date.now() - limit.resetsAt > RESUME_LATE_MS) return log('reopened over 30 minutes after the reset: left to you');
+    const wait = early !== null ? 0 : Math.max(0, limit.resetsAt + MARGIN_MS - Date.now());
+    log(early !== null ? `limit ${limit.type} was reset early at ${new Date(early).toISOString()}: waking now` : `limit ${limit.type} resets ${new Date(limit.resetsAt).toISOString()}; waking in ${Math.round(wait / 60_000)} min`);
+    // Over 8 hours (a weekly limit): only an early reset can come in time, so watch for one that long.
+    const tooLong = wait > MAX_WAIT_MS;
+    if (tooLong) log('wait over 8 hours (a weekly limit?): watching for an early reset for up to 8 hours');
     const pid = claudePid();
+    // Without Claude Code's process the wait can't tell when it closes: for a reset it waits anyway, as before, but an
+    // 8-hour watch that may come to nothing isn't worth leaving running.
+    if (tooLong && pid === null) return log("Claude Code's process can't be found, so not watching 8 hours for an early reset");
     log(`watching Claude Code (process ${pid === null ? 'unknown' : pid}) while waiting`);
-    if (!(await waitWhileAlive(Date.now() + wait, pid))) {
-        return log(`Claude Code (process ${pid}) closed while waiting, so this run can't wake the session. When it's opened again, the hook takes the wait over.`);
-    }
+    const gone = () => log(`Claude Code (process ${pid}) closed while waiting, so this run can't wake the session. When it's opened again, the hook takes the wait over.`);
+    let how = await waitWhileAlive(Date.now() + Math.min(wait, MAX_WAIT_MS), pid, file, limit);
+    if (how === 'went-on') return log('the session went on while waiting: not waking');
+    if (how === 'gone') return gone();
+    if (how === 'time' && tooLong) return log('no early reset within 8 hours: not waking');
+    // A reopened session found reset early only now: the reset came after the stop and after the figures this run
+    // started with. When both are over 30 minutes before the session was reopened (stale figures), it may have come
+    // long before, so it's left to you, as at the start. Otherwise it came while the session was open: it wakes.
+    if (how === 'early' && resumed && startedAt - Math.max(limit.hitAt, figuresAt) > RESUME_LATE_MS) return log('reopened over 30 minutes after the stop, and the limit was reset early at some point since: left to you');
     if (!autoContinueOn()) return log('autoContinueAtUsageLimit was turned off meanwhile: not waking');
     if (continuedSince(file, limit.uuid)) return log('the session already went on: not waking');
+    if (how === 'early' || early !== null) {
+        // One early wake per limit window (its reset time): if it hit the limit again (the figures misread), the next
+        // run would see the same figures and wake it again and again. After that, only the real reset wakes it.
+        if (claimEarly(file, limit.resetsAt)) {
+            log('the limit was reset early');
+        } else {
+            // The whole run stays within 8 hours from its start, the time Claude Code gives the hook (HOOK_TIMEOUT in
+            // src/autoContinueHook.ts), counting the watch so far.
+            if (limit.resetsAt + MARGIN_MS - startedAt > MAX_WAIT_MS) return log('already woken once for an early reset of this limit, and the real reset is over 8 hours from when this run started: not waking');
+            log('already woken once for an early reset of this limit: waiting for the real reset');
+            how = await waitWhileAlive(Math.max(Date.now(), limit.resetsAt + MARGIN_MS), pid, file, limit, false);
+            if (how === 'went-on') return log('the session went on while waiting: not waking');
+            if (how === 'gone') return gone();
+            if (!autoContinueOn()) return log('autoContinueAtUsageLimit was turned off meanwhile: not waking');
+        }
+    }
     if (!claimWake(file, limit.uuid)) return log('another run of this hook already woke the session for this limit: not waking');
     log('waking Claude');
     process.stderr.write(MESSAGE);

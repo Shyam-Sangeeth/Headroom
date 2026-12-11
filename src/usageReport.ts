@@ -92,13 +92,17 @@ export interface UsageRunInput {
     reportAt: number | null;    // when the last background run saved its report
     recheck: boolean;           // signInRecheck: the sign-in warning may be gone
     apiBilling: boolean;        // no plan-limit figures to keep fresh
+    stopped?: boolean;          // a limit has stopped a chat and isn't lifted: watch for an early reset (liftedAt)
 }
 
 // When a run is due: for the figures (null with API billing), and for the report (tips and the sign-in warning). 0
 // means now. The figures are due after the set minutes when Claude Code has replied since they were saved, else
 // after IDLE_MAX_AGE_MS: with no use since, only claude.ai or another device can change them.
 export function usageRunDue(i: UsageRunInput): { figuresAt: number | null; reportAt: number } {
-    const maxAge = i.fetchedAt !== null && i.lastReplyAt <= i.fetchedAt ? Math.max(i.intervalMs, IDLE_MAX_AGE_MS) : i.intervalMs;
+    // While a limit has stopped a chat there's no use to wait for, but the limit can be lifted early (a free reset):
+    // the set minutes then, so the lift shows within them.
+    const idle = i.fetchedAt !== null && i.lastReplyAt <= i.fetchedAt && !i.stopped;
+    const maxAge = idle ? Math.max(i.intervalMs, IDLE_MAX_AGE_MS) : i.intervalMs;
     return {
         figuresAt: i.apiBilling ? null : i.fetchedAt === null ? 0 : i.fetchedAt + maxAge,
         reportAt: i.reportAt === null || i.recheck ? 0 : i.reportAt + REPORT_MAX_AGE_MS,

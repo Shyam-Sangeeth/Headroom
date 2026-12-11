@@ -83,8 +83,8 @@ export class UsageRefresher {
 
     // Runs /usage when it's due (usageRunDue in usageReport.ts, which the countdowns beside "Updated at" use too).
     // Called every minute.
-    maybeRun(fetchedAt: number | null, lastReplyAt: number): void {
-        const input = this.input(fetchedAt, lastReplyAt);
+    maybeRun(fetchedAt: number | null, lastReplyAt: number, stopped = false): void {
+        const input = this.input(fetchedAt, lastReplyAt, stopped);
         if (!input || this.running) return;
         const due = usageRunDue(input);
         const now = Date.now();
@@ -95,8 +95,8 @@ export class UsageRefresher {
     }
 
     // When the next runs start, for the countdowns: null when the refresh is off.
-    nextRuns(fetchedAt: number | null, lastReplyAt: number): { figures: number | null; report: number } | null {
-        const input = this.input(fetchedAt, lastReplyAt);
+    nextRuns(fetchedAt: number | null, lastReplyAt: number, stopped = false): { figures: number | null; report: number } | null {
+        const input = this.input(fetchedAt, lastReplyAt, stopped);
         if (!input) return null;
         let lockAt: number | null = null;
         try {
@@ -107,7 +107,7 @@ export class UsageRefresher {
         return nextUsageRuns(input, lockAt);
     }
 
-    private input(fetchedAt: number | null, lastReplyAt: number): UsageRunInput | null {
+    private input(fetchedAt: number | null, lastReplyAt: number, stopped: boolean): UsageRunInput | null {
         const minutes = this.minutes();
         if (minutes === 0 || this.off()) return null;
         const report = readUsageReport(this.storageDir);
@@ -119,6 +119,7 @@ export class UsageRefresher {
             // A sign-in warning is checked again soon after ~/.claude.json changes, so the banner goes once you sign in.
             recheck: signInRecheck(report, configChangedAt(configFileOf(this.configDir))),
             apiBilling: this.apiBilling(),
+            stopped,
         };
     }
 

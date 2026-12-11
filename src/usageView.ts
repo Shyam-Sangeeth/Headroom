@@ -3,7 +3,7 @@
 import { BigRequest, SessionFile, Tokens, tokensOf, topOf } from './scanner';
 import { UsageSnapshot } from './claudeUsage';
 import { UsageReport } from './usageReport';
-import { activeStops, cacheStates, CacheState, DAY, HOUR, limitWindowKey, ModelSpend, projectOf, spendByKind, spendByModel, spendBySession, sumTokens, used, windowView, WindowView } from './usageMath';
+import { activeStops, cacheStates, CacheState, DAY, HOUR, Lifted, liftedAt, limitWindowKey, windowLifts, ModelSpend, projectOf, spendByKind, spendByModel, spendBySession, sumTokens, used, windowView, WindowView } from './usageMath';
 import { customPrices, PLAN_PRICES, PRICES_AS_OF } from './prices';
 
 // A cache expiring this soon shows in the status bar.
@@ -55,14 +55,19 @@ export function limitsView(
     now: number,
     buckets = tokenBuckets(files),
     replyCost = latestReplyCost(files),
+    lifted?: Lifted,
 ): LimitsView | null {
     if (!snap) return null;
-    const stops = activeStops(files, now);
+    // The extension passes its remembered lifts (rememberLifts); without them, these figures judge.
+    const judge: Lifted = lifted ?? ((l) => liftedAt(l, snap));
+    const stops = activeStops(files, now, judge);
+    // A window reset early counts its use from the reset (WindowView.liftedFrom).
+    const lifts = windowLifts(files, now, judge);
     return {
         fetchedAt: snap.fetchedAt,
         plan: snap.plan,
-        fiveHour: windowView(snap.fiveHour, 5 * HOUR, HOUR, snap.fetchedAt, buckets, replyCost, stops.fiveHour),
-        weekly: windowView(snap.weekly, 7 * DAY, DAY, snap.fetchedAt, buckets, replyCost, stops.weekly, true),
+        fiveHour: windowView(snap.fiveHour, 5 * HOUR, HOUR, snap.fetchedAt, buckets, replyCost, stops.fiveHour, false, lifts.fiveHour),
+        weekly: windowView(snap.weekly, 7 * DAY, DAY, snap.fetchedAt, buckets, replyCost, stops.weekly, true, lifts.weekly),
         modelWeekly: snap.modelWeekly.map((w) => windowView(w, 7 * DAY, DAY, snap.fetchedAt, buckets, replyCost)),
         weeklyBreakdown: snap.weeklyBreakdown,
         credits: snap.credits,
@@ -196,6 +201,7 @@ export function usageView(
     otherPlans: (string | null)[] = [],
     windowOf?: (model: string | null, file: SessionFile) => number | null,
     activePlan: string | null = null,
+    lifted?: Lifted,
 ) {
     const buckets = tokenBuckets(files);
     const limitBuckets = limitFiles === files ? buckets : tokenBuckets(limitFiles);
@@ -206,7 +212,7 @@ export function usageView(
         return { start, tokens: sumTokens(buckets, start, end.getTime()) };
     });
     return {
-        snapshot: limitsView(snap, limitFiles, now, limitBuckets),
+        snapshot: limitsView(snap, limitFiles, now, limitBuckets, undefined, lifted),
         days,
         lastReplyAt: lastReplyAt(limitFiles),
         // The conversations used in the last day, with when their cache expires.
@@ -245,7 +251,8 @@ export function limitAlerts(limits: LimitsView | null, now: number, highAt = 90)
         if (!w || w.hasReset || w.resetsAt === null || w.reachedAt !== null) continue;
         const name = w.label.charAt(0).toLowerCase() + w.label.slice(1);
         const resets = `resets ${new Date(w.resetsAt).toLocaleString(undefined, { weekday: w.label.startsWith('5-hour') ? undefined : 'short', hour: 'numeric', minute: '2-digit' })}`;
-        const windowKey = `${w.label}:${limitWindowKey(w.resetsAt)}`;
+        // A window reset early keeps its reset time: the alerts after the reset are new ones.
+        const windowKey = `${w.label}:${limitWindowKey(w.resetsAt)}${w.liftedFrom ? `:after${limitWindowKey(w.liftedFrom)}` : ''}`;
         const high = w.percent >= highAt;
         const used = high ? `Your Claude ${name} is ${w.percent}% used: almost at the limit.` : w.percent >= 75 && highAt > 75 ? `Your Claude ${name} is ${w.percent}% used.` : null;
         const runsOut = w.runsOutAt !== null && w.runsOutAt - now <= 30 * 60_000 && w.runsOutAt > now;

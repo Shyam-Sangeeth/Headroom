@@ -2,7 +2,7 @@
 // so the tests can run it: whether a session belongs to this window comes in as a function.
 import * as path from 'path';
 import { LimitEvent, SessionFile } from './scanner';
-import { DAY } from './usageMath';
+import { DAY, Lifted } from './usageMath';
 
 // A session counts as waiting for a reset only for a while after the limit: older ones were left on purpose.
 export const PAUSED_WINDOW_MS = 8 * DAY;
@@ -14,7 +14,10 @@ export interface ViewLimit {
     project: string;
     cwd: string | null;
     hitAt: number;
+    // When the session can go on: the limit's reset, or when it was lifted early (see liftedAt in usageMath.ts).
     resetsAt: number | null;
+    liftedAt: number | null;            // lifted early: when the figures showed it
+    plannedResetAt: number | null;      // the reset the limit record named, kept when it was lifted early
     limitLabel: string;
     message: string;
     outcome: LimitEvent['outcome'];
@@ -50,7 +53,10 @@ export function samePath(a: string, b: string): boolean {
     return process.platform === 'win32' ? n(a).toLowerCase() === n(b).toLowerCase() : n(a) === n(b);
 }
 
-export function toView(s: SessionFile, l: LimitEvent, inWindow: InWindow): ViewLimit {
+export function toView(s: SessionFile, l: LimitEvent, inWindow: InWindow, lifted: Lifted = () => null): ViewLimit {
+    // A stop that went on keeps the lift seen while it waited (liftedAt counts only figures from before it went on), so
+    // the history still says it was reset early.
+    const liftedAt = lifted(l, s);
     const title = s.customTitle || s.aiTitle || s.lastPrompt || 'Untitled session';
     const project = l.cwd ? path.basename(l.cwd) : path.basename(path.dirname(s.file));
     return {
@@ -60,7 +66,9 @@ export function toView(s: SessionFile, l: LimitEvent, inWindow: InWindow): ViewL
         project,
         cwd: l.cwd,
         hitAt: l.hitAt,
-        resetsAt: l.resetsAt,
+        resetsAt: liftedAt ?? l.resetsAt,
+        liftedAt,
+        plannedResetAt: l.resetsAt,
         limitLabel: limitLabel(l),
         message: l.message,
         outcome: l.outcome,
@@ -75,41 +83,46 @@ export function toView(s: SessionFile, l: LimitEvent, inWindow: InWindow): ViewL
 
 // Paused sessions: each session's last limit, if nobody has continued since and it isn't old or dismissed. The
 // next reset comes first.
-export function pausedLimits(files: SessionFile[], dismissed: Set<string>, now: number, inWindow: InWindow): ViewLimit[] {
+export function pausedLimits(files: SessionFile[], dismissed: Set<string>, now: number, inWindow: InWindow, lifted: Lifted = () => null): ViewLimit[] {
     const out: ViewLimit[] = [];
     for (const s of files) {
         const l = s.limits[s.limits.length - 1];
         if (!l || l.outcome !== 'waiting' || dismissed.has(l.id) || now - l.hitAt > PAUSED_WINDOW_MS) continue;
-        out.push(toView(s, l, inWindow));
+        out.push(toView(s, l, inWindow, lifted));
     }
     return out.sort((a, b) => (a.resetsAt ?? Infinity) - (b.resetsAt ?? Infinity));
 }
 
 // The limits hit since `since`, newest first.
-export function limitHistory(files: SessionFile[], since: number, inWindow: InWindow): ViewLimit[] {
+export function limitHistory(files: SessionFile[], since: number, inWindow: InWindow, lifted: Lifted = () => null): ViewLimit[] {
     const out: ViewLimit[] = [];
     for (const s of files) {
         if (s.mtimeMs < since) continue;
         let group: ViewLimit | undefined;
+        let groupLift: number | null = null;
         for (const l of s.limits) {
             if (l.hitAt < since) continue;
-            // Trying again before the reset hits the same limit again: one entry, with how it finally went on.
-            if (group && l.resetsAt !== null && l.resetsAt === group.resetsAt) {
-                group = { ...toView(s, l, inWindow), hitAt: group.hitAt, hits: group.hits + 1 };
+            // Trying again before the reset hits the same limit again: one entry, with how it finally went on. Not
+            // after an early reset, which keeps the reset time: that's a new stop.
+            const afterLift = groupLift !== null && l.hitAt > groupLift;
+            if (group && !afterLift && l.resetsAt !== null && l.resetsAt === group.plannedResetAt) {
+                group = { ...toView(s, l, inWindow, lifted), hitAt: group.hitAt, hits: group.hits + 1 };
+                groupLift = lifted(l, s) ?? groupLift;
                 out[out.length - 1] = group;
                 continue;
             }
-            group = toView(s, l, inWindow);
+            group = toView(s, l, inWindow, lifted);
+            groupLift = lifted(l, s);
             out.push(group);
         }
     }
     return out.sort((a, b) => b.hitAt - a.hitAt);
 }
 
-export function findLimit(files: SessionFile[], id: string, inWindow: InWindow): ViewLimit | undefined {
+export function findLimit(files: SessionFile[], id: string, inWindow: InWindow, lifted: Lifted = () => null): ViewLimit | undefined {
     for (const s of files) {
         const l = s.limits.find((x) => x.id === id);
-        if (l) return toView(s, l, inWindow);
+        if (l) return toView(s, l, inWindow, lifted);
     }
     return undefined;
 }
@@ -129,14 +142,18 @@ export function pausedStatus(paused: ViewLimit[], now: number): { text: string; 
     const n = paused.length;
     const next = paused.find((p) => p.resetsAt !== null && p.resetsAt > now);
     if (next) {
+        // Another session can go on already (its limit reset, early or not): the tooltip says so beside the countdown.
+        const ready = paused.filter((p) => p.resetsAt !== null && p.resetsAt <= now).length;
+        const readyLine = ready ? `\n${ready} session${ready > 1 ? 's' : ''} can continue now.` : '';
         return {
             text: `$(watch) Claude ${formatLeft(next.resetsAt! - now)}`,
-            tooltip: `${next.limitLabel} resets at ${new Date(next.resetsAt!).toLocaleString()}.\n${n} session${n > 1 ? 's' : ''} waiting. Click to open Headroom.`,
+            tooltip: `${next.limitLabel} resets at ${new Date(next.resetsAt!).toLocaleString()}.${readyLine}\n${n} session${n > 1 ? 's' : ''} waiting. Click to open Headroom.`,
         };
     }
+    const early = paused.every((p) => p.liftedAt !== null);
     return {
         text: '$(debug-continue) Claude: ready to continue',
-        tooltip: `The limit has reset. ${n} session${n > 1 ? 's haven\'t' : ' hasn\'t'} continued yet. Click to open Headroom.`,
+        tooltip: `The limit has ${early ? 'been reset early' : 'reset'}. ${n} session${n > 1 ? 's haven\'t' : ' hasn\'t'} continued yet. Click to open Headroom.`,
     };
 }
 
@@ -179,7 +196,7 @@ export function switchBlockedText(running: (Pick<RunningChat, 'title' | 'project
 // before Headroom was installed, stays in the Limits tab without a notification.
 export const REMIND_LATE_MS = 30 * 60_000;
 
-type Named = Pick<ViewLimit, 'title' | 'project' | 'limitLabel'> & { account?: string | null };
+type Named = Pick<ViewLimit, 'title' | 'project' | 'limitLabel'> & { account?: string | null; liftedAt?: number | null };
 
 // A session by name: "Fix it" (proj), and the account when it's on one the panel doesn't use now.
 function named(p: Named): string {
@@ -194,11 +211,13 @@ function nameList(items: Named[]): string {
 
 // The reset reminder's text: one session by name, or several in one notification.
 export function reminderText(due: Named[]): string {
+    // Lifted before its reset: said so, as nobody expects a reset days early.
+    const early = due.every((p) => p.liftedAt);
     if (due.length === 1) {
         const p = due[0];
-        return `Your Claude ${p.limitLabel.toLowerCase()} has reset, but ${named(p)} hasn't continued yet.`;
+        return `Your Claude ${p.limitLabel.toLowerCase()} has ${early ? 'been reset early' : 'reset'}, but ${named(p)} hasn't continued yet.`;
     }
-    return `Your Claude usage limits have reset, but ${due.length} sessions haven't continued yet: ${nameList(due)}.`;
+    return `Your Claude usage limits have ${early ? 'been reset early' : 'reset'}, but ${due.length} sessions haven't continued yet: ${nameList(due)}.`;
 }
 
 // A session that went on before its reset didn't wait for it (another model, extra usage): no "continued" notice.
@@ -207,14 +226,17 @@ const RESET_SLACK_MS = 60_000;
 
 // Sessions a limit stopped that went on by themselves after the reset (Headroom's hook in the panel, or Claude Code's
 // own setting in the terminal) in the last 30 minutes, for the "continued" notification. Oldest first.
-export function autoContinued(files: SessionFile[], now: number, inWindow: InWindow): ViewLimit[] {
+export function autoContinued(files: SessionFile[], now: number, inWindow: InWindow, lifted: Lifted = () => null): ViewLimit[] {
     const out: ViewLimit[] = [];
     for (const s of files) {
         if (now - s.mtimeMs > REMIND_LATE_MS) continue; // going on writes to the file
         for (const l of s.limits) {
             if (l.outcome !== 'automatic' || l.continuedAt === null || l.resetsAt === null) continue;
-            if (l.continuedAt < l.resetsAt - RESET_SLACK_MS || now - l.continuedAt > REMIND_LATE_MS) continue;
-            out.push(toView(s, l, inWindow));
+            // Lifted early (seen in figures from before it went on), it went on after the lift rather than the reset.
+            const early = lifted(l, s);
+            const ready = early ?? l.resetsAt;
+            if (l.continuedAt < ready - RESET_SLACK_MS || now - l.continuedAt > REMIND_LATE_MS) continue;
+            out.push(toView(s, l, inWindow, lifted));
         }
     }
     return out.sort((a, b) => a.continuedAt! - b.continuedAt!);
@@ -228,11 +250,12 @@ export function continuedDueAt(p: Pick<ViewLimit, 'continuedAt' | 'inThisWindow'
 
 // The "continued" notification's text: one session by name, or several in one notification.
 export function continuedText(list: Named[]): string {
+    const early = list.every((p) => p.liftedAt);
     if (list.length === 1) {
         const p = list[0];
-        return `Your Claude ${p.limitLabel.toLowerCase()} has reset, and ${named(p)} continued by itself.`;
+        return `Your Claude ${p.limitLabel.toLowerCase()} has ${early ? 'been reset early' : 'reset'}, and ${named(p)} continued by itself.`;
     }
-    return `Your Claude usage limits have reset, and ${list.length} sessions continued by themselves: ${nameList(list)}.`;
+    return `Your Claude usage limits have ${early ? 'been reset early' : 'reset'}, and ${list.length} sessions continued by themselves: ${nameList(list)}.`;
 }
 
 // A reminder for a session from another folder waits this long, so the window that has that folder open gets it.

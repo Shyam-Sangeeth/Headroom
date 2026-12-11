@@ -11,7 +11,7 @@ const { runningChats, switchBlockedText, RUNNING_QUIET_MS, autoContinued, contin
 const { limitAlerts, alertNotice, cacheWarning, latestReplyCost, lastSevenDays, usageView, biggestRequests, tokenBuckets, CACHE_WARN_MS, usageSections, collapsedSections, USAGE_SECTIONS, DEFAULT_USAGE_SECTIONS } = require('../out/usageView');
 const { BUCKET_MS } = require('../out/scanner');
 const { OnceMarkers } = require('../out/onceMarkers');
-const { HOUR, DAY, limitWindowKey } = require('../out/usageMath');
+const { HOUR, DAY, limitWindowKey, liftedAt, activeStops, LIFT_BELOW_PERCENT, rememberLifts, windowView, windowLifts } = require('../out/usageMath');
 
 test.after(() => fs.rmSync(dir, { recursive: true, force: true }));
 
@@ -222,7 +222,9 @@ test("several accounts: activity from every account's files, limits only from th
     assert.deepEqual(v.contexts.map((c) => [c.title, c.account]).sort(), [['Mine', null], ['Theirs', 'Work']]);
     assert.equal(v.snapshot.fiveHour.reachedAt, null, "another account's limit stop doesn't make this one reached");
     assert.equal(v.models.plan.count, 2);
-    assert.equal(usageView([mine, theirs], snap, null, os.homedir(), now, 0, [theirs]).snapshot.fiveHour.reachedAt !== null, true, 'with that account active, it does');
+    // Figures from before the stop: 10% then says nothing about it (figures after it at 10% would mean an early reset).
+    const before = { ...snap, fetchedAt: now - 40 * MIN };
+    assert.equal(usageView([mine, theirs], before, null, os.homedir(), now, 0, [theirs]).snapshot.fiveHour.reachedAt !== null, true, 'with that account active, it does');
 });
 
 test('running chats: mid-turn and written to lately; the switch waits for them', () => {
@@ -296,4 +298,145 @@ test('the panel and package.json list the same Usage sections as usageView.ts', 
     const setting = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8')).contributes.configuration.properties['headroom.usageSections'];
     assert.deepEqual(setting.items.enum, [...USAGE_SECTIONS]);
     assert.deepEqual(setting.default, [...DEFAULT_USAGE_SECTIONS]);
+});
+
+// An early reset (a free reset), as recorded on 2026-12-10 (IST): the weekly limit stopped a chat at 19:25:14; the
+// figures fetched at 19:25:16 said 100%; at 19:30:24, 0.7%, with the same reset time (12 Dec 23:30).
+const T = (hms) => Date.parse(`2026-12-10T${hms}+05:30`);
+const WEEKLY_RESET = Date.parse('2026-12-12T23:30:00+05:30');
+const snapAt = (fetchedAt, fivePct, weeklyPct) => ({
+    fetchedAt,
+    plan: 'Pro',
+    fiveHour: { label: '5-hour limit', percent: Math.ceil(fivePct), precise: fivePct, resetsAt: T('23:59:00') },
+    weekly: { label: 'Weekly limit', percent: Math.ceil(weeklyPct), precise: weeklyPct, resetsAt: WEEKLY_RESET },
+    modelWeekly: [],
+    weeklyBreakdown: [],
+    credits: { enabled: false, offReason: 'Off', currency: 'USD', used: null, limit: null, percent: null },
+});
+const weeklyStop = { id: 'w1', sessionId: 'rs', message: '', cwd: 'C:/proj', continuedAt: null, continuedVia: null, outcome: 'waiting', limitType: 'seven_day', hitAt: T('19:25:14'), resetsAt: WEEKLY_RESET };
+
+test('liftedAt: an early reset shows as figures fetched after the stop, well under 100%, before the reset', () => {
+    assert.equal(liftedAt(weeklyStop, snapAt(T('19:25:16'), 7.9, 100)), null, 'still at the limit');
+    assert.equal(liftedAt(weeklyStop, snapAt(T('19:30:24'), 6.4, 0.7)), T('19:30:24'), 'the free reset');
+    assert.equal(liftedAt(weeklyStop, snapAt(T('19:20:00'), 6.4, 0.7)), null, 'figures from before the stop can lag it');
+    assert.equal(liftedAt(weeklyStop, snapAt(T('19:30:24'), 6.4, 99.6)), null, '99.6% is the limit, not a reset');
+    assert.equal(liftedAt(weeklyStop, snapAt(T('19:30:24'), 6.4, LIFT_BELOW_PERCENT)), null, 'the line itself is not under it');
+    assert.equal(liftedAt(weeklyStop, snapAt(WEEKLY_RESET + 1000, 6.4, 0.7)), null, 'after the reset it reset as planned');
+    assert.equal(liftedAt(weeklyStop, null), null, 'no figures');
+    const fiveStop = { ...weeklyStop, limitType: 'five_hour', resetsAt: T('23:59:00') };
+    assert.equal(liftedAt(fiveStop, snapAt(T('19:30:24'), 6.4, 100)), T('19:30:24'), 'a 5-hour stop goes by the 5-hour figure');
+    assert.equal(liftedAt({ ...weeklyStop, limitType: 'seven_day_overage_included' }, snapAt(T('19:30:24'), 6.4, 0.7)), T('19:30:24'));
+    assert.equal(liftedAt({ ...weeklyStop, limitType: 'seven_day_opus' }, snapAt(T('19:30:24'), 6.4, 0.7)), null, 'a per-model limit has no such figure here');
+});
+
+test('an early reset: the bar shows the real figure, and the Limits tab, status bar and reminder treat it as reset', () => {
+    const now = T('19:31:00');
+    const files = [session({ sessionId: 'rs', limits: [weeklyStop] })];
+    const lifted = (l) => liftedAt(l, snapAt(T('19:30:24'), 6.4, 0.7));
+    assert.ok(activeStops(files, now).weekly, 'without the rule the stop is in force');
+    assert.equal(activeStops(files, now, lifted).weekly, null, 'lifted: no longer in force');
+    const [p] = pausedLimits(files, new Set(), now, nowhere, lifted);
+    assert.equal(p.liftedAt, T('19:30:24'));
+    assert.equal(p.resetsAt, T('19:30:24'), 'it can go on from the lift');
+    assert.equal(p.plannedResetAt, WEEKLY_RESET);
+    assert.equal(pausedStatus([p], now).text, '$(debug-continue) Claude: ready to continue');
+    assert.match(pausedStatus([p], now).tooltip, /been reset early/);
+    assert.ok(reminderDueNow(reminderDueAt(p, 2 * MIN), T('19:33:00')), 'the reminder comes now, not in two days');
+    assert.match(reminderText([p]), /^Your Claude weekly limit has been reset early, but "Fix the build"/);
+    assert.equal(findLimit(files, 'w1', nowhere, lifted).liftedAt, T('19:30:24'), 'Continue finds it the same way');
+    // A stop that has gone on isn't judged on today's figures; one seen lifted while it waited stays so in the history.
+    const done = [session({ sessionId: 'rs', limits: [{ ...weeklyStop, outcome: 'you', continuedAt: T('19:32:00') }] })];
+    const after = (l) => liftedAt(l, snapAt(T('19:33:00'), 6.4, 0.7)); // fetched after it went on
+    assert.equal(findLimit(done, 'w1', nowhere, rememberLifts(new Map(), after)).liftedAt, null, 'only figures from after it went on');
+    assert.equal(findLimit(done, 'w1', nowhere, lifted).liftedAt, T('19:30:24'), 'figures from while it waited count');
+    const known = new Map();
+    pausedLimits(files, new Set(), now, nowhere, rememberLifts(known, lifted));
+    const [row] = limitHistory(done, 0, nowhere, rememberLifts(known, () => null));
+    assert.equal(row.liftedAt, T('19:30:24'), 'seen while it waited: the history says it was reset early');
+    // The hook continued it after the lift: the "continued" notice says so.
+    const auto = [session({ sessionId: 'rs', mtimeMs: T('19:32:00'), limits: [{ ...weeklyStop, outcome: 'automatic', continuedAt: T('19:31:30'), continuedVia: 'task-notification' }] })];
+    const continued = autoContinued(auto, T('19:33:00'), nowhere, lifted);
+    assert.equal(continued.length, 1, 'it went on after the lift, days before the reset');
+    assert.match(continuedText(continued), /has been reset early, and "Fix the build" \(proj\) continued by itself/);
+    assert.equal(autoContinued(auto, T('19:33:00'), nowhere).length, 0, 'without the rule it looked like it went on before its reset');
+    // Figures fetched only after it went on don't make it a reset-early continue: it may have gone on with extra usage.
+    const lateFigures = (l) => liftedAt(l, snapAt(T('19:32:40'), 6.4, 0.7));
+    assert.equal(autoContinued(auto, T('19:33:00'), nowhere, lateFigures).length, 0);
+});
+
+test('rememberLifts: the first sighting stands, whatever later figures say', () => {
+    const known = new Map();
+    let figures = snapAt(T('19:25:16'), 7.9, 100);
+    const lifted = rememberLifts(known, (l) => liftedAt(l, figures));
+    const f = session({ limits: [weeklyStop] });
+    assert.equal(lifted(weeklyStop, f), null, 'at the limit: nothing to remember');
+    figures = snapAt(T('19:30:24'), 6.4, 0.7);
+    assert.equal(lifted(weeklyStop, f), T('19:30:24'));
+    figures = snapAt(T('19:36:23'), 12.3, 1.7);
+    assert.equal(lifted(weeklyStop, f), T('19:30:24'), "a later fetch doesn't move the reset on");
+    figures = snapAt(T('23:00:00'), 50, 93);
+    assert.equal(lifted(weeklyStop, f), T('19:30:24'), "use climbing back over 90% doesn't put the stop back in force");
+    assert.equal(activeStops([f], T('23:01:00'), lifted).weekly, null);
+    assert.deepEqual([...known], [['w1', T('19:30:24')]]);
+});
+
+test('after an early reset the estimates count from the reset, and the alerts start afresh', () => {
+    const now = Date.now();
+    const weekReset = now + 2 * DAY;
+    // Heavy use before the reset (the week that ran out), a little after it.
+    const buckets = new Map();
+    const put = (at, cost) => buckets.set(Math.floor(at / BUCKET_MS) * BUCKET_MS, [0, 1000, 0, 0, 1, cost]);
+    for (let h = 100; h > 30; h--) put(now - h * HOUR, 10);
+    const lift = now - 20 * HOUR;
+    for (let h = 19; h > 0; h--) put(now - h * HOUR, 0.5);
+    const w = { label: 'Weekly limit', percent: 10, precise: 10, resetsAt: weekReset };
+    const whole = windowView(w, 7 * DAY, DAY, now - 1000, buckets, null);
+    const fromLift = windowView(w, 7 * DAY, DAY, now - 1000, buckets, null, null, false, lift);
+    assert.equal(fromLift.liftedFrom, lift);
+    assert.equal(fromLift.start, lift, 'the chart starts at the reset');
+    assert.equal(fromLift.tokens[1], 19_000, "only the 19 hours since the reset: the old week's use isn't counted");
+    assert.equal(whole.tokens[1], 89_000);
+    assert.equal(whole.liftedFrom, null);
+    const key = (v) => limitAlerts({ fiveHour: null, weekly: { ...v, percent: 92, precise: 92 }, modelWeekly: [] }, now, 90)[0].key;
+    assert.notEqual(key(fromLift), key(whole), 'an alert claimed before the reset is a new one after it');
+    // windowLifts counts from the stop that was reset early: its lift may have been seen hours late, and nothing was
+    // used between the stop and the reset.
+    const files = [session({ limits: [{ ...weeklyStop, hitAt: now - 21 * HOUR, resetsAt: weekReset }] })];
+    assert.deepEqual(windowLifts(files, now, () => lift), { fiveHour: null, weekly: now - 21 * HOUR });
+});
+
+test("the limit history doesn't merge a stop after an early reset into the one before it", () => {
+    const first = { ...weeklyStop, id: 'h1', outcome: 'you', continuedAt: T('19:31:00') };
+    const second = { ...weeklyStop, id: 'h2', hitAt: T('22:00:00'), outcome: 'waiting' };
+    const files = [session({ sessionId: 'rs', mtimeMs: T('22:00:00'), limits: [first, second] })];
+    const lifted = (l) => (l.id === 'h1' ? T('19:30:24') : null);
+    assert.equal(limitHistory(files, T('00:00:00'), nowhere).length, 1, 'without the rule: one entry, "reached 2 times"');
+    assert.equal(limitHistory(files, T('00:00:00'), nowhere, lifted).length, 2, 'two stops, with a reset between');
+});
+
+test("a later stop that wasn't reset early doesn't undo the earlier reset's start", () => {
+    const now = Date.now();
+    const reset = now + 2 * DAY;
+    const a = { ...weeklyStop, id: 'a', hitAt: now - 30 * HOUR, resetsAt: reset, outcome: 'you' };
+    const b = { ...weeklyStop, id: 'b', hitAt: now - 5 * HOUR, resetsAt: reset, outcome: 'you' }; // used up again, then extra usage
+    const files = [session({ limits: [a, b] })];
+    const lifted = (l) => (l.id === 'a' ? now - 28 * HOUR : null);
+    assert.equal(windowLifts(files, now, lifted).weekly, now - 30 * HOUR, "from stop a, which was reset early");
+});
+
+test('the status bar says when a session can continue already, beside another one\'s countdown', () => {
+    const now = Date.now();
+    const ready = { title: 'A', project: 'p', limitLabel: 'Weekly limit', resetsAt: now - MIN, liftedAt: now - MIN };
+    const waiting = { title: 'B', project: 'p', limitLabel: '5-hour limit', resetsAt: now + 2 * HOUR, liftedAt: null };
+    const s = pausedStatus([waiting, ready], now);
+    assert.match(s.text, /Claude 2h/);
+    assert.match(s.tooltip, /1 session can continue now/);
+    assert.doesNotMatch(pausedStatus([waiting], now).tooltip, /can continue now/);
+});
+
+test('a history row of a stop reset early says so', () => {
+    const files = [session({ sessionId: 'rs', mtimeMs: T('19:31:00'), limits: [weeklyStop] })];
+    const [row] = limitHistory(files, T('00:00:00'), nowhere, (l) => liftedAt(l, snapAt(T('19:30:24'), 6.4, 0.7)));
+    assert.equal(row.liftedAt, T('19:30:24'));
+    assert.equal(row.plannedResetAt, WEEKLY_RESET);
 });

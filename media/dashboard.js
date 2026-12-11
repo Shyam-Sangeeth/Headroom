@@ -155,7 +155,14 @@ function pausedCard(p) {
         h('div', { class: 'meta' }, `${whereOf(p)} · ${p.limitLabel} · reached ${at(p.hitAt)}`),
         p.resetsAt === null
             ? h('div', { class: 'reset-line' }, 'Claude Code didn\'t record when this limit resets.')
-            : hasReset
+            : p.liftedAt
+              ? // Lifted before its reset (a free reset): the figures showed the limit well under 100% again.
+                h(
+                    'div',
+                    { class: 'reset-line ready', title: 'The usage figures fetched after this stop show the limit well under 100% before its reset time, so it was reset early.' },
+                    `Reset early ${at(p.liftedAt)}${p.plannedResetAt ? ` (it was due ${at(p.plannedResetAt)})` : ''}. Waiting for the session to continue.`,
+                )
+              : hasReset
               ? h('div', { class: 'reset-line ready', 'data-resets': p.resetsAt, 'data-done': '1' }, `Reset ${at(p.resetsAt)}. Waiting for the session to continue.`)
               : h(
                     'div',
@@ -241,7 +248,7 @@ function limitSettingsSection() {
                 h('code', {}, 'autoContinueAtUsageLimit'),
                 " setting, which works in the terminal, and adds Headroom's hook to Claude Code's ",
                 h('a', { href: '#', onclick: (/** @type {Event} */ e) => (e.preventDefault(), vscode.postMessage({ type: 'openSettingsFile' })) }, 'settings.json'),
-                ", which does the same in the VS Code panel. It doesn't wait more than 8 hours, so it won't continue after a weekly limit.",
+                ", which does the same in the VS Code panel. It doesn't wait more than 8 hours, so after a weekly limit it continues only if the limit is reset early.",
             ],
         ),
         hookLine(s),
@@ -611,7 +618,7 @@ function historySection() {
                               h(
                                   'div',
                                   { class: 'row-bottom' },
-                                  l.resetsAt ? h('span', { class: 'resets' }, `${l.resetsAt > Date.now() ? 'Resets' : 'Reset'} ${at(l.resetsAt)}`) : null,
+                                  l.resetsAt ? h('span', { class: 'resets' }, l.liftedAt ? `Reset early ${at(l.liftedAt)}` : `${l.resetsAt > Date.now() ? 'Resets' : 'Reset'} ${at(l.resetsAt)}`) : null,
                                   outcome(l),
                               ),
                           ),

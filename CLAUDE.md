@@ -60,7 +60,7 @@ it, keeps it current and removes it. The user plans to publish Headroom, so noth
 paths, no Node.js, and macOS and Linux must work too.
 
 The README describes it for the user. Keep it current. Each README section that shows part of the view has its own
-screenshot in `docs/screenshots/` (24 on 2026-12-11, one per section rather than one tall picture per tab):
+screenshot in `docs/screenshots/` (25 on 2026-12-11, one per section rather than one tall picture per tab):
 redraw them with `tools/screenshot.ps1` when the view changes, which renders `tools/preview.html?tab=..&section=..`
 and cuts each to its content. A new README section with a picture means a new line in the script's list. VS Code's
 own notifications and status bar items can't come from the panel's preview, so `tools/notifications.html?shot=..`
@@ -152,7 +152,7 @@ so the Marketplace page shows them only once the repository is pushed. Release n
 has been used by hand, and on 2026-12-10 the panel on the user's work Mac (Claude Code on Amazon Bedrock, through a
 company gateway: no Claude login, so API billing); the README says so. Linux and the hook on macOS are untried. `.github/workflows/test.yml` runs `npm test` on Windows, macOS
 and Linux (Node 22) for every push and pull request that changes more than docs (Markdown files other than the README,
-and `docs/`, don't run it; since 2026-12-10) (147 tests on 2026-12-11). On 2026-12-09 all 105
+and `docs/`, don't run it; since 2026-12-10) (163 tests on 2026-12-11). On 2026-12-09 all 105
 then passed on all three, the first run on macOS and Linux, including the folder linking and the settings-link test that Windows skips without
 Developer Mode. A test that can't run on one system must skip there with a reason, not fail. On Linux the workflow also
 builds the `.vsix`, starts the extension from the unpacked package (`HEADROOM_EXTENSION_DIR` in `activate.test.js`),
@@ -326,10 +326,53 @@ Facts it relies on, checked on 2026-12-07 against Claude Code 2.1.337:
   100% to 0.7% at the next `/usage` (19:30:24) with **the same `resets_at`**; `limits[]`'s `weekly_all` went from
   `is_active: true`, `severity: critical` to `false`, `normal`. The 5-hour window moved too (7.9% resetting 18:40 UTC,
   then 6.4% resetting 18:50 UTC). No other field says a reset happened. So an early reset shows only as figures,
-  fetched after a stop, below 100% for that window before its `resets_at`. Not handled yet: Headroom keeps a
-  stopped session's countdown, reminder and hook wait until the original reset, and the 100% bar while a stopped
-  session hasn't gone on (`activeStops`). The fix: treat a stop as lifted when the figures fetched after its `hitAt`
-  show its window under 100%; the hook can read the same figures from `.claude.json`.
+  fetched after a stop, below 100% for that window before its `resets_at`. Handled since 2026-12-11: `liftedAt` in
+  `usageMath.ts` (figures fetched after `hitAt` and before `resetsAt`, the stop's window under `LIFT_BELOW_PERCENT`,
+  90, so 99.6% isn't a reset; per-model weekly stops aren't judged). `Lifted` goes into `activeStops` (the bar shows
+  the real figure), `pausedLimits`/`findLimit`/`toView` (the view's `resetsAt` becomes the lift, with `liftedAt` and
+  `plannedResetAt`, so the countdown, status bar and reminder treat it as reset), `autoContinued` and the texts
+  ("reset early"). `Dashboard.lifted` judges each stop on its own account's figures (owner, else the file's account,
+  else the active one; `AccountView.usage`, so the files aren't read twice), at most once a second, through
+  `rememberLifts`: the first sighting per stop id is kept in `globalState` (`liftedStops`, pruned after 8 days),
+  because each fetch gives a later time and use can climb back over 90% before the planned reset (both found in review
+  on 2026-12-11; the card's time crept on, and the stop came back in force). `limitsView`/`usageView` and the alerts
+  take that `Lifted`; each lifted() reads `liftedStops` afresh and a new sighting is merged with what other windows
+  saved (earliest wins), so windows don't overwrite each other. Reminder timers are moved when a stop's due time
+  changes (`timerDue`), or a lift's reminder came at the planned reset. A window reset early keeps its `resets_at`, so
+  `windowLifts` gives `windowView` the lift (`WindowView.liftedFrom`): the use, the chart and the estimates count from
+  it (else the old week's use made the time left about 10x too long), and the alert keys add it (alerts claimed before
+  the reset come again). `limitHistory` doesn't merge a stop after a lift into the one before (same reset time). The
+  hook stops watching once the session went on (each retry that hits the limit starts its own run), and wakes early
+  once per limit window (`claimEarly`, by reset time) so a misread can't wake it again and again; after that it waits
+  for the real reset only if that's within 8 hours of the run's start (Claude Code kills a hook after 30,000 s). A
+  reopened session's 30-minute rule also applies to a lift the watch finds later when the figures at the start were
+  stale (see the fourth review below). From the third review (2026-12-11): `windowLifts` takes the latest lift among the window's stops (a later
+  stop that wasn't lifted doesn't undo it), a stop whose owner isn't among the accounts falls back to the file's
+  account, lifts are kept as long as the history shows them (`historyDays`), the history row says "Reset early", and
+  the status bar's tooltip says when a session can go on beside another's countdown. Left as is: a hook whose Claude
+  process can't be found can use up the one early wake (as `claimWake` already could), and the "continued" notice
+  can be missed when VS Code was closed during the lift and the figures climbed back over 90% before it opened.
+  From the fourth and fifth reviews (2026-12-11): `liftedAt` counts, for a stop that went on, only figures fetched
+  before its `continuedAt` (today's figures said nothing about when, gave the history and `windowLifts` late times,
+  and made a session that went on with extra usage look reset early; a cap at `continuedAt` was tried and did that),
+  so `toView` asks for every stop, the history keeps "Reset early" after the session goes on, and `autoContinued`
+  asks `lifted` as it is. `windowLifts` gives the lifted stop's `hitAt`, not the lift's time: that's when figures
+  first showed it, hours late when VS Code was closed (the chart then said "used elsewhere" and the pace was too
+  high), and the limit held from the stop to the reset. A stop with no owner, or one not among the accounts, goes by
+  the file's `accountId`, else `fallbackOwner` of the active folder (Main for Main's, not the active account after a
+  switch); an unknown owner only when that account's `accountUuid` isn't known, else it isn't judged. A dismissed stop
+  doesn't keep the faster fetching (`stopInForce`). The 30-second tick runs
+  `scheduleReminders` too, so a lift seen without a chat file changing moves its reminder. The hook's reopened rule
+  for a lift found during the watch goes by `max(hitAt, the figures' fetch time at the start)` against the run's
+  start: a lift that comes while the session is open wakes it (it had gone back to never waking it). Left as is:
+  `limitsView` without a `Lifted` (tools only) judges with no memory, so its alert keys change with each fetch. While a stop is in force, `UsageRunInput.stopped` makes the
+  figures due at the set minutes even without use (`stopInForce`). The hook (`liftedAt` in `auto-continue.js`, the
+  same rule on `<config dir>/.claude.json`, written out since the hook can't import `configFileOf`) checks every
+  minute, wakes at once on a lift, and for a reset over 8 hours away watches only for a lift, up to 8 hours, and not
+  at all when Claude Code's process can't be found (it couldn't tell when it closes). A reopened session with a lift
+  is judged from its stop (the lift's own time isn't known): over 30 minutes ago, it's left to the user. The faster
+  fetching is for the active account only. Checked against the recording: lifted at 19:30:24, and not on the
+  figures at 19:17, 19:23 or 19:25:16 (100%).
 - **Cache lifetime.** A reply's `usage.cache_creation` splits cache writes into `ephemeral_1h_input_tokens` and
   `ephemeral_5m_input_tokens`. Claude Code's sessions write the 1-hour cache (seen in the panel). A conversation's
   cache expires that long after its last request (`cacheStates` in `usageMath.ts`), and its context is the last
