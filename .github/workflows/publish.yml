@@ -23,11 +23,11 @@ jobs:
       contents: write # the GitHub release
       id-token: write # the identity token trusted publishing signs in with
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      # No npm cache here: setup-node advises against caches in a workflow that can sign in somewhere (cache poisoning).
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
-          cache: npm
       - run: npm ci
       - name: The tag matches package.json
         run: |
