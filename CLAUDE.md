@@ -196,6 +196,11 @@ Open VSX (open-vsx.org, where Cursor, Windsurf and VSCodium get extensions; set 
 the GitHub release, so a failure there holds nothing up: re-run the job (the Marketplace step skips the published
 version and the release step finds its release). By hand: `npx ovsx publish release/headroom-<x.y.z>.vsix` with the
 user's Open VSX token in `OVSX_PAT`, which only the user handles. Headroom is tested in VS Code only.
+0.5.1 went up by hand on 2026-12-16 (the very first version needs a token), the GitHub release's own `.vsix`.
+**Pending:** only a namespace owner can add a trusted publisher, and creating the namespace made the user a
+contributor; he claimed ownership through an issue in EclipseFdn/open-vsx.org on 2026-12-16 (Option 1, same name as
+the Marketplace publisher). Until it's approved and the trusted publisher is added, a release's Open VSX step fails
+(the Marketplace and GitHub release still go out); publish that version by hand as above. Then remove this note.
 
 ## Bugs and issues
 
