@@ -177,7 +177,8 @@ Only when the user asks: a release is public. The steps, as for 0.4.3 on 2026-12
 4. Commit "Release <x.y.z>", tag `v<x.y.z>` (annotated), push master and the tag.
 5. The tag starts `.github/workflows/publish.yml`: it checks the tag against package.json, runs the tests, builds the
    package, starts the extension from it, publishes it to the Marketplace (`vsce publish --oidc`), then creates the
-   GitHub release with the same `.vsix` and that version's CHANGELOG section as notes. Watch the run. The CHANGELOG
+   GitHub release with the same `.vsix` and that version's CHANGELOG section as notes, and last publishes it to Open VSX
+   (`ovsx publish --trusted-publishing`). Watch the run. The CHANGELOG
    is public, so its sections never hold personal details.
 
 The Marketplace side (publisher `shyam-sangeeth`, created on 2026-12-09; it must match `publisher` in package.json)
@@ -188,6 +189,13 @@ any more: Microsoft retired the global ones on 2026-12-01. If publishing fails, 
 step 3 at marketplace.visualstudio.com/manage, and `gh release create v<x.y.z> release/headroom-<x.y.z>.vsix
 --title "Headroom <x.y.z>" --notes-file <notes>` makes the GitHub release, as for 0.4.0 to 0.4.2. The README is the
 Marketplace page too.
+
+Open VSX (open-vsx.org, where Cursor, Windsurf and VSCodium get extensions; set up 2026-12-16): namespace
+`shyam-sangeeth`, the same extension ID, also Trusted Publishing (Settings > Trusted Publishers names owner
+`Shyam-Sangeeth`, repository `Headroom`, workflow `publish.yml`; ovsx 1.5.0, pinned in the workflow). It runs after
+the GitHub release, so a failure there holds nothing up: re-run the job (the Marketplace step skips the published
+version and the release step finds its release). By hand: `npx ovsx publish release/headroom-<x.y.z>.vsix` with the
+user's Open VSX token in `OVSX_PAT`, which only the user handles. Headroom is tested in VS Code only.
 
 ## Bugs and issues
 

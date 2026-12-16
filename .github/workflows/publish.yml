@@ -1,8 +1,8 @@
-# Publishes a release when its tag (v<version>) is pushed: to the VS Code Marketplace, then as a GitHub release with
-# the same package and that version's CHANGELOG section as its notes. It signs in to the Marketplace through the
-# Marketplace's trusted publishing: the publisher shyam-sangeeth has a policy naming this repository and this
-# workflow file, and GitHub gives the job a short-lived identity token for it, so no access token is stored anywhere.
-# Renaming this file means changing that policy too.
+# Publishes a release when its tag (v<version>) is pushed: to the VS Code Marketplace, as a GitHub release with the
+# same package and that version's CHANGELOG section as its notes, then to Open VSX (for Cursor, Windsurf, VSCodium).
+# It signs in to both registries through trusted publishing: the Marketplace publisher shyam-sangeeth and the Open VSX
+# namespace shyam-sangeeth each name this repository and this workflow file, and GitHub gives the job a short-lived
+# identity token for them, so no access token is stored anywhere. Renaming this file means changing both.
 name: Publish
 
 on:
@@ -53,4 +53,12 @@ jobs:
         run: |
           awk -v head="## ${VERSION}" '$0 == head { on = 1; next } /^## / && on { exit } on' CHANGELOG.md > notes.md
           test -s notes.md || { echo "CHANGELOG.md has no section ## ${VERSION}."; exit 1; }
-          gh release create "${GITHUB_REF_NAME}" "release/headroom-${VERSION}.vsix" --title "Headroom ${VERSION}" --notes-file notes.md
+          # A re-run after Open VSX failed finds the release already made and goes on.
+          if gh release view "${GITHUB_REF_NAME}" > /dev/null 2>&1; then
+            echo "The release ${GITHUB_REF_NAME} exists already."
+          else
+            gh release create "${GITHUB_REF_NAME}" "release/headroom-${VERSION}.vsix" --title "Headroom ${VERSION}" --notes-file notes.md
+          fi
+      # Last, so a problem at Open VSX never holds up the Marketplace or the GitHub release; re-run the job to retry.
+      - name: Publish to Open VSX
+        run: npx --yes ovsx@1.5.0 publish --trusted-publishing --skip-duplicate --packagePath "release/headroom-${VERSION}.vsix"

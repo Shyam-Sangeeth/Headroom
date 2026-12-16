@@ -58,6 +58,11 @@ search for **Headroom for Claude Code** in VS Code's Extensions view and click *
 `code --install-extension shyam-sangeeth.headroom-for-claude-code` in a terminal. The Headroom icon appears in the
 activity bar. VS Code keeps it up to date like any other extension.
 
+In Cursor, Windsurf, VSCodium and other editors built on VS Code, install it from
+[Open VSX](https://open-vsx.org/extension/shyam-sangeeth/headroom-for-claude-code) the same way. Headroom has been
+tested in VS Code only, so please open an [issue](https://github.com/Shyam-Sangeeth/Headroom/issues) if something
+doesn't work in yours.
+
 If you installed Headroom 0.4.1 or earlier from a `.vsix`, that copy has the old ID `shyam-sangeeth.headroom`. When
 you install the new one, Headroom asks to uninstall the old copy and then reload the window. Your settings and
 history carry over, except stopped sessions you dismissed on the Limits tab, which show again until their reset. The
@@ -759,8 +764,8 @@ GitHub Actions runs them on Windows, macOS and Linux for every push and pull req
 (`.github/workflows/test.yml`; a change to this README still runs them).
 It also builds the `.vsix` and starts the extension from the unpacked package, so a file left out of the package
 fails the run; each run keeps that package as a download for 30 days. Pushing a version tag (`v0.4.3`) runs
-`.github/workflows/publish.yml`, which tests and builds that version, publishes it to the Marketplace and creates its
-GitHub release.
+`.github/workflows/publish.yml`, which tests and builds that version, publishes it to the Marketplace, creates its
+GitHub release and publishes it to Open VSX.
 Each test file works in its own temporary folder (through `CLAUDE_CONFIG_DIR`), so the tests never touch your real
 Claude Code files.
 
