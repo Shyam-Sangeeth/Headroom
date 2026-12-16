@@ -188,7 +188,9 @@ workflow `publish.yml`, and the job's `id-token: write` lets GitHub sign it in. 
 any more: Microsoft retired the global ones on 2026-12-01. If publishing fails, the user uploads the `.vsix` from
 step 3 at marketplace.visualstudio.com/manage, and `gh release create v<x.y.z> release/headroom-<x.y.z>.vsix
 --title "Headroom <x.y.z>" --notes-file <notes>` makes the GitHub release, as for 0.4.0 to 0.4.2. The README is the
-Marketplace page too.
+Marketplace page too. The search keywords are `keywords` in package.json (nine since 2026-12-16, when `anthropic`,
+`limits`, `cost` and `context window` were added; vsce allows at most 30); both stores take them only from a
+release.
 
 Open VSX (open-vsx.org, where Cursor, Windsurf and VSCodium get extensions; set up 2026-12-16): namespace
 `shyam-sangeeth`, the same extension ID, also Trusted Publishing (Settings > Trusted Publishers names owner

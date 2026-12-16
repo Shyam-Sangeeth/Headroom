@@ -19,7 +19,11 @@
     "claude code",
     "usage",
     "rate limit",
-    "tokens"
+    "tokens",
+    "anthropic",
+    "limits",
+    "cost",
+    "context window"
   ],
   "galleryBanner": {
     "color": "#17305a",

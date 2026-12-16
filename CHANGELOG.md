@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+
+- **Open VSX:** Headroom is on [Open VSX](https://open-vsx.org/extension/shyam-sangeeth/headroom-for-claude-code) too,
+  from 0.5.1, so Cursor, Windsurf, VSCodium and other editors built on VS Code can install it. It has been tested in
+  VS Code only.
+- **Easier to find:** searching the Marketplace or Open VSX for "anthropic", "limits", "cost" or "context window" now
+  finds Headroom.
+
 ## 0.5.1
 
 ### Fixed
