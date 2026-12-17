@@ -2,7 +2,7 @@
   "name": "headroom-for-claude-code",
   "displayName": "Headroom for Claude Code",
   "description": "How much of your Claude Code usage limits is left and how long it lasts at your pace, where your tokens go, each chat's cache and context window, and several Claude accounts side by side.",
-  "version": "0.5.1",
+  "version": "0.5.2",
   "publisher": "shyam-sangeeth",
   "license": "MIT",
   "icon": "media/icon.png",
@@ -147,11 +147,32 @@
           "type": "array",
           "items": {
             "type": "string",
-            "enum": ["limits", "credits", "tokens", "spend", "models", "biggest"],
-            "enumDescriptions": ["Plan limits", "Usage credits", "Tokens used, last 7 days", "Where tokens went", "Models and API cost", "Biggest requests"]
+            "enum": [
+              "limits",
+              "credits",
+              "tokens",
+              "spend",
+              "models",
+              "biggest"
+            ],
+            "enumDescriptions": [
+              "Plan limits",
+              "Usage credits",
+              "Tokens used, last 7 days",
+              "Where tokens went",
+              "Models and API cost",
+              "Biggest requests"
+            ]
           },
           "uniqueItems": true,
-          "default": ["limits", "credits", "tokens", "spend", "models", "biggest"],
+          "default": [
+            "limits",
+            "credits",
+            "tokens",
+            "spend",
+            "models",
+            "biggest"
+          ],
           "markdownDescription": "The sections the Usage tab shows, in order. A section left out is hidden. Plan limits and Usage credits show only with a Claude plan. The Settings tab's **Usage sections** changes this for you."
         },
         "headroom.prices": {
