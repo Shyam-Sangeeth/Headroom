@@ -196,13 +196,14 @@ Open VSX (open-vsx.org, where Cursor, Windsurf and VSCodium get extensions; set 
 `shyam-sangeeth`, the same extension ID, also Trusted Publishing (Settings > Trusted Publishers names owner
 `Shyam-Sangeeth`, repository `Headroom`, workflow `publish.yml`; ovsx 1.5.0, pinned in the workflow). It runs after
 the GitHub release, so a failure there holds nothing up: re-run the job (the Marketplace step skips the published
-version and the release step finds its release). By hand: `npx ovsx publish release/headroom-<x.y.z>.vsix` with the
-user's Open VSX token in `OVSX_PAT`, which only the user handles. Headroom is tested in VS Code only.
+version and the release step finds its release). By hand: `npx ovsx publish release/headroom-<x.y.z>.vsix` with an
+Open VSX token in `OVSX_PAT`, which only the user handles; he deleted the first one on 2026-12-17, so this needs a new
+one. Headroom is tested in VS Code only.
 0.5.1 went up by hand on 2026-12-16 (the very first version needs a token), the GitHub release's own `.vsix`.
 Only a namespace owner can add a trusted publisher, and creating the namespace made the user only a contributor: he
 claimed ownership through an issue in EclipseFdn/open-vsx.org on 2026-12-16 (same name as the Marketplace
 publisher). It was approved on 2026-12-17 (the namespace shows as verified), and he added the trusted publisher the
-same day. The workflow's Open VSX step hasn't run in a release yet: watch it the first time (0.5.2 or later).
+same day. The workflow's Open VSX step first ran in 0.5.2 (2026-12-17) and published it without a token.
 
 ## Bugs and issues
 
